@@ -670,7 +670,8 @@ export struct CoursePage {
     archive.ownerStudentId = archive.ownerStudentId || previous.ownerStudentId;
     archive.termStartDate = previous.termStartDate;
     const updated = archives.map(item => item.id === archive.id ? archive : item);
-    await storage.setCourseArchives(updated, accountEpoch);
+    // 按最新列表做原子更新：刷新期间档案被删除时不能把它重新写回来。
+    if (!await storage.updateCourseArchiveIfPresent(archive, accountEpoch)) return;
     if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return;
     await storage.setCurrentArchiveCourses(archiveId, archive.courses);
     AppStorage.setOrCreate('courseArchives', updated);

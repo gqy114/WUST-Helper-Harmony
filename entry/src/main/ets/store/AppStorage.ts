@@ -521,6 +521,21 @@ export class AppStorage {
     return this.getStr(await this.archiveKey('currentArchiveId'), 'mine');
   }
 
+  /** 只更新仍然存在的档案，避免刷新共享课表时把刚删除的档案重新写回来。 */
+  async updateCourseArchiveIfPresent(archive: CourseArchive, expectedEpoch: number = this.sessionEpoch): Promise<boolean> {
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (this.sessionEpoch !== expectedEpoch || this.accountChangesPending > 0) return false;
+      const key = await this.archiveKey('courseArchives');
+      if (this.sessionEpoch !== expectedEpoch) return false;
+      const archives = await this.getCourseArchives();
+      const index = archives.findIndex((item: CourseArchive) => item.id === archive.id);
+      if (index < 0) return false;
+      archives[index] = archive;
+      await this.putStr(key, JSON.stringify(archives));
+      return this.sessionEpoch === expectedEpoch;
+    });
+  }
+
   static archiveTermStartForSemester(semester: string): string {
     const parts = semester.split('-');
     if (parts.length < 3) return '';
@@ -808,10 +823,16 @@ export class AppStorage {
   async setWidgetScheduleArchive(formId: string, archiveId: string): Promise<void> {
     if (!formId || !archiveId) return;
     const epoch = this.sessionEpoch;
+    const writeAccount = (await this.getStudentId()).trim();
     return this.enqueueCourseWrite(async () => {
+      if (this.sessionEpoch !== epoch) return;
+      const account = (await this.getStudentId()).trim();
+      // 排队期间切号：旧账号未完成的卡片设置不能写到新账号。
+      if (!writeAccount || account !== writeAccount || this.sessionEpoch !== epoch) return;
       const key = await this.archiveKey('widgetScheduleArchive_' + formId);
+      if (this.sessionEpoch !== epoch) return;
       const archives = await this.getCourseArchives();
-      if (epoch !== this.sessionEpoch) return;
+      if (this.sessionEpoch !== epoch) return;
       if (archiveId === 'mine' || archives.some(item => item.id === archiveId)) await this.putStr(key, archiveId);
     });
   }
