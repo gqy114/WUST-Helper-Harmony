@@ -499,10 +499,15 @@ struct MainPage {
 
   private syncActiveBanner(): void {
     const banner = this.activeBanner();
-    // 只保护当前这一张；其余图片可以按 24MiB 上限淘汰，避免缓存越积越大。
-    BannerImageLoader.setActive(banner
-      ? [BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight())]
-      : []);
+    const keys: string[] = [];
+    if (banner) {
+      keys.push(BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()));
+      const held = this.bannerPixel(banner);
+      const heldKey = held ? BannerImageLoader.keyOf(held) : '';
+      // 窗口变宽后旧尺寸图仍在显示，必须和新尺寸一起保护，不能被其他下载挤掉。
+      if (heldKey.length > 0 && keys.indexOf(heldKey) < 0) keys.push(heldKey);
+    }
+    BannerImageLoader.setActive(keys);
     this.pruneBannerPixels();
   }
 
@@ -520,13 +525,24 @@ struct MainPage {
   private async loadBannerPixels(): Promise<void> {
     this.syncActiveBanner();
     const banner = this.activeBanner();
-    if (!banner || this.bannerPixel(banner)) return;
+    if (!banner) return;
+    const width = this.bannerDecodeWidth();
+    const height = this.bannerDecodeHeight();
+    const displayKey = BannerImageLoader.displayKey(banner.imageUrl, width, height);
+    const held = this.bannerPixel(banner);
+    if (held && BannerImageLoader.keyOf(held) === displayKey) return;
+    // 已缓存时同步挂上像素，Swiper 切换动画第一帧就能显示，不再闪占位。
+    const cached = BannerImageLoader.peek(banner.imageUrl, width, height);
+    if (cached) {
+      const nextCached = new Map<string, image.PixelMap>(this.bannerPixels);
+      nextCached.set(this.bannerKey(banner), cached);
+      this.bannerPixels = nextCached;
+      return;
+    }
     const key = this.bannerKey(banner);
     if (this.pendingBannerKeys.has(key)) return;
     this.pendingBannerKeys.add(key);
     try {
-      const width = this.bannerDecodeWidth();
-      const height = this.bannerDecodeHeight();
       const pixel = await BannerImageLoader.load(banner.imageUrl, width, height);
       const current = this.activeBanner();
       if (!current || this.bannerKey(current) !== key) return;

@@ -138,6 +138,19 @@ export class BannerImageLoader {
     }
   }
 
+  /** 同步取缓存，用于轮播切回已解码图片时首帧直接显示，避免占位一闪。 */
+  static peek(url: string, displayWidth: number = 0, displayHeight: number = 0): image.PixelMap | undefined {
+    const key = (url || '').trim();
+    if (!key) return undefined;
+    const width = displayWidth > 0 ? displayWidth : 360;
+    const height = displayHeight > 0 ? displayHeight : 150;
+    const cacheKey = BannerImageLoader.displayKey(key, width, height);
+    const cached = BannerImageLoader.cache.get(cacheKey);
+    if (!cached) return undefined;
+    BannerImageLoader.touch(cacheKey, cached);
+    return cached.pixelMap;
+  }
+
   static async load(url: string, displayWidth: number = 0, displayHeight: number = 0): Promise<image.PixelMap | undefined> {
     const key = (url || '').trim();
     if (!key) return undefined;

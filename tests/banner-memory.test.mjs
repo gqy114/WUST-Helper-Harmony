@@ -108,3 +108,11 @@ test('连续加载十张图片时只保留当前页，缓存不超过 24MiB', as
   }
   assert.ok(released >= 4, '应淘汰至少 6 张旧图');
 });
+
+test('切回缓存图片时同步取像素，窗口变宽时新旧尺寸都受保护', async () => {
+  const page = await source('pages/main/MainPage.ets');
+  const loader = await source('utils/BannerImageLoader.ets');
+  assert.match(loader, /static peek\(/, '缺少同步缓存读取');
+  assert.match(page, /BannerImageLoader\.peek\(banner\.imageUrl, width, height\)/, '切回缓存没有首帧取图');
+  assert.match(page, /keyOf\(held\)/, '窗口变宽后没有保护正在显示的旧尺寸图');
+});
