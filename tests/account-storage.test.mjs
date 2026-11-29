@@ -177,6 +177,20 @@ test('未登录时不认领旧档案', async () => {
   assert.equal(claimed.length, 1, '登录后由当前账号认领');
 });
 
+test('教务自动刷新迟到后不能覆盖新账号的教务会话', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  await storage.setToken('old-A');
+  await storage.setStudentId('B');
+  assert.equal(await storage.getToken(), '');
+  await storage.setToken('B-token');
+  assert.equal(await storage.setTeachingSessionIfCurrent(epoch, 'A', 'late-A', 'A'), false);
+  assert.equal(await storage.getToken(), 'B-token');
+  assert.equal(await storage.setTeachingSessionIfCurrent(storage.getSessionEpoch(), 'B', 'new-B', 'B'), true);
+  assert.equal(await storage.getToken(), 'new-B');
+});
+
 test('电表缓存隔离账号，旧全局缓存和切号在途写入都不会泄露给新账号', async () => {
   const { storage } = await createStorage();
   await storage.setSettingString('electricityRooms', '[{"id":"legacy"}]');
