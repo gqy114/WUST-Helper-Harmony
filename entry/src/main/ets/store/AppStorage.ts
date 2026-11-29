@@ -834,9 +834,10 @@ export class AppStorage {
     });
   }
 
-  async setWidgetScheduleArchive(formId: string, archiveId: string): Promise<void> {
-    if (!formId || !archiveId) return;
-    const epoch = this.sessionEpoch;
+  async setWidgetScheduleArchive(formId: string, archiveId: string,
+    expectedEpoch: number = this.sessionEpoch): Promise<void> {
+    if (!formId || !archiveId || expectedEpoch !== this.sessionEpoch) return;
+    const epoch = expectedEpoch;
     const writeAccount = (await this.getStudentId()).trim();
     return this.enqueueCourseWrite(async () => {
       if (this.sessionEpoch !== epoch) return;

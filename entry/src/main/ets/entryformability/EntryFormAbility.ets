@@ -177,12 +177,16 @@ export default class EntryFormAbility extends FormExtensionAbility {
   }
 
   private applyData(formId: string, archiveId?: string): void {
+    // 点击发生时记录会话版本；排队期间切号就让这次旧操作失效。
+    const clickEpoch = AppStorage.getInstance().getSessionEpoch();
     this.enqueue(async () => {
       if (typeof archiveId === 'string' && archiveId) {
         await this.ensureStorage();
         const storage = AppStorage.getInstance();
         const mode = await storage.getSettingString(FORM_MODE_PREFIX + formId, '');
-        if (mode === 'daily' || mode === 'weekly') await storage.setWidgetScheduleArchive(formId, archiveId);
+        if (mode === 'daily' || mode === 'weekly') {
+          await storage.setWidgetScheduleArchive(formId, archiveId, clickEpoch);
+        }
       }
       const data = await this.buildBindingData(formId);
       await formProvider.updateForm(formId, data);

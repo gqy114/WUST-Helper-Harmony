@@ -381,3 +381,15 @@ test('电表缓存合并时保留仍未读到的本地电表，更新云端匹�
     { id: 'shared', remaining: '20' }, { id: 'local' },
   ]);
 });
+
+test('卡片点击入队后切号，旧账号的课表选择不会覆盖新账号', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setCourseArchives([{ id: 'shared_a', name: 'A 的共享课表', isMine: false, semester: '2026-2027-1', courses: [] }]);
+  const clickEpoch = storage.getSessionEpoch();
+  await storage.setStudentId('B');
+  await storage.setCourseArchives([{ id: 'shared_b', name: 'B 的共享课表', isMine: false, semester: '2026-2027-1', courses: [] }]);
+  await storage.setSettingString('widgetScheduleArchive_form1_B', 'shared_b');
+  await storage.setWidgetScheduleArchive('form1', 'mine', clickEpoch);
+  assert.equal(await storage.getSettingString('widgetScheduleArchive_form1_B', ''), 'shared_b');
+});
