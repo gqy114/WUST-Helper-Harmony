@@ -36,10 +36,14 @@ export class BannerImageLoader {
   }
 
   static owns(pixelMap: image.PixelMap): boolean {
-    for (const entry of BannerImageLoader.cache.values()) {
-      if (entry.pixelMap === pixelMap) return true;
+    return BannerImageLoader.keyOf(pixelMap).length > 0;
+  }
+
+  static keyOf(pixelMap: image.PixelMap): string {
+    for (const pair of BannerImageLoader.cache) {
+      if (pair[1].pixelMap === pixelMap) return pair[0];
     }
-    return false;
+    return '';
   }
 
   static clearFailures(): void {
@@ -80,13 +84,8 @@ export class BannerImageLoader {
           break;
         }
       }
-      if (!victim) {
-        // 调用方只保护当前显示的一张；即使误传多个键，缓存也必须维持上限。
-        const oldest = BannerImageLoader.cache.entries().next();
-        if (oldest.done) break;
-        victimKey = oldest.value[0];
-        victim = oldest.value[1];
-      }
+      // 使用中的图片不能释放；窗口宽度变化时由调用方把新旧像素都标记为 active。
+      if (!victim) break;
       BannerImageLoader.cache.delete(victimKey);
       BannerImageLoader.totalBytes = Math.max(0, BannerImageLoader.totalBytes - victim.bytes);
       victim.pixelMap.release();
@@ -110,9 +109,8 @@ export class BannerImageLoader {
         readTimeout: 20000,
         usingCache: true,
       });
-      const status = response.responseCode;
-      // 部分图床用 404 返回有效图片，交给解码器判断；HTML 等错误响应无法解码。
-      if (status !== 404 && (status < 200 || status >= 300)) return undefined;
+      // 只接受 2xx；部分图床的 404 会返回占位/错误图，不能当作轮播内容。
+      if (response.responseCode < 200 || response.responseCode >= 300) return undefined;
       const body = response.result as ArrayBuffer;
       if (!body || body.byteLength === 0) return undefined;
       const source = image.createImageSource(body);

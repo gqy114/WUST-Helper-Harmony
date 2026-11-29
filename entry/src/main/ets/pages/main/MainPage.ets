@@ -417,10 +417,17 @@ struct MainPage {
   }
 
   private syncActiveBanner(): void {
+    const keys: string[] = [];
+    // 已持有但还没换掉的像素也要保护：窗口宽度变化后旧图仍可能正在显示。
+    this.bannerPixels.forEach((pixel: image.PixelMap) => {
+      const key = BannerImageLoader.keyOf(pixel);
+      if (key.length > 0) keys.push(key);
+    });
     const banner = this.activeBanner();
-    BannerImageLoader.setActive(banner
-      ? [BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight())]
-      : []);
+    if (banner) {
+      keys.push(BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()));
+    }
+    BannerImageLoader.setActive(keys);
     this.pruneBannerPixels();
   }
 
