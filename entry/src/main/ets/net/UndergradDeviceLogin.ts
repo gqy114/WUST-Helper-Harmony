@@ -148,30 +148,53 @@ async function relaySchoolRequest(request: RelayRequest): Promise<RelayResponse>
   }
 
   const client = rcp.createSession();
+  let receivedBytes = 0;
+  let tooLarge = false;
+  const chunks: Uint8Array[] = [];
   try {
     const relay = new rcp.Request(target, method === 'POST' ? 'POST' : 'GET', headers, body);
     relay.configuration = {
       transfer: { autoRedirect: false, timeout: { connectMs: 15000, transferMs: 30000 } },
       tracing: {
         httpEventsHandler: {
-          onDownloadProgress: (_total: number, received: number): void => {
-            if (received > MAX_BODY_BYTES) client.cancel(relay);
+          // 不依赖 Content-Length：服务端不提供总大小时，下载进度回调可能不触发。
+          // 这里按收到的每个分片累计，超过 10MiB 立即取消，避免整包读进内存后才检查。
+          onDataReceive: (incoming: ArrayBuffer): void => {
+            if (tooLarge) return;
+            receivedBytes += incoming.byteLength;
+            if (receivedBytes > MAX_BODY_BYTES) {
+              tooLarge = true;
+              chunks.length = 0;
+              client.cancel(relay);
+              return;
+            }
+            chunks.push(new Uint8Array(incoming.slice(0)));
           }
         }
       }
     };
     const response = await client.fetch(relay);
-    if (response.body && response.body.byteLength > MAX_BODY_BYTES) {
+    if (tooLarge || receivedBytes > MAX_BODY_BYTES) {
       return { kind: 'response', id, error: '响应体过大' };
+    }
+    let responseBody = new Uint8Array(0);
+    if (chunks.length > 0) {
+      responseBody = new Uint8Array(receivedBytes);
+      let offset = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        responseBody.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
+      }
     }
     return {
       kind: 'response',
       id,
       status_code: response.statusCode,
       headers: headersToRecord(response.headers),
-      body_base64: response.body ? base64Encode(new Uint8Array(response.body)) : ''
+      body_base64: responseBody.byteLength > 0 ? base64Encode(responseBody) : ''
     };
   } catch (error) {
+    if (tooLarge) return { kind: 'response', id, error: '响应体过大' };
     return { kind: 'response', id, error: `手机无法访问学校：${(error as Error).message ?? '网络错误'}` };
   } finally {
     client.close();

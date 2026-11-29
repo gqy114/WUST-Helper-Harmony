@@ -1,4 +1,4 @@
-import { HttpRequest, RequestResult } from './HttpRequest';
+﻿import { HttpRequest, RequestResult } from './HttpRequest';
 
 interface RecoveryResponse<T> { code?: number; message?: string; data?: T; }
 export interface RecoveryCaptcha { recovery_id?: string; image_base64?: string; }
