@@ -25,6 +25,7 @@ export class AppStorage {
   private static instance: AppStorage;
   private kvStore: preferences.Preferences | null = null;
   onElectricityRoomsChanged?: () => void;
+  private cachedStudentId: string = '';
 
   private constructor() {}
 
@@ -329,7 +330,16 @@ export class AppStorage {
   }
   async getToken(): Promise<string> { return this.getStr('token'); }
   async setToken(v: string): Promise<void> { return this.putStr('token', v); }
-  async getStudentId(): Promise<string> { return this.getStr('studentId'); }
+  async getStudentId(): Promise<string> {
+    const value = await this.getStr('studentId');
+    this.cachedStudentId = value.trim();
+    return value;
+  }
+
+  /** 同步读取最近一次落盘的学号，用于卡片点击时固定发起账号。 */
+  getCachedStudentId(): string {
+    return this.cachedStudentId;
+  }
   async setStudentId(v: string): Promise<void> {
     this.accountChangesPending++;
     this.bumpSessionEpoch();
@@ -350,6 +360,7 @@ export class AppStorage {
       // 先由旧账号认领旧全局资料；不能等切号后才由新账号第一次读取触发迁移。
       await this.claimLegacyProfileForAccount(await this.getStudentId());
       await this.putStr('studentId', v);
+      this.cachedStudentId = (v || '').trim();
       // 登录后立即认领旧档案。
       await this.claimLegacyArchives();
       await this.claimLegacyProfileForAccount(v);
@@ -835,10 +846,11 @@ export class AppStorage {
   }
 
   async setWidgetScheduleArchive(formId: string, archiveId: string,
-    expectedEpoch: number = this.sessionEpoch): Promise<void> {
+    expectedEpoch: number = this.sessionEpoch, expectedAccount: string = ''): Promise<void> {
     if (!formId || !archiveId || expectedEpoch !== this.sessionEpoch) return;
     const epoch = expectedEpoch;
     const writeAccount = (await this.getStudentId()).trim();
+    if (expectedAccount && writeAccount !== expectedAccount.trim()) return;
     return this.enqueueCourseWrite(async () => {
       if (this.sessionEpoch !== epoch) return;
       const account = (await this.getStudentId()).trim();

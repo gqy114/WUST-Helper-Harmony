@@ -73,6 +73,7 @@ export interface WidgetSnapshot {
   dailyWeekday?: string;
   countdownSlides?: string;
   scheduleArchiveId?: string;
+  cardAccount?: string;
   scheduleOptions?: string;
 }
 
@@ -562,6 +563,7 @@ export class WidgetData {
         snapshot.scheduleArchiveId = schedule.archiveId;
         snapshot.scheduleOptions = JSON.stringify(options);
       }
+      snapshot.cardAccount = (await storage.getStudentId()).trim();
       snapshot.campus = campus;
     }
     snapshot.bg = bg;

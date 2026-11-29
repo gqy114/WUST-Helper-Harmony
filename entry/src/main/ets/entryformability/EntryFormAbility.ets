@@ -19,6 +19,7 @@ const FORM_MODE_PREFIX = 'widgetFormMode_';
 interface WidgetCardMessage {
   action?: string;
   archiveId?: string;
+  account?: string;
 }
 
 export default class EntryFormAbility extends FormExtensionAbility {
@@ -131,7 +132,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
     } catch {
       event = undefined;
     }
-    this.applyData(formId, event?.action === 'selectArchive' ? event.archiveId : undefined);
+    this.applyData(formId, event?.action === 'selectArchive' ? event.archiveId : undefined,
+      event?.action === 'selectArchive' ? event.account : undefined);
   }
 
   onChangeFormVisibility(newStatus: Record<string, number>): void {
@@ -176,16 +178,17 @@ export default class EntryFormAbility extends FormExtensionAbility {
     });
   }
 
-  private applyData(formId: string, archiveId?: string): void {
-    // 点击发生时记录会话版本；排队期间切号就让这次旧操作失效。
+  private applyData(formId: string, archiveId?: string, expectedAccount: string = ''): void {
+    // 点击发生时同时记录账号和会话版本；排队期间切号就让这次旧操作失效。
     const clickEpoch = AppStorage.getInstance().getSessionEpoch();
+    const clickAccount = expectedAccount || AppStorage.getInstance().getCachedStudentId();
     this.enqueue(async () => {
       if (typeof archiveId === 'string' && archiveId) {
         await this.ensureStorage();
         const storage = AppStorage.getInstance();
         const mode = await storage.getSettingString(FORM_MODE_PREFIX + formId, '');
         if (mode === 'daily' || mode === 'weekly') {
-          await storage.setWidgetScheduleArchive(formId, archiveId, clickEpoch);
+          await storage.setWidgetScheduleArchive(formId, archiveId, clickEpoch, clickAccount);
         }
       }
       const data = await this.buildBindingData(formId);

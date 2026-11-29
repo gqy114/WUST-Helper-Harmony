@@ -42,6 +42,7 @@ struct WidgetCard {
   @LocalStorageProp('dailyWeekday') dailyWeekday: string = '';
 
   @LocalStorageProp('scheduleArchiveId') scheduleArchiveId: string = '';
+  @LocalStorageProp('cardAccount') cardAccount: string = '';
   @LocalStorageProp('scheduleOptions') scheduleOptions: string = '';
   @State private choosingArchive: boolean = false;
   @State private archivePage: number = 0;
@@ -67,7 +68,7 @@ struct WidgetCard {
 
   private selectArchive(id: string): void {
     this.choosingArchive = false;
-    postCardAction(this, { action: 'message', params: { action: 'selectArchive', archiveId: id } });
+    postCardAction(this, { action: 'message', params: { action: 'selectArchive', archiveId: id, account: this.cardAccount } });
   }
 
   private openApp(): void {

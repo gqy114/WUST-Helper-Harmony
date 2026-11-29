@@ -393,3 +393,14 @@ test('卡片点击入队后切号，旧账号的课表选择不会覆盖新账�
   await storage.setWidgetScheduleArchive('form1', 'mine', clickEpoch);
   assert.equal(await storage.getSettingString('widgetScheduleArchive_form1_B', ''), 'shared_b');
 });
+
+test('卡片点击消息携带发起账号，执行时核对账号和会话', async () => {
+  const card = await readFile(new URL('../entry/src/main/ets/widget/WidgetCard.ets', import.meta.url), 'utf8');
+  assert.match(card, /params: \{ action: 'selectArchive', archiveId: id, account: this\.cardAccount \}/,
+    '卡片点击没有携带账号');
+  const form = await readFile(new URL('../entry/src/main/ets/entryformability/EntryFormAbility.ets', import.meta.url), 'utf8');
+  assert.match(form, /applyData\(formId, event\?\.action === 'selectArchive' \? event\.archiveId : undefined,/,
+    '没有把卡片消息传给 applyData');
+  assert.match(form, /expectedAccount \|\| AppStorage\.getInstance\(\)\.getCachedStudentId\(\)/,
+    '没有固定点击时账号');
+});
