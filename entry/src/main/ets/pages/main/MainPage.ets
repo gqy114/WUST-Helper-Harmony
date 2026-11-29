@@ -498,24 +498,21 @@ struct MainPage {
   }
 
   private syncActiveBanner(): void {
-    const keys: string[] = [];
-    // 已持有但还没换掉的像素也要保护：窗口宽度变化后旧图仍可能正在显示。
-    this.bannerPixels.forEach((pixel: image.PixelMap) => {
-      const key = BannerImageLoader.keyOf(pixel);
-      if (key.length > 0) keys.push(key);
-    });
     const banner = this.activeBanner();
-    if (banner) {
-      keys.push(BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()));
-    }
-    BannerImageLoader.setActive(keys);
+    // 只保护当前这一张；其余图片可以按 24MiB 上限淘汰，避免缓存越积越大。
+    BannerImageLoader.setActive(banner
+      ? [BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight())]
+      : []);
     this.pruneBannerPixels();
   }
 
   private pruneBannerPixels(): void {
+    const banner = this.activeBanner();
+    const activeKey = banner ? this.bannerKey(banner) : '';
     const next = new Map<string, image.PixelMap>();
     this.bannerPixels.forEach((pixel, key) => {
-      if (BannerImageLoader.owns(pixel)) next.set(key, pixel);
+      // 只保留当前页；已切换走的图交给缓存按上限淘汰。
+      if (key === activeKey && BannerImageLoader.owns(pixel)) next.set(key, pixel);
     });
     if (next.size !== this.bannerPixels.size) this.bannerPixels = next;
   }
@@ -531,6 +528,8 @@ struct MainPage {
       const width = this.bannerDecodeWidth();
       const height = this.bannerDecodeHeight();
       const pixel = await BannerImageLoader.load(banner.imageUrl, width, height);
+      const current = this.activeBanner();
+      if (!current || this.bannerKey(current) !== key) return;
       this.pruneBannerPixels();
       if (!this.homeBanners.some((item: HomeBanner) => this.bannerKey(item) === key)) return;
       if (!pixel) {

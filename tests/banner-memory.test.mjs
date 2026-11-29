@@ -75,3 +75,36 @@ test('同一图片更换解码尺寸时只保护当前尺寸，旧尺寸按上�
   assert.equal(released, 1);
   assert.deepEqual(sizes, [[600, 300], [600, 300], [600, 300]]);
 });
+
+test('连续加载十张图片时只保留当前页，缓存不超过 24MiB', async () => {
+  const context = createContext({ console });
+  const mod = new SourceTextModule(stripTypeScriptTypes(await source('utils/BannerImageLoader.ets'), {
+    mode: 'transform',
+  }), { context });
+  const http = {
+    createHttp: () => ({ request: async () => ({ responseCode: 200, result: new ArrayBuffer(10) }), destroy() {} }),
+    RequestMethod: { GET: 1 }, HttpDataType: { ARRAY_BUFFER: 1 },
+  };
+  let released = 0;
+  const image = { createImageSource: () => ({
+    getImageInfo: async () => ({ size: { width: 1200, height: 600 } }),
+    createPixelMap: async () => ({
+      getPixelBytesNumber: () => 4 * 1024 * 1024, release: () => released++
+    }),
+    release() {},
+  }) };
+  await mod.link(path => {
+    const [name, dependency] = path === '@kit.NetworkKit' ? ['http', http] : ['image', image];
+    return new SyntheticModule([name], function () { this.setExport(name, dependency); }, { context });
+  });
+  await mod.evaluate();
+  const loader = mod.namespace.BannerImageLoader;
+  for (let i = 0; i < 10; i++) {
+    const url = `https://example.test/banner-${i}`;
+    loader.setActive([loader.displayKey(url, 600, 300)]);
+    const bitmap = await loader.load(url, 600, 300);
+    assert.ok(loader.owns(bitmap));
+    assert.ok(loader.totalBytes <= 24 * 1024 * 1024, `第 ${i + 1} 张后缓存超限`);
+  }
+  assert.ok(released >= 4, '应淘汰至少 6 张旧图');
+});
