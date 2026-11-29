@@ -187,7 +187,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
         await this.ensureStorage();
         const storage = AppStorage.getInstance();
         const mode = await storage.getSettingString(FORM_MODE_PREFIX + formId, '');
-        if (mode === 'daily' || mode === 'weekly') {
+        // 卡片没有带发起账号时拒绝写入，避免把点击算到当前账号头上。
+        if ((mode === 'daily' || mode === 'weekly') && clickAccount) {
           await storage.setWidgetScheduleArchive(formId, archiveId, clickEpoch, clickAccount);
         }
       }

@@ -404,3 +404,20 @@ test('卡片点击消息携带发起账号，执行时核对账号和会话', as
   assert.match(form, /expectedAccount \|\| AppStorage\.getInstance\(\)\.getCachedStudentId\(\)/,
     '没有固定点击时账号');
 });
+
+test('卡片课表、选项和账号来自同一次读取，自动刷新不重置旧选择', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  const mine = { id: 'mine', name: '我的课表', semester: '2026-2027-1', courses: [], isMine: true };
+  const friend = { id: 'shared_b', name: 'B 的课表', semester: '2026-2027-1', courses: [], isMine: false };
+  await storage.setCourseArchives([mine, friend]);
+  await storage.setWidgetScheduleArchive('f1', friend.id, epoch, 'A');
+  const before = await storage.getWidgetSchedule('f1');
+  assert.equal(before.account, 'A');
+  assert.equal(before.archiveId, friend.id);
+  await storage.setSettingString('widgetScheduleArchive_f1_A', 'missing');
+  const fallback = await storage.getWidgetSchedule('f1');
+  assert.equal(fallback.archiveId, 'mine');
+  assert.equal(await storage.getSettingString('widgetScheduleArchive_f1_A', ''), 'missing', '自动刷新重写了旧选择');
+});

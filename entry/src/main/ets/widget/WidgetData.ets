@@ -563,7 +563,7 @@ export class WidgetData {
         snapshot.scheduleArchiveId = schedule.archiveId;
         snapshot.scheduleOptions = JSON.stringify(options);
       }
-      snapshot.cardAccount = (await storage.getStudentId()).trim();
+      snapshot.cardAccount = schedule.account;
       snapshot.campus = campus;
     }
     snapshot.bg = bg;

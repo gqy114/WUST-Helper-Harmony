@@ -10,6 +10,7 @@ import { common } from '@kit.AbilityKit';
 import { ScheduleSettings, DEFAULT_SETTINGS, CourseArchive, CourseData } from '../model/CourseModel';
 
 export interface WidgetSchedule {
+  account: string;
   archiveId: string;
   archives: CourseArchive[];
   courses: CourseData[];
@@ -839,9 +840,12 @@ export class AppStorage {
       const matchingArchiveStart = archiveId !== 'mine' || AppStorage.isTermStartForSemester(archiveStart, semester)
         ? archiveStart : '';
       const termStart = ownStart || matchingArchiveStart || AppStorage.archiveTermStartForSemester(semester);
-      if (epoch !== this.sessionEpoch) return { archiveId: '', archives: [], courses: [], termStart: '', semester: '' };
-      if (formId && saved !== archiveId) await this.putStr(key, archiveId);
-      return { archiveId, archives, courses, termStart, semester };
+      if (epoch !== this.sessionEpoch) {
+        return { account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: '' };
+      }
+      // 首次生成卡片时记录当前选择；之后只有点击才能改，自动刷新不能重置旧选择。
+      if (formId && !saved && archiveId) await this.putStr(key, archiveId);
+      return { account: studentId.trim(), archiveId, archives, courses, termStart, semester };
     });
   }
 
@@ -850,6 +854,7 @@ export class AppStorage {
     if (!formId || !archiveId || expectedEpoch !== this.sessionEpoch) return;
     const epoch = expectedEpoch;
     const writeAccount = (await this.getStudentId()).trim();
+    if (!writeAccount) return;
     if (expectedAccount && writeAccount !== expectedAccount.trim()) return;
     return this.enqueueCourseWrite(async () => {
       if (this.sessionEpoch !== epoch) return;
