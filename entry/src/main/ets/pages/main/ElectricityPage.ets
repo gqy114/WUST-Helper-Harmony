@@ -41,7 +41,20 @@ struct ElectricityPage {
       if (!await this.isRoomSessionCurrent()) return;
       if (readEpoch !== this.roomEpoch) localRooms = await this.localSavedRooms();
       const snapshotEpoch = this.roomEpoch;
-      const rooms: YKTSavedRoom[] = cloudRooms.concat(localRooms.filter(local =>
+      const rooms: YKTSavedRoom[] = cloudRooms.map((cloud: YKTSavedRoom) => {
+        const local = localRooms.find((item: YKTSavedRoom) => item.id === cloud.id);
+        // 云端记录缺余额时保留本地上次查到的值，不能把 12 kWh 覆盖成空。
+        const remaining = String(cloud.remaining ?? '').trim();
+        const unit = String(cloud.unit ?? '').trim();
+        const merged: YKTSavedRoom = {
+          id: cloud.id,
+          name: cloud.name || local?.name,
+          type: cloud.type || local?.type,
+          remaining: remaining.length > 0 ? remaining : local?.remaining,
+          unit: unit.length > 0 ? unit : local?.unit
+        };
+        return merged;
+      }).concat(localRooms.filter(local =>
         !cloudRooms.some(cloud => cloud.id === local.id)));
       this.savedRooms = rooms;
       for (let i = 0; i < rooms.length; i++) {
@@ -52,7 +65,17 @@ struct ElectricityPage {
           result.push({ id: room.id, name: room.name || '我的寝室', type: room.type || '', remaining: balance.remaining, unit: balance.unit });
           room.remaining = balance.remaining;
           room.unit = balance.unit;
-        } catch { console.warn('ElectricityPage', `room query failed: ${room.id}`); }
+        } catch {
+          console.warn('ElectricityPage', `room query failed: ${room.id}`);
+          // 实时查询失败时继续展示上次缓存余额，不要突然变成占位。
+          const cached = String(room.remaining ?? '').trim();
+          if (cached.length > 0) {
+            result.push({
+              id: room.id, name: room.name || '我的寝室', type: room.type || '',
+              remaining: cached, unit: room.unit || '度'
+            });
+          }
+        }
       }
       // 后台读到空列表不代表用户删除了电表；迟到的快照也不能覆盖重登后的缓存。
       if (rooms.length > 0) await this.saveLocalRooms(snapshotEpoch);
