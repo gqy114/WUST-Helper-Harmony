@@ -829,10 +829,10 @@ export class AppStorage {
       const account = (await this.getStudentId()).trim();
       // 排队期间切号：旧账号未完成的卡片设置不能写到新账号。
       if (!writeAccount || account !== writeAccount || this.sessionEpoch !== epoch) return;
-      const key = await this.archiveKey('widgetScheduleArchive_' + formId);
-      if (this.sessionEpoch !== epoch) return;
+      // 键必须固定为发起操作时的账号，不能在等待期间按新账号重新计算。
+      const key = 'widgetScheduleArchive_' + formId + '_' + writeAccount;
       const archives = await this.getCourseArchives();
-      if (this.sessionEpoch !== epoch) return;
+      if (this.sessionEpoch !== epoch || (await this.getStudentId()).trim() !== writeAccount) return;
       if (archiveId === 'mine' || archives.some(item => item.id === archiveId)) await this.putStr(key, archiveId);
     });
   }
