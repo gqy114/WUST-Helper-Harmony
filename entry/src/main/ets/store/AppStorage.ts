@@ -279,7 +279,7 @@ export class AppStorage {
 
   async getSemester(): Promise<string> { return this.getStr('semester'); }
   async setSemester(v: string): Promise<void> {
-    this.bumpSessionEpoch();
+    // 学期变化只影响课表数据，不属于账号会话切换，不能推进 sessionEpoch。
     return this.putStr('semester', v);
   }
   async getSelectSemester(): Promise<string> { return this.getStr('selectSemester'); }
@@ -388,6 +388,26 @@ export class AppStorage {
 
   async getPassword(): Promise<string> { return this.getStr('password'); }
   async setPassword(v: string): Promise<void> { return this.putStr('password', v); }
+
+  /** 主动退出登录时清空全部认证数据，避免下次打开登录页回填密码。 */
+  async clearCredentials(): Promise<void> {
+    this.accountChangesPending++;
+    try {
+      await this.profileWriteChain;
+      await this.setIsLogin(false);
+      await this.putStr('password', '');
+      await this.putStr('token', '');
+      await this.putNum('token_update_time', 0);
+      await this.putNum('token_last_use_time', 0);
+      await this.putStr('appAuthAccessToken', '');
+      await this.putStr('appAuthRefreshToken', '');
+      await this.putNum('appAuthExpiresAt', 0);
+      await this.putNum('appAuthRefreshExpiresAt', 0);
+      await this.putStr('login_msg', '');
+    } finally {
+      this.accountChangesPending--;
+    }
+  }
   async getPhysicalExperimentPassword(): Promise<string> { return this.getStr('physicalExperimentPassword'); }
   async setPhysicalExperimentPassword(v: string): Promise<void> { return this.putStr('physicalExperimentPassword', v); }
   async getMessage(): Promise<string> { return this.getStr('login_msg'); }

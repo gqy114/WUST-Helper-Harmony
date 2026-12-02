@@ -271,11 +271,7 @@ struct MinePage {
 
   private async clearLoginState(): Promise<void> {
     const s = PreferenceStorage.getInstance();
-    await s.setToken('');
-    await s.setTokenUpdateTime(0);
-    await s.setTokenLastUseTime(0);
-    await s.setIsLogin(false);
-    await s.setMessage('');
+    await s.clearCredentials();
     await StorageUtil.clearLoginInfo();
   }
 

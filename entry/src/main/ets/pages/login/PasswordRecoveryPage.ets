@@ -250,13 +250,7 @@ struct PasswordRecoveryPage {
       return;
     }
     this.busy = true;
-    try {
-      this.resultNeedsLogin = await this.clearMatchingSavedPassword();
-    } catch {
-      this.busy = false;
-      promptAction.showToast({ message: '无法清除本机旧密码，请稍后重试', duration: 2400 });
-      return;
-    }
+    let uncertain = false;
     try {
       await PasswordRecoveryApi.reset(this.recoveryId, this.newPassword);
       this.resultMessage = '密码修改成功，请使用新密码重新登录教务系统。';
@@ -267,14 +261,21 @@ struct PasswordRecoveryPage {
           this.handleRecoveryError(error as Error, '会话已过期');
           return;
         }
-        // 密码规则不通过等业务错误：留在设置页，允许修改后重试。
+        // 密码规则不通过等业务错误：保留本机旧凭据，留在设置页允许重试。
         promptAction.showToast({ message: error.message || '密码修改失败', duration: 2400 });
         this.busy = false;
         return;
       }
-      // The server may have processed the request before a timeout or other failure.
-      // Do not submit it again automatically, and do not claim that it failed.
+      // 结果无法确认时先清掉旧密码，避免自动刷新继续使用已失效的旧密码。
+      uncertain = true;
       this.resultMessage = '本次提交的结果无法确认。请先尝试用新密码登录，确认后再决定是否重新操作。';
+    }
+    try {
+      this.resultNeedsLogin = await this.clearMatchingSavedPassword();
+    } catch {
+      if (!uncertain) {
+        promptAction.showToast({ message: '密码已修改，请手动使用新密码登录', duration: 2400 });
+      }
     }
     this.recoveryId = '';
     this.newPassword = '';

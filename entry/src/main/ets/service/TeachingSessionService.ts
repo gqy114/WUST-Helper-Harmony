@@ -10,6 +10,8 @@ export class TeachingSessionService {
   private static refreshEpoch: number = -1;
   private static lastAttemptAt: number = 0;
   private static lastSuccessAt: number = 0;
+  private static lastFailureAt: number = 0;
+  private static failureCount: number = 0;
 
   static async hasSavedIdentity(): Promise<boolean> {
     const storage = AppStorage.getInstance();
@@ -27,8 +29,15 @@ export class TeachingSessionService {
     if (!force && token.length > 0) return true;
 
     const now = Date.now();
+    if (TeachingSessionService.refreshEpoch !== epoch) {
+      // 换号后重新开始计算退避，不继承上一个账号的失败次数。
+      TeachingSessionService.failureCount = 0;
+      TeachingSessionService.lastFailureAt = 0;
+    }
     if (TeachingSessionService.refreshEpoch === epoch) {
       if (TeachingSessionService.inFlight) return TeachingSessionService.inFlight;
+      const cooldown = Math.min(300_000, 30_000 * Math.pow(2, Math.max(0, TeachingSessionService.failureCount - 1)));
+      if (TeachingSessionService.failureCount > 0 && now - TeachingSessionService.lastFailureAt < cooldown) return false;
       if (!force && now - TeachingSessionService.lastAttemptAt < 30_000) return false;
     }
 
@@ -43,10 +52,18 @@ export class TeachingSessionService {
         const refreshed = graduate
           ? await ApiService.refreshGraduateToken(storage, sid, password, epoch)
           : await ApiService.refreshUndergradToken(storage, sid, password, epoch);
-        if (!refreshed || !storage.isSessionCurrent(epoch)) return false;
+        if (!refreshed || !storage.isSessionCurrent(epoch)) {
+          TeachingSessionService.lastFailureAt = Date.now();
+          TeachingSessionService.failureCount++;
+          return false;
+        }
+        TeachingSessionService.failureCount = 0;
+        TeachingSessionService.lastFailureAt = 0;
         TeachingSessionService.lastSuccessAt = Date.now();
         return true;
       } catch {
+        TeachingSessionService.lastFailureAt = Date.now();
+        TeachingSessionService.failureCount++;
         return false;
       }
     })();

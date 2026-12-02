@@ -286,3 +286,32 @@ test('电表缓存合并时保留仍未读到的本地电表，更新云端匹�
     { id: 'shared', remaining: '20' }, { id: 'local' },
   ]);
 });
+
+test('主动退出登录会清空密码、令牌和 AppAuth，且学期变化不再推进会话版本', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setPassword('secret');
+  await storage.setToken('teaching-token');
+  const epoch = storage.getSessionEpoch();
+  await storage.setAppAuthTokensIfSession(epoch, 'A', 'access', 'refresh', 1, 2);
+  await storage.setIsLogin(true);
+  await storage.clearCredentials();
+  assert.equal(await storage.getPassword(), '');
+  assert.equal(await storage.getToken(), '');
+  assert.equal(await storage.getAppAuthAccessToken(), '');
+  assert.equal(await storage.getAppAuthRefreshToken(), '');
+  assert.equal(await storage.getIsLogin(), false);
+  assert.ok(storage.getSessionEpoch() > epoch, '退出登录应让旧会话失效');
+
+  const stable = storage.getSessionEpoch();
+  await storage.setSemester('2026-2027-2');
+  assert.equal(storage.getSessionEpoch(), stable, '学期变化不应推进会话版本');
+});
+
+test('退出登录后不回填密码，且认证数据不进入系统备份', async () => {
+  const login = await source('../entry/src/main/ets/pages/login/LoginPage.ets');
+  assert.match(login, /this\.password = loggedIn \? \(await s\.getPassword\(\)\) : ''/,
+    '未登录时仍会回填密码');
+  const backup = JSON.parse(await source('../entry/src/main/resources/base/profile/backup_config.json'));
+  assert.equal(backup.allowToBackupRestore, false, '仍允许备份包含密码的 Preferences');
+});
