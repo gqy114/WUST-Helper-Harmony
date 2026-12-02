@@ -192,7 +192,12 @@ export default class EntryFormAbility extends FormExtensionAbility {
           await storage.setWidgetScheduleArchive(formId, archiveId, clickEpoch, clickAccount);
         }
       }
+      await this.ensureStorage();
+      const storage = AppStorage.getInstance();
+      const renderEpoch = storage.getSessionEpoch();
+      if (!storage.isSessionCurrent(renderEpoch)) return;
       const data = await this.buildBindingData(formId);
+      if (!storage.isSessionCurrent(renderEpoch)) return;
       await formProvider.updateForm(formId, data);
     });
   }

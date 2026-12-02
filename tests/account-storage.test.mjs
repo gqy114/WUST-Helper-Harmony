@@ -421,3 +421,43 @@ test('卡片课表、选项和账号来自同一次读取，自动刷新不重�
   assert.equal(fallback.archiveId, 'mine');
   assert.equal(await storage.getSettingString('widgetScheduleArchive_f1_A', ''), 'missing', '自动刷新重写了旧选择');
 });
+
+test('切号进行中拒绝生成混合账号的桌面课表', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setSemester('2026-2027-1');
+  await storage.setCurrentCourses(courses('A 的课程'));
+  let release;
+  storage.profileWriteChain = new Promise(resolve => { release = resolve; });
+  const switchAccount = storage.setStudentId('B');
+  try {
+    const schedule = await storage.getWidgetSchedule('daily-switch');
+    assert.equal(schedule.account, '');
+    assert.equal(schedule.courses.length, 0);
+  } finally {
+    release();
+    await switchAccount;
+  }
+});
+
+test('同一学号切换身份清除旧教务密码和令牌', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setToken('undergrad-token');
+  await storage.setPassword('undergrad-password');
+  await storage.setIsGraduate(true);
+  assert.equal(await storage.getToken(), '');
+  assert.equal(await storage.getPassword(), '');
+});
+
+test('升级后桌面卡片沿用本学期旧版准确开学日期', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setSemester('2026-2027-1');
+  await storage.setTermStartDate('2026-09-14');
+  await storage.setCourseArchives([{ id: 'mine', name: '我的课表', isMine: true,
+    semester: '2026-2027-1', termStartDate: '2026-09-07', courses: [] }]);
+  assert.equal((await storage.getWidgetSchedule('weekly')).termStart, '2026-09-14');
+  await storage.setSemester('2026-2027-2');
+  assert.match((await storage.getWidgetSchedule('daily')).termStart, /^2027-/);
+});

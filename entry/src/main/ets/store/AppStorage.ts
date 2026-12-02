@@ -395,6 +395,8 @@ export class AppStorage {
       const previous = await this.getIsGraduate();
       if (previous !== v) {
         this.authIdentityVersion++;
+        await this.putStr('token', '');
+        await this.putStr('password', '');
         await this.putStr('appAuthAccessToken', '');
         await this.putStr('appAuthRefreshToken', '');
       }
@@ -811,9 +813,13 @@ export class AppStorage {
   }
 
   async getWidgetSchedule(formId: string = ''): Promise<WidgetSchedule> {
+    const epoch = this.sessionEpoch;
+    const empty: WidgetSchedule = { account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: '' };
+    if (!this.isSessionCurrent(epoch)) return empty;
     return this.enqueueCourseWrite(async () => {
-      const epoch = this.sessionEpoch;
+      if (!this.isSessionCurrent(epoch)) return empty;
       const studentId = await this.getStudentId();
+      if (!this.isSessionCurrent(epoch)) return empty;
       const key = await this.archiveKey('widgetScheduleArchive_' + formId);
       const current = await this.getCurrentArchiveId();
       const archives = await this.getCourseArchives();
@@ -839,12 +845,15 @@ export class AppStorage {
       const archiveStart = selected?.semester === semester ? selected?.termStartDate || '' : '';
       const matchingArchiveStart = archiveId !== 'mine' || AppStorage.isTermStartForSemester(archiveStart, semester)
         ? archiveStart : '';
-      const termStart = ownStart || matchingArchiveStart || AppStorage.archiveTermStartForSemester(semester);
-      if (epoch !== this.sessionEpoch) {
-        return { account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: '' };
-      }
+      const legacy = archiveId === 'mine' && !ownStart && (liveOwn || !matchingArchiveStart)
+        ? await this.getTermStartDate() : '';
+      const legacyStart = AppStorage.isTermStartForSemester(legacy, semester) ? legacy : '';
+      const fallbackStart = liveOwn ? legacyStart || matchingArchiveStart : matchingArchiveStart || legacyStart;
+      const termStart = ownStart || fallbackStart || AppStorage.archiveTermStartForSemester(semester);
+      if (!this.isSessionCurrent(epoch)) return empty;
       // 首次生成卡片时记录当前选择；之后只有点击才能改，自动刷新不能重置旧选择。
       if (formId && !saved && archiveId) await this.putStr(key, archiveId);
+      if (!this.isSessionCurrent(epoch)) return empty;
       return { account: studentId.trim(), archiveId, archives, courses, termStart, semester };
     });
   }

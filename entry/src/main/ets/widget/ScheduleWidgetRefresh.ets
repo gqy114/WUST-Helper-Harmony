@@ -11,7 +11,7 @@ export class ScheduleWidgetRefresh {
     const dark = context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     ScheduleWidgetRefresh.queue = ScheduleWidgetRefresh.queue.then(async () => {
       const storage = AppStorage.getInstance();
-      if (epoch !== storage.getSessionEpoch()) return;
+      if (!storage.isSessionCurrent(epoch)) return;
       const forms = await formProvider.getPublishedRunningFormInfos();
       for (const info of forms) {
         const fallback = info.formName === 'wust_daily' ? WIDGET_MODE_DAILY
@@ -20,7 +20,7 @@ export class ScheduleWidgetRefresh {
         if (mode !== WIDGET_MODE_DAILY && mode !== WIDGET_MODE_WEEKLY) continue;
         try {
           const snapshot = await WidgetData.build(storage, dark, mode, info.formId);
-          if (epoch !== storage.getSessionEpoch()) return;
+          if (!storage.isSessionCurrent(epoch)) return;
           await formProvider.updateForm(info.formId, formBindingData.createFormBindingData(snapshot));
         } catch (error) {
           console.warn('ScheduleWidgetRefresh', '卡片刷新失败: ' + JSON.stringify(error));
