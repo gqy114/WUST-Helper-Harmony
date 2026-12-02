@@ -219,6 +219,8 @@ export class UndergradDeviceLogin {
     let sessionKey: Uint8Array | undefined = undefined;
     let settled = false;
     let startSubmitted = false;
+    let closed = false;
+    let pendingDecodes = 0;
     let timer: number = -1;
     let startTimer: number = -1;
 
@@ -259,7 +261,9 @@ export class UndergradDeviceLogin {
         // 连接已建立，等待后端下发 RSA 公钥。
       });
       socket.on('close', () => {
-        if (!settled) fail('登录连接已断开，请重试');
+        closed = true;
+        // 服务端可能发出最终结果后立即关闭，先处理已经收到的消息。
+        if (pendingDecodes === 0 && !settled) fail('登录连接已断开，请重试');
       });
       socket.on('error', () => {
         if (!settled) fail('无法连接登录服务，请检查网络');
@@ -280,17 +284,26 @@ export class UndergradDeviceLogin {
             return;
           }
           if (!startSubmitted || !sessionKey || !message.nonce || !message.data) return;
-          const plain = await aesGcmDecrypt(sessionKey, base64Decode(message.nonce), SERVER_AAD,
-            base64Decode(message.data));
-          if (settled) return;
-          const payload = JSON.parse(plain) as DevicePayload;
+          pendingDecodes++;
+          let payload: DevicePayload;
+          try {
+            const plain = await aesGcmDecrypt(sessionKey, base64Decode(message.nonce), SERVER_AAD,
+              base64Decode(message.data));
+            if (settled) return;
+            payload = JSON.parse(plain) as DevicePayload;
+            if (payload.kind === 'result' && payload.result) {
+              finish(payload.result);
+              return;
+            }
+          } finally {
+            pendingDecodes--;
+            if (closed && pendingDecodes === 0 && !settled) fail('登录连接已断开，请重试');
+          }
+          if (closed || settled) return;
           if (payload.kind === 'request') {
             const response = await relaySchoolRequest(payload as RelayRequest);
             await sendJson(JSON.stringify(response as RelayResponse));
             return;
-          }
-          if (payload.kind === 'result' && payload.result) {
-            finish(payload.result);
           }
         } catch (error) {
           fail(`登录过程出错：${(error as Error).message ?? '未知错误'}`);
