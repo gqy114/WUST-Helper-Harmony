@@ -215,9 +215,13 @@ struct WidgetSettingsPage {
   private async refreshWidgetsInternal(showToast: boolean = true): Promise<void> {
     this.busy = true;
     const storage = PreferencesStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
     try {
-      this.snapshot = await WidgetData.build(storage, this.systemDark(),
+      if (!storage.isSessionCurrent(epoch)) return;
+      const preview = await WidgetData.build(storage, this.systemDark(),
         TAB_MODES[this.selectedTab] || 'countdown');
+      if (!storage.isSessionCurrent(epoch)) return;
+      this.snapshot = preview;
       const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
       this.publishedCount = infos.length;
       if (infos.length === 0) {
@@ -233,7 +237,8 @@ struct WidgetSettingsPage {
           const formMode = (await storage.getSettingString(
             `widgetFormMode_${infos[i].formId}`, '')).trim();
           const mode = formMode.length > 0 ? formMode : TAB_MODES[this.selectedTab] || 'countdown';
-          const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
+          const snapshot = await WidgetData.build(storage, this.systemDark(), mode, infos[i].formId);
+          if (!storage.isSessionCurrent(epoch)) return;
           const data = formBindingData.createFormBindingData(snapshot);
           await formProvider.updateForm(infos[i].formId, data);
           updated++;
