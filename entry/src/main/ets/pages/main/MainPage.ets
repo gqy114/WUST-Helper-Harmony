@@ -471,7 +471,9 @@ struct MainPage {
   }
 
   private bannerSource(banner: HomeBanner): image.PixelMap | Resource {
-    return this.bannerPixel(banner) ?? $r('app.media.default_banner');
+    return this.bannerPixel(banner) ??
+      BannerImageLoader.peek(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()) ??
+      $r('app.media.default_banner');
   }
 
   private bannerDecodeWidth(): number {
@@ -512,14 +514,19 @@ struct MainPage {
   }
 
   private pruneBannerPixels(): void {
-    const banner = this.activeBanner();
-    const activeKey = banner ? this.bannerKey(banner) : '';
+    const width = this.bannerDecodeWidth();
+    const height = this.bannerDecodeHeight();
     const next = new Map<string, image.PixelMap>();
-    this.bannerPixels.forEach((pixel, key) => {
-      // 只保留当前页；已切换走的图交给缓存按上限淘汰。
-      if (key === activeKey && BannerImageLoader.owns(pixel)) next.set(key, pixel);
-    });
-    if (next.size !== this.bannerPixels.size) this.bannerPixels = next;
+    let changed = false;
+    // Swiper 在 onChange 之前就会绘制目标页。保留缓存仍持有的像素给动画使用。
+    for (const banner of this.homeBanners) {
+      const key = this.bannerKey(banner);
+      const pixel = this.bannerPixel(banner) ?? BannerImageLoader.peek(banner.imageUrl, width, height);
+      if (!pixel) continue;
+      next.set(key, pixel);
+      if (this.bannerPixels.get(key) !== pixel) changed = true;
+    }
+    if (changed || next.size !== this.bannerPixels.size) this.bannerPixels = next;
   }
 
   private async loadBannerPixels(): Promise<void> {

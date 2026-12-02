@@ -37,7 +37,7 @@ test('只加载当前横幅，未解码时用本地占位，404 错误图不解�
   assert.match(loader, /response\.responseCode < 200 \|\| response\.responseCode >= 300/);
   assert.match(page, /const banner = this\.activeBanner\(\)/);
   assert.match(page, /this\.pendingBannerKeys\.has\(key\)/);
-  assert.match(page, /return this\.bannerPixel\(banner\) \?\? \$r\('app\.media\.default_banner'\)/);
+  assert.match(page, /return this\.bannerPixel\(banner\) \?\?[\s\S]*?BannerImageLoader\.peek\([\s\S]*?\?\?[\s\S]*?\$r\('app\.media\.default_banner'\)/);
 });
 
 test('同一图片更换解码尺寸时只保护当前尺寸，旧尺寸按上限释放', async () => {
@@ -115,4 +115,21 @@ test('切回缓存图片时同步取像素，窗口变宽时新旧尺寸都受�
   assert.match(loader, /static peek\(/, '缺少同步缓存读取');
   assert.match(page, /BannerImageLoader\.peek\(banner\.imageUrl, width, height\)/, '切回缓存没有首帧取图');
   assert.match(page, /keyOf\(held\)/, '窗口变宽后没有保护正在显示的旧尺寸图');
+});
+
+test('Swiper 渲染目标页早于 onChange 时直接使用缓存，不显示占位', async () => {
+  const page = await source('pages/main/MainPage.ets');
+  const method = page.slice(page.indexOf('  private bannerSource('), page.indexOf('  private bannerDecodeWidth('));
+  const cached = {};
+  const context = createContext({ BannerImageLoader: { peek: url => url === 'cached' ? cached : undefined },
+    $r: () => 'placeholder' });
+  const mod = new SourceTextModule(stripTypeScriptTypes('export class Page { ' + method + ' }', { mode: 'transform' }), { context });
+  await mod.link(() => {});
+  await mod.evaluate();
+  const instance = new mod.namespace.Page();
+  instance.bannerPixel = () => undefined;
+  instance.bannerDecodeWidth = () => 600;
+  instance.bannerDecodeHeight = () => 300;
+  assert.equal(instance.bannerSource({ imageUrl: 'cached' }), cached);
+  assert.equal(instance.bannerSource({ imageUrl: 'uncached' }), 'placeholder');
 });
