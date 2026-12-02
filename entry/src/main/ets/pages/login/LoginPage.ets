@@ -217,8 +217,7 @@ struct LoginPage {
   private onLoginClick(): void {
     console.info(TAG, 'onLoginClick entered');
     const sid = this.studentId.trim();
-    const pwd = this.password.trim();
-    console.info(TAG, 'onLoginClick sid=' + sid + ' pwdLen=' + pwd.length);
+    const pwd = this.password;
     if (sid.length !== 12) {
       console.info(TAG, 'onLoginClick validation failed, sidLen=' + sid.length);
       promptAction.showToast({ message: '请输入正确的学号(12位)', duration: 2000 });
