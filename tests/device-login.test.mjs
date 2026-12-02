@@ -119,7 +119,8 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
   }
 });
 
-async function loadDeviceLogin(socket, remote = {}, exposeRelay = false) {
+async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
+  decrypt = () => assert.fail('unexpected decrypt')) {
   const context = createContext({ console, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
   const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest };', { mode: 'transform' });
@@ -130,7 +131,7 @@ async function loadDeviceLogin(socket, remote = {}, exposeRelay = false) {
     '@kit.RemoteCommunicationKit': { rcp: remote },
     '@kit.BasicServicesKit': { BusinessError: undefined },
     './DeviceLoginCrypto': {
-      aesGcmDecrypt: () => assert.fail('unexpected decrypt'),
+      aesGcmDecrypt: decrypt,
       aesGcmEncrypt: async () => new Uint8Array(16),
       base64Decode: () => new Uint8Array(16),
       base64Encode: () => 'encoded',
@@ -172,6 +173,31 @@ test('设备登录只在发送凭据前断开时允许回退', async () => {
       device.canFallback(error) === !submitted);
     assert.equal(sent, submitted ? 2 : 0);
   }
+});
+
+test('设备登录正常关闭时仍处理已收到但尚未解密的结果', async () => {
+  const callbacks = new Map();
+  const outcome = { code: 200, message: 'test result' };
+  const decoded = Promise.withResolvers();
+  let sent = 0;
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async () => {
+      await callbacks.get('message')(undefined, '{"kind":"key","public_key":"test"}');
+      const received = callbacks.get('message')(undefined, '{"nonce":"nonce","data":"encrypted"}');
+      callbacks.get('close')(undefined, { code: 1000 });
+      decoded.resolve(JSON.stringify({ kind: 'result', result: outcome }));
+      await received;
+      return true;
+    },
+    send: async () => { sent++; return true; },
+    close: async () => true,
+  }, {}, false, () => decoded.promise);
+
+  const result = await device.login('test-id', 'test-password');
+  assert.equal(result.code, outcome.code);
+  assert.equal(result.message, outcome.message);
+  assert.equal(sent, 2);
 });
 
 test('新接口超时或返回 503 时回退旧 App 登录，切号后不提交保存的密码', async () => {
