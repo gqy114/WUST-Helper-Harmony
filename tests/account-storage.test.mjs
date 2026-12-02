@@ -432,6 +432,7 @@ test('切号进行中拒绝生成混合账号的桌面课表', async () => {
   const switchAccount = storage.setStudentId('B');
   try {
     const schedule = await storage.getWidgetSchedule('daily-switch');
+    assert.equal(schedule.status, 'switching');
     assert.equal(schedule.account, '');
     assert.equal(schedule.courses.length, 0);
   } finally {
@@ -460,4 +461,48 @@ test('升级后桌面卡片沿用本学期旧版准确开学日期', async () =>
   assert.equal((await storage.getWidgetSchedule('weekly')).termStart, '2026-09-14');
   await storage.setSemester('2026-2027-2');
   assert.match((await storage.getWidgetSchedule('daily')).termStart, /^2027-/);
+});
+
+test('自动刷新先入队，随后点击切换的档案不会被自动写入覆盖', async () => {
+  const { storage, control } = await createStorage();
+  await storage.setStudentId('A');
+  const sid = 'A';
+  const epoch = storage.getSessionEpoch();
+  const archive = { id: 'shared_friend', name: '朋友的课表', isMine: false, semester: '2026-2027-1', courses: [] };
+  await storage.setCourseArchives([archive]);
+  control.holdCurrentCourses();
+  const hold = storage.setCurrentCourses(courses('我的课程'));
+  while (!control.waiting) await new Promise(resolve => setTimeout(resolve, 1));
+  const refresh = storage.getWidgetSchedule('f1');
+  const click = storage.setWidgetScheduleArchive('f1', archive.id, epoch, sid);
+  control.release();
+  await hold;
+  assert.equal((await refresh).archiveId, 'mine');
+  await click;
+  assert.equal((await storage.getWidgetSchedule('f1')).archiveId, archive.id);
+});
+
+test('点击先入队时，后续自动刷新读取已切换的档案', async () => {
+  const { storage, control } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  const archive = { id: 'shared_friend', name: '朋友的课表', isMine: false, semester: '2026-2027-1', courses: [] };
+  await storage.setCourseArchives([archive]);
+  control.holdCurrentCourses();
+  const hold = storage.setCurrentCourses(courses('我的课程'));
+  while (!control.waiting) await new Promise(resolve => setTimeout(resolve, 1));
+  let queued;
+  const ready = new Promise(resolve => { queued = resolve; });
+  const enqueue = storage.enqueueCourseWrite.bind(storage);
+  storage.enqueueCourseWrite = task => {
+    const result = enqueue(task);
+    queued();
+    return result;
+  };
+  const click = storage.setWidgetScheduleArchive('f2', archive.id, epoch, 'A');
+  await ready;
+  const refresh = storage.getWidgetSchedule('f2');
+  control.release();
+  await Promise.all([hold, click]);
+  assert.equal((await refresh).archiveId, archive.id);
 });

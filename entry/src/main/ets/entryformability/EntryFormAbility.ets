@@ -32,7 +32,7 @@ export default class EntryFormAbility extends FormExtensionAbility {
     this.storageReady = true;
   }
 
-  private async buildBindingData(formId: string = ''): Promise<formBindingData.FormBindingData> {
+  private async buildSnapshot(formId: string): Promise<WidgetSnapshot> {
     try {
       await this.ensureStorage();
       const dark = this.systemDark();
@@ -41,11 +41,10 @@ export default class EntryFormAbility extends FormExtensionAbility {
       if (formId.length > 0) {
         modeOverride = (await storage.getSettingString(`${FORM_MODE_PREFIX}${formId}`, '')).trim();
       }
-      const snapshot: WidgetSnapshot = await WidgetData.build(storage, dark, modeOverride, formId);
-      return formBindingData.createFormBindingData(snapshot);
+      return await WidgetData.build(storage, dark, modeOverride, formId);
     } catch (error) {
       console.warn(TAG, `build binding data failed: ${JSON.stringify(error)}`);
-      return formBindingData.createFormBindingData({
+      return {
         mode: 'countdown',
         title: '梧桐助手',
         subtitle: '打开 App 后即可同步数据',
@@ -64,7 +63,7 @@ export default class EntryFormAbility extends FormExtensionAbility {
         textColor: '#111111',
         subColor: '#666666',
         updatedAt: ''
-      });
+      };
     }
   }
 
@@ -195,10 +194,11 @@ export default class EntryFormAbility extends FormExtensionAbility {
       await this.ensureStorage();
       const storage = AppStorage.getInstance();
       const renderEpoch = storage.getSessionEpoch();
-      if (!storage.isSessionCurrent(renderEpoch)) return;
-      const data = await this.buildBindingData(formId);
-      if (!storage.isSessionCurrent(renderEpoch)) return;
-      await formProvider.updateForm(formId, data);
+      const snapshot = await this.buildSnapshot(formId);
+      if (storage.getSessionEpoch() !== renderEpoch) return;
+      // 切号尚未完成时仅允许发布脱敏的空状态。
+      if (!storage.isSessionCurrent(renderEpoch) && snapshot.scheduleStatus !== 'switching') return;
+      await formProvider.updateForm(formId, formBindingData.createFormBindingData(snapshot));
     });
   }
 }

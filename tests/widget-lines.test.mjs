@@ -204,3 +204,22 @@ test('当前账号没有电表时，快捷卡片不会读取旧版共享电表',
   assert.equal(snapshot.title, '未绑定房间');
   assert.equal(legacyReads, 0);
 });
+
+test('切号空快照传给日课表和周课表卡片并隐藏档案选项', async () => {
+  const widget = await loadWidget();
+  const storage = {
+    getSettingString: async (_key, fallback) => fallback,
+    getWidgetSchedule: async () => ({
+      status: 'switching', account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: '',
+    }),
+  };
+  for (const mode of ['daily', 'weekly']) {
+    const snapshot = await widget.build(storage, false, mode, 'form1');
+    assert.equal(snapshot.scheduleStatus, 'switching');
+    assert.equal(snapshot.cardAccount, '');
+    assert.ok(!snapshot.scheduleOptions);
+  }
+  const card = await source('../entry/src/main/ets/widget/WidgetCard.ets');
+  assert.match(card, /账号切换中/);
+  assert.match(card, /登录后查看课表/);
+});

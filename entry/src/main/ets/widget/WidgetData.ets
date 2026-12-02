@@ -74,6 +74,7 @@ export interface WidgetSnapshot {
   countdownSlides?: string;
   scheduleArchiveId?: string;
   cardAccount?: string;
+  scheduleStatus?: string;
   scheduleOptions?: string;
 }
 
@@ -551,7 +552,7 @@ export class WidgetData {
       snapshot = WidgetData.countdownSnapshot([...exams, ...custom], accent, today);
     } else {
       const schedule = await storage.getWidgetSchedule(formId);
-      const week = await WidgetData.currentWeek(storage, schedule.termStart, schedule.semester);
+      const week = schedule.status ? 1 : await WidgetData.currentWeek(storage, schedule.termStart, schedule.semester);
       const campus = await storage.getSettingString('courseCampus', '黄家湖校区');
       snapshot = WidgetData.courseSnapshot(schedule.courses, week, mode, accent, new Date(), campus);
       if (formId && schedule.archiveId) {
@@ -564,6 +565,7 @@ export class WidgetData {
         snapshot.scheduleOptions = JSON.stringify(options);
       }
       snapshot.cardAccount = schedule.account;
+      snapshot.scheduleStatus = schedule.status || '';
       snapshot.campus = campus;
     }
     snapshot.bg = bg;

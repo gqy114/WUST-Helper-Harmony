@@ -10,6 +10,7 @@ import { common } from '@kit.AbilityKit';
 import { ScheduleSettings, DEFAULT_SETTINGS, CourseArchive, CourseData } from '../model/CourseModel';
 
 export interface WidgetSchedule {
+  status?: string;
   account: string;
   archiveId: string;
   archives: CourseArchive[];
@@ -814,12 +815,18 @@ export class AppStorage {
 
   async getWidgetSchedule(formId: string = ''): Promise<WidgetSchedule> {
     const epoch = this.sessionEpoch;
-    const empty: WidgetSchedule = { account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: '' };
+    const empty: WidgetSchedule = {
+      status: 'switching', account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: ''
+    };
     if (!this.isSessionCurrent(epoch)) return empty;
     return this.enqueueCourseWrite(async () => {
       if (!this.isSessionCurrent(epoch)) return empty;
-      const studentId = await this.getStudentId();
+      const studentId = (await this.getStudentId()).trim();
       if (!this.isSessionCurrent(epoch)) return empty;
+      if (!studentId) {
+        empty.status = 'signed-out';
+        return empty;
+      }
       const key = await this.archiveKey('widgetScheduleArchive_' + formId);
       const current = await this.getCurrentArchiveId();
       const archives = await this.getCourseArchives();
@@ -860,20 +867,20 @@ export class AppStorage {
 
   async setWidgetScheduleArchive(formId: string, archiveId: string,
     expectedEpoch: number = this.sessionEpoch, expectedAccount: string = ''): Promise<void> {
-    if (!formId || !archiveId || expectedEpoch !== this.sessionEpoch) return;
+    if (!formId || !archiveId || !this.isSessionCurrent(expectedEpoch)) return;
     const epoch = expectedEpoch;
     const writeAccount = (await this.getStudentId()).trim();
     if (!writeAccount) return;
     if (expectedAccount && writeAccount !== expectedAccount.trim()) return;
     return this.enqueueCourseWrite(async () => {
-      if (this.sessionEpoch !== epoch) return;
+      if (!this.isSessionCurrent(epoch)) return;
       const account = (await this.getStudentId()).trim();
       // 排队期间切号：旧账号未完成的卡片设置不能写到新账号。
-      if (!writeAccount || account !== writeAccount || this.sessionEpoch !== epoch) return;
+      if (!writeAccount || account !== writeAccount || !this.isSessionCurrent(epoch)) return;
       // 键必须固定为发起操作时的账号，不能在等待期间按新账号重新计算。
       const key = 'widgetScheduleArchive_' + formId + '_' + writeAccount;
       const archives = await this.getCourseArchives();
-      if (this.sessionEpoch !== epoch || (await this.getStudentId()).trim() !== writeAccount) return;
+      if (!this.isSessionCurrent(epoch) || (await this.getStudentId()).trim() !== writeAccount) return;
       if (archiveId === 'mine' || archives.some(item => item.id === archiveId)) await this.putStr(key, archiveId);
     });
   }

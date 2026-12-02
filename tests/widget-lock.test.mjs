@@ -34,6 +34,6 @@ test('日课表和周课表把锁定与档案切换排在同一行，选档时�
       name + '没有把锁定和档案放入同一行');
   }
   const card = await source('WidgetCard.ets');
-  assert.match(card, /\.visibility\(this\.choosingArchive \? Visibility\.Hidden : Visibility\.Visible\)/);
-  assert.match(card, /if \(this\.choosingArchive\) \{[\s\S]+?this\.archivePicker\(\)/);
+  assert.match(card, /\.visibility\(this\.choosingArchive && !this\.scheduleStatus \? Visibility\.Hidden : Visibility\.Visible\)/);
+  assert.match(card, /if \(this\.choosingArchive && !this\.scheduleStatus\) \{[\s\S]+?this\.archivePicker\(\)/);
 });

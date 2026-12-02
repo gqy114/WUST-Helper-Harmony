@@ -43,6 +43,7 @@ struct WidgetCard {
 
   @LocalStorageProp('scheduleArchiveId') scheduleArchiveId: string = '';
   @LocalStorageProp('cardAccount') cardAccount: string = '';
+  @LocalStorageProp('scheduleStatus') scheduleStatus: string = '';
   @LocalStorageProp('scheduleOptions') scheduleOptions: string = '';
   @State private choosingArchive: boolean = false;
   @State private archivePage: number = 0;
@@ -254,7 +255,19 @@ struct WidgetCard {
       }
 
       Column() {
-        if (this.mode === 'quick') {
+        if ((this.mode === 'daily' || this.mode === 'weekly') && this.scheduleStatus) {
+          Text(this.scheduleStatus === 'switching' ? '账号切换中' : '登录后查看课表')
+            .fontSize(14).fontColor(this.textColor)
+          Text(this.scheduleStatus === 'switching' ? '点击刷新' : '打开应用')
+            .fontSize(12).fontColor(this.subColor).padding(8)
+            .onClick(() => {
+              if (this.scheduleStatus === 'switching') {
+                postCardAction(this, { action: 'message', params: { action: 'refresh' } });
+              } else {
+                this.openApp();
+              }
+            })
+        } else if (this.mode === 'quick') {
           this.quickContent()
         } else if (this.mode === 'countdown') {
           CountdownWidgetCarousel({
@@ -313,9 +326,9 @@ struct WidgetCard {
       .height('100%')
       .padding(this.mode === 'countdown' ? 0 : (this.mode === 'quick' ? 10 : 8))
       .justifyContent(FlexAlign.Center)
-      .visibility(this.choosingArchive ? Visibility.Hidden : Visibility.Visible)
+      .visibility(this.choosingArchive && !this.scheduleStatus ? Visibility.Hidden : Visibility.Visible)
 
-      if (this.choosingArchive) {
+      if (this.choosingArchive && !this.scheduleStatus) {
         Column() {
           this.archivePicker()
         }.width('100%').height('100%').padding(8)
