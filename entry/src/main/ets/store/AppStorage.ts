@@ -8,6 +8,11 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { ScheduleSettings, DEFAULT_SETTINGS, CourseArchive, CourseData } from '../model/CourseModel';
 
+import { CredentialVault } from './CredentialVault';
+
+const PASSWORD_KEYS: string[] = ['password', 'physicalExperimentPassword'];
+const SESSION_KEYS: string[] = ['password', 'physicalExperimentPassword', 'token',
+  'appAuthAccessToken', 'appAuthRefreshToken'];
 const STORE_NAME = 'wusthelper_prefs';
 
 interface ElectricityCacheRoom { id: string; }
@@ -15,6 +20,7 @@ interface ElectricityCacheRoom { id: string; }
 export class AppStorage {
   private static instance: AppStorage;
   private kvStore: preferences.Preferences | null = null;
+  private credentialMigration: Promise<void> | null = null;
   onElectricityRoomsChanged?: () => void;
 
   private constructor() {}
@@ -28,6 +34,13 @@ export class AppStorage {
 
   async init(context: common.Context): Promise<void> {
     this.kvStore = await preferences.getPreferences(context, STORE_NAME);
+    if (!this.credentialMigration) this.credentialMigration = this.migrateCredentials();
+    try {
+      await this.credentialMigration;
+    } catch (error) {
+      this.credentialMigration = null;
+      throw error;
+    }
     // 升级后第一次启动就确定旧档案归属，而不是等用户点开档案页。
     await this.claimLegacyArchives();
     await this.claimLegacyProfileForAccount(await this.getStudentId());
@@ -66,7 +79,30 @@ export class AppStorage {
 
   // ── 低层读写 ──
 
+  private async migrateCredentials(): Promise<void> {
+    const loggedIn = await this.getBool('isLogin');
+    // 旧版退出后可能仍有明文凭据；只迁移已登录账号的记录。
+    let foundLegacyPassword = false;
+    for (const key of PASSWORD_KEYS) {
+      const old = await this.getPreferenceString(key);
+      if (!old) continue;
+      foundLegacyPassword = true;
+      if (loggedIn && !await CredentialVault.read(key)) await CredentialVault.write(key, old);
+      await this.kvStore?.delete(key);
+      await this.kvStore?.flush();
+    }
+    if (!loggedIn && foundLegacyPassword) {
+      for (const key of SESSION_KEYS) await this.putStr(key, '');
+      await this.putStr('studentId', '');
+    }
+  }
+
   private async getStr(key: string, def: string = ''): Promise<string> {
+    if (PASSWORD_KEYS.includes(key)) return CredentialVault.read(key);
+    return this.getPreferenceString(key, def);
+  }
+
+  private async getPreferenceString(key: string, def: string = ''): Promise<string> {
     const raw = await this.kvStore?.get(key, JSON.stringify(def));
     if (raw === undefined) {
       return def;
@@ -83,6 +119,13 @@ export class AppStorage {
   }
 
   private async putStr(key: string, value: string): Promise<void> {
+    if (PASSWORD_KEYS.includes(key)) {
+      // Remove any legacy copy before writing, including when this is a clear.
+      await this.kvStore?.delete(key);
+      await this.kvStore?.flush();
+      await CredentialVault.write(key, value);
+      return;
+    }
     await this.kvStore?.put(key, JSON.stringify(value));
     await this.kvStore?.flush();
   }
@@ -255,6 +298,7 @@ export class AppStorage {
    * 避免把旧账号/旧学期的数据写进当前缓存。
    */
   private sessionEpoch: number = 0;
+  private courseDataEpoch: number = 0;
   // 账号资料写入的串行链：见 commitProfileWrite。
   private profileWriteChain: Promise<void> = Promise.resolve();
   private accountWriteChain: Promise<void> = Promise.resolve();
@@ -273,13 +317,18 @@ export class AppStorage {
 
   getCourseCacheMarker(): string { return this.courseCacheMarker; }
 
-  private bumpSessionEpoch(): void { this.sessionEpoch = this.sessionEpoch + 1; }
+  getCourseDataEpoch(): number { return this.courseDataEpoch; }
+
+  private bumpSessionEpoch(): void {
+    this.sessionEpoch++;
+    this.courseDataEpoch++;
+  }
 
   // ── 学期 ──
 
   async getSemester(): Promise<string> { return this.getStr('semester'); }
   async setSemester(v: string): Promise<void> {
-    this.bumpSessionEpoch();
+    this.courseDataEpoch++;
     return this.putStr('semester', v);
   }
   async getSelectSemester(): Promise<string> { return this.getStr('selectSemester'); }
@@ -305,6 +354,39 @@ export class AppStorage {
     await this.putBool('isLogin', v);
     if (previous !== v) this.onElectricityRoomsChanged?.();
   }
+  async clearSavedSession(expectedEpoch: number = this.sessionEpoch, expectedStudentId: string = ''): Promise<boolean> {
+    if (!this.isSessionCurrent(expectedEpoch)) return false;
+    if (expectedStudentId) {
+      const sid = await this.getStudentId();
+      if (sid.trim() !== expectedStudentId || await this.getIsGraduate() || !this.isSessionCurrent(expectedEpoch)) {
+        return false;
+      }
+    }
+    this.accountChangesPending++;
+    this.bumpSessionEpoch();
+    const clear = async (): Promise<void> => {
+      await this.profileWriteChain;
+      await this.putBool('isLogin', false);
+      await this.putStr('studentId', '');
+      await this.putStr('login_msg', '');
+      await this.putNum('token_update_time', 0);
+      await this.putNum('token_last_use_time', 0);
+      await this.putNum('appAuthExpiresAt', 0);
+      await this.putNum('appAuthRefreshExpiresAt', 0);
+      for (const key of SESSION_KEYS) await this.putStr(key, '');
+      await this.resetCourseCache();
+    };
+    const run = this.accountWriteChain.then(clear, clear);
+    this.accountWriteChain = run.then((): void => {}, (): void => {});
+    try {
+      await run;
+      return true;
+    } finally {
+      this.accountChangesPending--;
+      this.onElectricityRoomsChanged?.();
+    }
+  }
+
   async getToken(): Promise<string> { return this.getStr('token'); }
   async setToken(v: string): Promise<void> { return this.putStr('token', v); }
   async getStudentId(): Promise<string> { return this.getStr('studentId'); }
@@ -322,6 +404,7 @@ export class AppStorage {
       if (previousSid !== (v || '').trim() || identityVersion !== this.authIdentityAppliedVersion) {
         await this.putStr('token', '');
         await this.putStr('password', '');
+        await this.putStr('physicalExperimentPassword', '');
         await this.putStr('appAuthAccessToken', '');
         await this.putStr('appAuthRefreshToken', '');
       }
@@ -406,6 +489,7 @@ export class AppStorage {
         this.authIdentityVersion++;
         await this.putStr('token', '');
         await this.putStr('password', '');
+        await this.putStr('physicalExperimentPassword', '');
         await this.putStr('appAuthAccessToken', '');
         await this.putStr('appAuthRefreshToken', '');
       }
@@ -831,9 +915,9 @@ export class AppStorage {
   async setCurrentCourses(value: CourseData[], marker?: string, expectedArchive: string = ''): Promise<void> {
     // 写入是异步的：期间若切换账号/学期，就放弃这次写入，
     // 避免旧请求的结果覆盖新账号刚保存的课表。
-    const epochAtStart = this.sessionEpoch;
+    const epochAtStart = this.courseDataEpoch;
     return this.enqueueCourseWrite(async () => {
-      if (this.sessionEpoch !== epochAtStart) return;
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return;
       const archiveId = await this.getCurrentArchiveId();
       if (expectedArchive && archiveId !== expectedArchive) return;
       const savedExperiments = await this.readPhysicalExperimentCoursesUnlocked(archiveId);
@@ -842,11 +926,11 @@ export class AppStorage {
         if (this.isPhysicalExperimentCourse(value[i])) incomingExperiments.push(value[i]);
       }
       const experiments = this.mergePhysicalExperiments(savedExperiments, incomingExperiments);
-      if (this.sessionEpoch !== epochAtStart) return;
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return;
       await this.writePhysicalExperimentCoursesUnlocked(experiments, archiveId);
-      if (this.sessionEpoch !== epochAtStart) return;
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return;
       if (expectedArchive && await this.getCurrentArchiveId() !== expectedArchive) return;
-      if (this.sessionEpoch !== epochAtStart) return;
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return;
       const merged = this.mergePhysicalExperiments(value, experiments);
       // 记录这次写入的标记，异步任务可以用它判断自己是不是「最后一次写入」。
       this.courseCacheMarker = marker !== undefined ? marker : `courses_${Date.now()}`;
@@ -859,9 +943,9 @@ export class AppStorage {
    * 否则切到别人的档案再切回来时，别人的实验课会留在全局缓存里、混进自己的课表。
    */
   async setCurrentArchiveCourses(archiveId: string, value: CourseData[]): Promise<void> {
-    const epochAtStart = this.sessionEpoch;
+    const epochAtStart = this.courseDataEpoch;
     return this.enqueueCourseWrite(async () => {
-      if (this.sessionEpoch !== epochAtStart) return;
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return;
       // 该档案自己的实验课缓存要保留：切回自己的档案时不能把已有实验课清掉。
       const savedExperiments = await this.readPhysicalExperimentCoursesUnlocked(archiveId);
       const incomingExperiments: CourseData[] = [];
@@ -872,7 +956,7 @@ export class AppStorage {
       }
       const experiments = this.mergePhysicalExperiments(savedExperiments, incomingExperiments);
       await this.writePhysicalExperimentCoursesUnlocked(experiments, archiveId);
-      if (this.sessionEpoch !== epochAtStart) return;
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return;
       const merged = this.mergePhysicalExperiments(value, experiments);
       this.courseCacheMarker = `archive_${archiveId}_${Date.now()}`;
       await this.putStr('currentCourses', JSON.stringify(merged));

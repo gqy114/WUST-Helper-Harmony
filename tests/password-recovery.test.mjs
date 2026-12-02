@@ -74,9 +74,13 @@ async function pageHarness(options = {}) {
     resetFails: options.resetFails ?? false, resetCode: options.resetCode, clearFails: options.clearFails ?? false,
   };
   const storage = {
-    getStudentId: async () => mock.studentId, getIsGraduate: async () => mock.graduate,
-    setPassword: async value => { events.push(['password', value]); if (mock.clearFails) throw Error('store'); },
-    setToken: async value => events.push(['token', value]), setIsLogin: async value => events.push(['isLogin', value])
+    getSessionEpoch: () => 1,
+    clearSavedSession: async (epoch, studentId) => {
+      if (epoch !== 1 || studentId !== mock.studentId || mock.graduate) return false;
+      events.push(['clear']);
+      if (mock.clearFails) throw Error('store');
+      return true;
+    },
   };
   const PasswordRecoveryError = class extends Error { constructor(message, code) { super(message); this.code = code; } };
   const context = createContext({ Error, Date, Math, setInterval: () => 1, clearInterval: () => {},
@@ -124,10 +128,10 @@ test('identity, SMS, and new password flow advances only after each successful s
   assert.equal(events.filter(e => e[0] === 'reset').length, 1);
 });
 
-test('successful reset stops old-password relogin before submitting and clears new password from state', async () => {
+test('successful reset clears saved credentials after the server confirms', async () => {
   const { page, events } = await pageHarness();
   await page.submitPassword();
-  assert.deepEqual(events.map(e => e[0]), ['password', 'token', 'isLogin', 'reset']);
+  assert.deepEqual(events.map(e => e[0]), ['reset', 'clear']);
   assert.equal(page.stage, 3);
   assert.match(page.resultMessage, /修改成功/);
   assert.equal(page.newPassword, '');
@@ -141,11 +145,12 @@ test('resetting a different account never clears the current account credentials
   assert.deepEqual(events.map(e => e[0]), ['reset']);
 });
 
-test('a failed local cleanup prevents the network reset', async () => {
+test('a failed local cleanup still reports the confirmed reset result', async () => {
   const { page, events } = await pageHarness({ clearFails: true });
   await page.submitPassword();
-  assert.ok(!events.some(e => e[0] === 'reset'));
-  assert.equal(page.stage, 2);
+  assert.deepEqual(events.map(e => e[0]), ['reset', 'clear']);
+  assert.equal(page.stage, 3);
+  assert.match(page.resultMessage, /本机登录信息清除失败/);
 });
 
 test('an uncertain reset is not retried or reported successful', async () => {
@@ -194,4 +199,11 @@ test('重新开始后迟到的短信图形码过期结果不清空新验证码',
   assert.equal(page.captchaCode, 'new-captcha');
   assert.equal(page.stage, 0);
   assert.deepEqual(events, []);
+});
+
+test('明确的 HTTP 400 保留本机登录状态并允许修正密码', async () => {
+  const { page, events } = await pageHarness({ resetCode: 400 });
+  await page.submitPassword();
+  assert.equal(page.stage, 2);
+  assert.deepEqual(events.map(e => e[0]), ['reset', 'toast']);
 });

@@ -168,7 +168,7 @@ export default class EntryAbility extends UIAbility {
     };
 
     Promise.all([
-      StorageUtil.init(this.context),
+      StorageUtil.init(this.context).then(() => StorageUtil.clearLoginInfo()),
       PreferencesStorage.getInstance().init(this.context),
     ]).then(async () => {
       // 在课表刷新之前迁移旧版实验课，避免刷新把只存在课表里的实验课覆盖掉。

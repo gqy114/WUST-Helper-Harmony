@@ -93,3 +93,24 @@ test('读密码期间切号时不向教务提交混用的凭据', async () => {
   assert.equal(await service.ensureSession(true), false);
   assert.deepEqual(calls, []);
 });
+
+test('强制刷新失败后也退避，凭据被拒绝时停止自动重试', async () => {
+  let epoch = 1;
+  let result = false;
+  const { calls, service } = await createSession({
+    getSessionEpoch: () => epoch,
+    isSessionCurrent: requested => requested === epoch,
+  }, async () => result);
+  assert.equal(await service.ensureSession(true), false);
+  assert.equal(await service.ensureSession(true), false);
+  assert.equal(calls.length, 1);
+  epoch++;
+  result = 'credentials-rejected';
+  assert.equal(await service.ensureSession(true), false);
+  assert.equal(service.credentialsRejected, true);
+  assert.equal(await service.ensureSession(true), false);
+  assert.equal(calls.length, 2);
+  epoch++;
+  result = true;
+  assert.equal(await service.ensureSession(true), true);
+});

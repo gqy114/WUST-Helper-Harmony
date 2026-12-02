@@ -228,17 +228,6 @@ struct PasswordRecoveryPage {
     } finally { this.busy = false; }
   }
 
-  private async clearMatchingSavedPassword(): Promise<boolean> {
-    const storage = PreferencesStorage.getInstance();
-    const savedStudentId = await storage.getStudentId();
-    if (savedStudentId.trim() !== this.studentId.trim() || await storage.getIsGraduate()) return false;
-    // Stop automatic relogin with the old password before the school changes it.
-    await storage.setPassword('');
-    await storage.setToken('');
-    await storage.setIsLogin(false);
-    return true;
-  }
-
   private async submitPassword(): Promise<void> {
     if (this.busy || this.stage !== 2 || !this.recoveryId) return;
     if (!this.newPassword || this.newPassword !== this.newPassword.trim()) {
@@ -250,13 +239,9 @@ struct PasswordRecoveryPage {
       return;
     }
     this.busy = true;
-    try {
-      this.resultNeedsLogin = await this.clearMatchingSavedPassword();
-    } catch {
-      this.busy = false;
-      promptAction.showToast({ message: '无法清除本机旧密码，请稍后重试', duration: 2400 });
-      return;
-    }
+    const storage = PreferencesStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    const studentId = this.studentId.trim();
     try {
       await PasswordRecoveryApi.reset(this.recoveryId, this.newPassword);
       this.resultMessage = '密码修改成功，请使用新密码重新登录教务系统。';
@@ -275,6 +260,13 @@ struct PasswordRecoveryPage {
       // The server may have processed the request before a timeout or other failure.
       // Do not submit it again automatically, and do not claim that it failed.
       this.resultMessage = '本次提交的结果无法确认。请先尝试用新密码登录，确认后再决定是否重新操作。';
+    }
+    // 成功或结果不明确才失效旧凭据，且不能清掉请求期间切换的新账号。
+    try {
+      this.resultNeedsLogin = !!studentId && await storage.clearSavedSession(epoch, studentId);
+    } catch {
+      this.resultNeedsLogin = true;
+      this.resultMessage += ' 本机登录信息清除失败，请退出后重新登录。';
     }
     this.recoveryId = '';
     this.newPassword = '';

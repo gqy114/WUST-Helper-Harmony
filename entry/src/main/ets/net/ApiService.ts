@@ -376,7 +376,7 @@ export class ApiService {
     studentId: string,
     password: string,
     epoch: number,
-  ): Promise<boolean> {
+  ): Promise<boolean | string> {
     if (!storage.isSessionCurrent(epoch)) return false;
     try {
       try {
@@ -386,7 +386,8 @@ export class ApiService {
           if (outcome.code === 200 && outcome.data?.token?.trim()) {
             return await storage.setTeachingSessionIfCurrent(epoch, studentId, outcome.data.token, outcome.message);
           }
-          return false;
+          return ApiService.isTeachingCredentialRejection(outcome.code, outcome.message)
+            ? 'credentials-rejected' : false;
         }
       } catch (error) {
         if (!UndergradDeviceLogin.canFallback(error as Error)) return false;
@@ -394,6 +395,9 @@ export class ApiService {
       // 设备登录服务未部署/不可用时，旧 HTTP 登录仍可恢复教务会话。
       if (!storage.isSessionCurrent(epoch)) return false;
       const resp = await ApiService.loginUndergrad(studentId, password);
+      if (resp && ApiService.isTeachingCredentialRejection(resp.code, resp.msg ?? '')) {
+        return 'credentials-rejected';
+      }
       if (resp && resp.data?.token) {
         return await storage.setTeachingSessionIfCurrent(epoch, studentId, resp.data.token, resp.msg ?? '');
       }
@@ -410,10 +414,13 @@ export class ApiService {
     studentId: string,
     password: string,
     epoch: number,
-  ): Promise<boolean> {
+  ): Promise<boolean | string> {
     if (!storage.isSessionCurrent(epoch)) return false;
     try {
       const resp = await ApiService.loginGraduate(studentId, password);
+      if (resp && ApiService.isTeachingCredentialRejection(resp.code, resp.msg ?? '')) {
+        return 'credentials-rejected';
+      }
       if (resp && resp.code === 200) {
         return await storage.setTeachingSessionIfCurrent(epoch, studentId, 'grad_' + studentId, resp.msg ?? '');
       }
@@ -422,6 +429,11 @@ export class ApiService {
       console.warn('ApiService', 'refreshGraduateToken error');
       return false;
     }
+  }
+
+  private static isTeachingCredentialRejection(code: number, message: string): boolean {
+    if (code === 401 || code === 403) return true;
+    return code < 500 && /密码错误|密码不正确|凭据无效|账号锁定|帐号锁定|invalid (password|credentials)/i.test(message);
   }
 }
 

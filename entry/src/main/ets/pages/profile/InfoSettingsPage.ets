@@ -7,6 +7,7 @@ import { image } from '@kit.ImageKit';
 import { AppStorage as PreferenceStorage } from '../../store/AppStorage';
 import { UserApi } from '../../net/UserApi';
 import { StudentApiContent } from '../../model/UserInfoModel';
+import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { ApiService } from '../../net/ApiService';
 
 interface InfoSettingsParams {
@@ -82,12 +83,16 @@ struct InfoSettingsPage {
     // 页面打开时刷新一次教务资料，保证展示的是后端当前信息。
     let token = await storage.getToken();
     console.info('InfoSettingsPage', 'load profile start');
+    const epoch = storage.getSessionEpoch();
     const savedStudentId = await storage.getStudentId();
     const savedPassword = await storage.getPassword();
     const isGraduate = await storage.getIsGraduate();
+    if (!savedStudentId || !storage.isSessionCurrent(epoch)) return;
     if (isGraduate) {
       try {
-        const response = await UserApi.getGraduateUserInfo(await storage.getStudentId(), await storage.getPassword());
+        if (!savedPassword) return;
+        const response = await UserApi.getGraduateUserInfo(savedStudentId, savedPassword);
+        if (!storage.isSessionCurrent(epoch)) return;
         await this.applyUserInfo(response.data, storage);
       } catch (error) {
         console.warn('InfoSettingsPage', `load graduate info failed: ${JSON.stringify(error)}`);
@@ -95,15 +100,10 @@ struct InfoSettingsPage {
     } else {
       try {
         // Cookie 丢失时重新登录换取教务 Cookie，避免页面只显示缓存占位符。
-        if (!token && savedStudentId && savedPassword) {
-          const login = await ApiService.loginUndergrad(savedStudentId, savedPassword);
-          if (login.data?.token) {
-            token = login.data.token;
-            await storage.setToken(token);
-          }
-        }
-        if (!token) return;
+        if (!token && await TeachingSessionService.ensureSession(false)) token = await storage.getToken();
+        if (!token || !storage.isSessionCurrent(epoch)) return;
         const response = await UserApi.getUserInfo(token, savedStudentId);
+        if (!storage.isSessionCurrent(epoch)) return;
         const data = response.data;
         console.info('InfoSettingsPage', `apply profile fields=${data ? Object.keys(data).length : 0}`);
         if (data) {
@@ -113,7 +113,7 @@ struct InfoSettingsPage {
         const college = data.college || '';
         const classes = data.classes || data.clazz || '';
         await this.applyRealName(realName, storage);
-        if (studentId) { this.studentId = studentId; await storage.setStudentId(studentId); }
+        if (studentId) this.studentId = studentId;
         if (major) { this.major = major; await storage.setMajor(major); }
         if (college) { this.college = college; await storage.setCollege(college); }
           if (classes) { this.classes = classes; await storage.setClasses(classes); }
@@ -132,7 +132,7 @@ struct InfoSettingsPage {
     const college = data.college || '';
     const classes = data.classes || data.clazz || '';
     await this.applyRealName(realName, storage);
-    if (studentId) { this.studentId = studentId; await storage.setStudentId(studentId); }
+    if (studentId) this.studentId = studentId;
     if (major) { this.major = major; await storage.setMajor(major); }
     if (college) { this.college = college; await storage.setCollege(college); }
     if (classes) { this.classes = classes; await storage.setClasses(classes); }

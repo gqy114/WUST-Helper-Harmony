@@ -9,6 +9,9 @@ export class TeachingSessionService {
   private static inFlight: Promise<boolean> | null = null;
   private static refreshEpoch: number = -1;
   private static lastAttemptAt: number = 0;
+  private static retryAfter: number = 0;
+  private static consecutiveFailures: number = 0;
+  private static credentialsRejected: boolean = false;
   private static lastSuccessAt: number = 0;
 
   static async hasSavedIdentity(): Promise<boolean> {
@@ -29,10 +32,15 @@ export class TeachingSessionService {
     const now = Date.now();
     if (TeachingSessionService.refreshEpoch === epoch) {
       if (TeachingSessionService.inFlight) return TeachingSessionService.inFlight;
+      if (TeachingSessionService.credentialsRejected || now < TeachingSessionService.retryAfter) return false;
       if (!force && now - TeachingSessionService.lastAttemptAt < 30_000) return false;
+    } else {
+      TeachingSessionService.refreshEpoch = epoch;
+      TeachingSessionService.retryAfter = 0;
+      TeachingSessionService.consecutiveFailures = 0;
+      TeachingSessionService.credentialsRejected = false;
     }
 
-    TeachingSessionService.refreshEpoch = epoch;
     TeachingSessionService.lastAttemptAt = now;
     const task: Promise<boolean> = (async (): Promise<boolean> => {
       try {
@@ -43,10 +51,18 @@ export class TeachingSessionService {
         const refreshed = graduate
           ? await ApiService.refreshGraduateToken(storage, sid, password, epoch)
           : await ApiService.refreshUndergradToken(storage, sid, password, epoch);
-        if (!refreshed || !storage.isSessionCurrent(epoch)) return false;
+        if (!storage.isSessionCurrent(epoch)) return false;
+        if (refreshed !== true) {
+          if (refreshed === 'credentials-rejected') TeachingSessionService.credentialsRejected = true;
+          TeachingSessionService.recordFailure();
+          return false;
+        }
+        TeachingSessionService.retryAfter = 0;
+        TeachingSessionService.consecutiveFailures = 0;
         TeachingSessionService.lastSuccessAt = Date.now();
         return true;
       } catch {
+        if (storage.isSessionCurrent(epoch)) TeachingSessionService.recordFailure();
         return false;
       }
     })();
@@ -72,6 +88,12 @@ export class TeachingSessionService {
     if (!storage.isSessionCurrent(epoch)) return false;
     if (updatedAt > 0 && Date.now() - updatedAt < maxAgeMs) return true;
     return TeachingSessionService.ensureSession(true);
+  }
+
+  private static recordFailure(): void {
+    TeachingSessionService.consecutiveFailures = Math.min(5, TeachingSessionService.consecutiveFailures + 1);
+    const delay = Math.min(300_000, 30_000 * 2 ** (TeachingSessionService.consecutiveFailures - 1));
+    TeachingSessionService.retryAfter = Date.now() + delay;
   }
 
   static lastSuccessfulRefreshAt(): number {

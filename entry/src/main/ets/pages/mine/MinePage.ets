@@ -18,7 +18,8 @@ import { RouterUtil } from '../../utils/RouterUtil';
 import { AppStorage as PreferenceStorage } from '../../store/AppStorage';
 import { StorageUtil } from '../../utils/StorageUtil';
 import { UserApi } from '../../net/UserApi';
-import { ApiService } from '../../net/ApiService';
+import { ApiService, CookieManager } from '../../net/ApiService';
+import { CourseStore } from '../../store/CourseStore';
 import { UserStore } from '../../store/UserStore';
 import { UserInfo } from '../../model/UserInfoModel';
 import { HttpRequest } from '../../net/HttpRequest';
@@ -212,13 +213,17 @@ struct MinePage {
 
   private async fetchUserInfo(token: string, retried: boolean = false): Promise<void> {
     try {
-      const resp = await UserApi.getUserInfo(token, await PreferenceStorage.getInstance().getStudentId());
+      const storage = PreferenceStorage.getInstance();
+      const epoch = storage.getSessionEpoch();
+      const sid = await storage.getStudentId();
+      if (!sid || !storage.isSessionCurrent(epoch)) return;
+      const resp = await UserApi.getUserInfo(token, sid);
+      if (!storage.isSessionCurrent(epoch)) return;
       if (resp.code === 200 || resp.code === 0 || resp.code === 10000) {
         const data = resp.data;
         if (data) {
           const s = PreferenceStorage.getInstance();
           const realName = data.stuName || data.name || '';
-          const studentId = data.stuNum || data.studentNumber || data.studentId || '';
           if (realName) {
             await s.setRealName(realName);
             const nick = await s.getUserName();
@@ -226,7 +231,6 @@ struct MinePage {
               await s.setUserName(realName);
             }
           }
-          if (studentId) { await s.setStudentId(studentId); }
           if (data.college) { await s.setCollege(data.college); }
           if (data.major) { await s.setMajor(data.major); }
           // 刷新界面
@@ -266,16 +270,16 @@ struct MinePage {
 
   /** 退出登录 */
   private doLogout(): void {
-    this.clearLoginState().then(() => RouterUtil.toLogin());
+    this.clearLoginState().then(() => RouterUtil.toLogin()).catch(() => {
+      promptAction.showToast({ message: '本机登录信息清理失败，请重试' });
+    });
   }
 
   private async clearLoginState(): Promise<void> {
     const s = PreferenceStorage.getInstance();
-    await s.setToken('');
-    await s.setTokenUpdateTime(0);
-    await s.setTokenLastUseTime(0);
-    await s.setIsLogin(false);
-    await s.setMessage('');
+    if (!await s.clearSavedSession()) throw new Error('登录状态已变更，请重试');
+    CookieManager.clear();
+    CourseStore.getInstance().setCourses([]);
     await StorageUtil.clearLoginInfo();
   }
 
