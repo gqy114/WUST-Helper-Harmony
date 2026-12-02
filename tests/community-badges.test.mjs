@@ -24,6 +24,7 @@ function createPage() {
     setSettingNumber: async (key, value) => { prefs.set(key, value); },
   };
   const api = {
+    async badges() { return null; },
     async postUnreadCount(tag, since) {
       requests.push({ tag, since });
       return { count: 82, checkedAt: 1795551111000 };
