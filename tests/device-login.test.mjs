@@ -119,7 +119,7 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
   }
 });
 
-async function loadDeviceLogin(socket, remote = {}, exposeRelay = false) {
+async function loadDeviceLogin(socket, remote = {}, exposeRelay = false, observePlaintext = () => {}) {
   const context = createContext({ console, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
   const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest };', { mode: 'transform' });
@@ -131,7 +131,10 @@ async function loadDeviceLogin(socket, remote = {}, exposeRelay = false) {
     '@kit.BasicServicesKit': { BusinessError: undefined },
     './DeviceLoginCrypto': {
       aesGcmDecrypt: () => assert.fail('unexpected decrypt'),
-      aesGcmEncrypt: async () => new Uint8Array(16),
+      aesGcmEncrypt: async (_key, _nonce, _aad, plaintext) => {
+        observePlaintext(JSON.parse(plaintext));
+        return new Uint8Array(16);
+      },
       base64Decode: () => new Uint8Array(16),
       base64Encode: () => 'encoded',
       bytesToString: () => assert.fail('unexpected binary frame'),
@@ -221,4 +224,42 @@ test('设备代理把 302、Location 和多个 Cookie 原样交给后端', async
   assert.deepEqual(Array.from(result.headers.location), ['/next']);
   assert.deepEqual(Array.from(result.headers['set-cookie']), ['a=1', 'b=2']);
   assert.deepEqual(calls, [false]);
+});
+
+test('交互式登录与设备登录保留密码原值，日志不包含学号或密码', async () => {
+  const url = new URL('../entry/src/main/ets/pages/login/LoginPage.ets', import.meta.url);
+  const page = await readFile(url, 'utf8');
+  const method = page.match(/  private onLoginClick\(\): void \{[\s\S]*?\r?\n  \}/)?.[0];
+  assert.ok(method);
+  const logs = [];
+  const context = createContext({ TAG: 'LoginPage', console: { info: (...args) => logs.push(args.join(' ')) } });
+  const module = new SourceTextModule(stripTypeScriptTypes('export class Page { ' + method + ' }', {
+    mode: 'transform',
+  }), { context });
+  await module.link(() => {});
+  await module.evaluate();
+  const form = new module.namespace.Page();
+  const credentials = [];
+  Object.assign(form, { studentId: ' 123456789012 ', password: ' secret ', doLogin: (...args) => credentials.push(args) });
+  form.onLoginClick();
+  assert.deepEqual(credentials, [['123456789012', ' secret ']]);
+  assert.doesNotMatch(logs.join(' '), /123456789012|secret/);
+
+  const callbacks = new Map();
+  let sent = 0;
+  const messages = [];
+  const device = await loadDeviceLogin({
+    on: (name, callback) => callbacks.set(name, callback),
+    connect: async () => {
+      await callbacks.get('message')(undefined, '{"kind":"key","public_key":"test"}');
+      return true;
+    },
+    send: async () => {
+      if (++sent === 2) callbacks.get('close')();
+      return true;
+    },
+    close: async () => true,
+  }, {}, false, value => messages.push(value));
+  await assert.rejects(device.login(...credentials[0]));
+  assert.deepEqual(messages, [{ kind: 'start', username: '123456789012', password: ' secret ' }]);
 });

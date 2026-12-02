@@ -214,7 +214,6 @@ export class UndergradDeviceLogin {
 
   static async login(studentId: string, password: string): Promise<DeviceLoginOutcome> {
     const username = studentId.trim();
-    const pwd = password.trim();
     const socket = webSocket.createWebSocket();
     let sessionKey: Uint8Array | undefined = undefined;
     let settled = false;
@@ -276,7 +275,7 @@ export class UndergradDeviceLogin {
             if (settled) return;
             const sent = await socket.send(JSON.stringify({ kind: 'key', encrypted_key: encryptedKey }));
             if (!sent) throw new Error('登录密钥发送失败');
-            await sendJson(JSON.stringify({ kind: 'start', username, password: pwd }), true);
+            await sendJson(JSON.stringify({ kind: 'start', username, password }), true);
             return;
           }
           if (!startSubmitted || !sessionKey || !message.nonce || !message.data) return;

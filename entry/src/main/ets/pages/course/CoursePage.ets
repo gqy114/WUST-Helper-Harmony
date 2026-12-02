@@ -435,6 +435,8 @@ export struct CoursePage {
   private async fetchCourses(retried: boolean = false): Promise<void> {
     try {
       const s = PreferenceStorage.getInstance();
+      const accountEpoch = s.getSessionEpoch();
+      let dataEpoch = s.getCourseDataEpoch();
       if (await s.getCurrentArchiveId() !== 'mine') {
         await this.loadCurrentArchiveCourses();
         return;
@@ -452,7 +454,9 @@ export struct CoursePage {
         semester = await s.getSemester();
         if (!semester) {
           semester = this.calcSemesterFallback();
+          if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return;
           await s.setSemester(semester);
+          dataEpoch++;
         }
         this.store.setSemester(semester);
       }
@@ -465,6 +469,7 @@ export struct CoursePage {
       if (isGraduate) {
         const sid = await s.getStudentId();
         const pwd = await s.getPassword();
+        if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return;
         const gradResult = await CourseApi.getGraduateCourseTable(sid, pwd);
         responseCode = gradResult.code;
         responseMsg = gradResult.msg;
@@ -475,6 +480,7 @@ export struct CoursePage {
           resp = null;
         }
       } else {
+        if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return;
         const undergradResult = await CourseApi.getCourseTable(semester, token);
         responseCode = undergradResult.code;
         responseMsg = undergradResult.msg;
@@ -482,14 +488,16 @@ export struct CoursePage {
           ? (undergradResult.data ?? []) : null;
       }
 
-      if (await s.getCurrentArchiveId() !== 'mine') return;
+      if (await s.getCurrentArchiveId() !== 'mine' || dataEpoch !== s.getCourseDataEpoch()) return;
       if (responseCode === 10000 || responseCode === 200 || responseCode === 0) {
         const list: CourseData[] = resp ? resp : [];
         const savedCourses = await s.getCurrentCourses();
         for (let i = 0; i < savedCourses.length; i++) {
           if (savedCourses[i].isPhysicalExperiment) list.push(savedCourses[i]);
         }
+        if (dataEpoch !== s.getCourseDataEpoch()) return;
         await s.setCurrentCourses(list, undefined, 'mine');
+        if (dataEpoch !== s.getCourseDataEpoch()) return;
         if (await s.getCurrentArchiveId() !== 'mine') {
           await this.loadCurrentArchiveCourses();
           return;

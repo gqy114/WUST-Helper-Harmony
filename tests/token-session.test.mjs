@@ -1,3 +1,4 @@
+import { credentialVaultModule } from './helpers/credential-vault.mjs';
 // 读取认证令牌期间切号：必须拿不到旧/新账号的令牌来发送旧账号数据。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,13 +17,14 @@ async function createStorage() {
   }, { context });
   const source = await readFile(new URL('../entry/src/main/ets/store/AppStorage.ts', import.meta.url), 'utf8');
   const module = new SourceTextModule(stripTypeScriptTypes(source, { mode: 'transform' }), { context });
-  await module.link((name) => name === '@kit.ArkData' ? ark : name === '@kit.AbilityKit' ? ability : model);
+  await module.link((name) => name === './CredentialVault' ? credentialVaultModule(context) : name === '@kit.ArkData' ? ark : name === '@kit.AbilityKit' ? ability : model);
   await module.evaluate();
   const storage = module.namespace.AppStorage.getInstance();
   const db = new Map();
   storage.kvStore = {
     get: async (key, fallback) => db.has(key) ? db.get(key) : fallback,
     put: async (key, value) => { db.set(key, value); },
+    delete: async key => { db.delete(key); },
     flush: async () => {},
   };
   return storage;

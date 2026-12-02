@@ -14,7 +14,6 @@ import { CourseStore } from '../../store/CourseStore';
 import { ApiService } from '../../net/ApiService';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
-import { StorageUtil } from '../../utils/StorageUtil';
 import { common } from '@kit.AbilityKit'
 import { router } from '@kit.ArkUI';
 
@@ -168,7 +167,6 @@ struct LoginPage {
     this.isPageAlive = true;
     try {
       AppStorage.getInstance().init(getContext(this) as common.UIAbilityContext);
-      StorageUtil.init(getContext(this) as common.Context);
     } catch {
       console.warn(TAG, 'AppStorage init failed');
     }
@@ -202,9 +200,7 @@ struct LoginPage {
     try {
       const s = AppStorage.getInstance();
       const sid = await s.getStudentId();
-      const pwd = await s.getPassword();
       if (sid?.trim()) this.studentId = sid;
-      this.password = pwd || '';
     } catch {
       console.warn(TAG, 'restore error');
     }
@@ -221,8 +217,7 @@ struct LoginPage {
   private onLoginClick(): void {
     console.info(TAG, 'onLoginClick entered');
     const sid = this.studentId.trim();
-    const pwd = this.password.trim();
-    console.info(TAG, 'onLoginClick sid=' + sid + ' pwdLen=' + pwd.length);
+    const pwd = this.password;
     if (sid.length !== 12) {
       console.info(TAG, 'onLoginClick validation failed, sidLen=' + sid.length);
       promptAction.showToast({ message: '请输入正确的学号(12位)', duration: 2000 });
@@ -357,7 +352,6 @@ struct LoginPage {
               await s.setPassword(pwd);
               await s.setIsLogin(true);
               if (deviceData?.appAuth) await this.saveDeviceAppAuth(deviceData.appAuth, sid);
-              await StorageUtil.saveLoginInfo(tdata.token, sid, sid);
               console.info(TAG, 'login token saved');
             }
           }
@@ -552,7 +546,6 @@ struct LoginPage {
     await s.setPassword(pwd);
     await s.setSelectSemester(this.semesterStr);
     await s.setSemester(this.semesterStr);
-    await StorageUtil.saveLoginInfo(token, sid, sid);
     const w = (await s.getWeek()) > 0 ? await s.getWeek() : 1;
     await s.setDate(this.formatToday());
     await s.setWeek(w);

@@ -1,3 +1,4 @@
+import { credentialVaultModule } from './helpers/credential-vault.mjs';
 // 账号隔离的存储行为测试：直接跑真实 AppStorage 代码（preferences 用内存假实现）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,8 +9,8 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 const source = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 const transform = (code) => stripTypeScriptTypes(code, { mode: 'transform' });
 
-async function createStorage() {
-  const store = new Map();
+async function createStorage(initial = []) {
+  const store = new Map(initial);
   let holdCurrentCourses = false;
   let releasePut = null;
   const context = createContext({ console });
@@ -23,6 +24,7 @@ async function createStorage() {
           }
           store.set(key, value);
         },
+        delete: async key => { store.delete(key); },
         flush: async () => {},
       }),
     });
@@ -41,6 +43,7 @@ async function createStorage() {
 
   const storageModule = new SourceTextModule(transform(await source('../entry/src/main/ets/store/AppStorage.ts')));
   await storageModule.link((name) => {
+    if (name === './CredentialVault') return credentialVaultModule();
     if (name === '@kit.ArkData') return arkData;
     if (name === '@kit.AbilityKit') return abilityKit;
     if (name === '../model/CourseModel') return model;
@@ -285,4 +288,46 @@ test('电表缓存合并时保留仍未读到的本地电表，更新云端匹�
   assert.deepEqual(JSON.parse(await storage.getElectricityRoomsCache()), [
     { id: 'shared', remaining: '20' }, { id: 'local' },
   ]);
+});
+
+test('已登录用户升级迁移明文密码，退出后清除全部凭据并拒绝迟到的会话写入', async () => {
+  const { storage, store } = await createStorage([
+    ['studentId', JSON.stringify('A')], ['isLogin', true],
+    ['password', JSON.stringify('old-pwd')], ['physicalExperimentPassword', JSON.stringify('lab-pwd')],
+  ]);
+  assert.equal(await storage.getPassword(), 'old-pwd');
+  assert.equal(await storage.getPhysicalExperimentPassword(), 'lab-pwd');
+  assert.equal(store.has('password'), false);
+  assert.equal(store.has('physicalExperimentPassword'), false);
+  const epoch = storage.getSessionEpoch();
+  await storage.setTeachingSessionIfCurrent(epoch, 'A', 'token-A', '');
+  await storage.setAppAuthTokensIfSession(epoch, 'A', 'access-A', 'refresh-A', 100, 200);
+  assert.equal(await storage.clearSavedSession(), true);
+  assert.deepEqual(await Promise.all([
+    storage.getStudentId(), storage.getPassword(), storage.getPhysicalExperimentPassword(),
+    storage.getToken(), storage.getAppAuthAccessToken(), storage.getAppAuthRefreshToken(),
+  ]), ['', '', '', '', '', '']);
+  assert.equal(await storage.setTeachingSessionIfCurrent(epoch, 'A', 'late', ''), false);
+});
+
+test('旧版退出后遗留的密码不会恢复为新版本会话', async () => {
+  const { storage, store } = await createStorage([
+    ['studentId', JSON.stringify('A')], ['isLogin', false],
+    ['password', JSON.stringify('old-pwd')], ['appAuthAccessToken', JSON.stringify('old-token')],
+  ]);
+  assert.equal(await storage.getPassword(), '');
+  assert.equal(await storage.getStudentId(), '');
+  assert.equal(await storage.getAppAuthAccessToken(), '');
+  assert.equal(store.has('password'), false);
+});
+
+test('切换学期只作废旧课表数据，允许同一账号完成在途认证', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  const accountEpoch = storage.getSessionEpoch();
+  const courseEpoch = storage.getCourseDataEpoch();
+  await storage.setSemester('2026-2027-2');
+  assert.equal(storage.getSessionEpoch(), accountEpoch);
+  assert.ok(storage.getCourseDataEpoch() > courseEpoch);
+  assert.equal(await storage.setAppAuthTokensIfSession(accountEpoch, 'A', 'app-A', 'refresh-A', 100, 200), true);
 });
