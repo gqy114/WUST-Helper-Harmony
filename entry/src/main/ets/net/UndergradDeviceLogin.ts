@@ -214,7 +214,8 @@ export class UndergradDeviceLogin {
 
   static async login(studentId: string, password: string): Promise<DeviceLoginOutcome> {
     const username = studentId.trim();
-    const pwd = password.trim();
+    // 密码原样发送，不能 trim：历史账号可能包含首尾空格。
+    const pwd = password;
     const socket = webSocket.createWebSocket();
     let sessionKey: Uint8Array | undefined = undefined;
     let settled = false;

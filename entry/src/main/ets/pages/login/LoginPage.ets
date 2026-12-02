@@ -202,9 +202,10 @@ struct LoginPage {
     try {
       const s = AppStorage.getInstance();
       const sid = await s.getStudentId();
-      const pwd = await s.getPassword();
+      const loggedIn = await s.getIsLogin();
       if (sid?.trim()) this.studentId = sid;
-      this.password = pwd || '';
+      // 主动退出登录后不再回填密码，必须重新输入。
+      this.password = loggedIn ? (await s.getPassword()) : '';
     } catch {
       console.warn(TAG, 'restore error');
     }
@@ -221,8 +222,8 @@ struct LoginPage {
   private onLoginClick(): void {
     console.info(TAG, 'onLoginClick entered');
     const sid = this.studentId.trim();
-    const pwd = this.password.trim();
-    console.info(TAG, 'onLoginClick sid=' + sid + ' pwdLen=' + pwd.length);
+    const pwd = this.password;
+    console.info(TAG, 'onLoginClick sidLen=' + sid.length + ' pwdLen=' + pwd.length);
     if (sid.length !== 12) {
       console.info(TAG, 'onLoginClick validation failed, sidLen=' + sid.length);
       promptAction.showToast({ message: '请输入正确的学号(12位)', duration: 2000 });
