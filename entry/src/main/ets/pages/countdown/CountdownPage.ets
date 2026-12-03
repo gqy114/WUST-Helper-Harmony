@@ -266,26 +266,27 @@ struct CountdownPage {
             onAction: () => { this.updateDate(); this.loadCountdowns(); }
           })
 
-          Text(this.currentDate)
-            .fontSize(19)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#FFFFFF')
-            .width('100%')
-            .margin({ left: 50, top: 12 })
+          Column({ space: 8 }) {
+            Text(this.currentDate)
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .width('100%')
 
-          Text('正在进行： ' + this.eventCount.toString())
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .width('100%')
-            .margin({ left: 50, top: 26 })
+            Text('正在进行：' + this.eventCount.toString())
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Color.White)
+              .width('100%')
 
-          Text('正当利用时间!你要理解什么，不要急近求远。')
-            .fontSize(18)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#FFFFFF')
-            .width('100%')
-            .margin({ left: 50, top: 28, bottom: 36 })
+            Text('正当利用时间!你要理解什么，不要急近求远。')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 24, right: 24, top: 8, bottom: 52 })
         }
         .width('100%')
         .backgroundColor(HOT_FEATURE_BAR_COLOR)
@@ -354,6 +355,7 @@ struct CountdownPage {
         }
         .layoutWeight(1)
         .width('100%')
+        // 列表只覆盖头部预留的底部留白，避免压住可能换行的说明文字。
         .margin({ top: -40 })
         .backgroundColor(Color.Transparent)
       }
