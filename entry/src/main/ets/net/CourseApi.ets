@@ -127,6 +127,8 @@ function isPhysicalExperimentItem(raw: CourseApiRawItem): boolean {
 }
 
 export class CourseApi {
+  private static readonly pendingCourseTables = new Map<string, Promise<BaseResponse<CourseData[]>>>();
+
   static async searchCourses(semester: string, token: string, courseName: string, teacher: string,
     classroom: string, weekDay: number, startSection: number, endSection: number): Promise<CourseData[]> {
     const params: string[] = [`semester=${encodeURIComponent(semester)}`];
@@ -156,6 +158,35 @@ export class CourseApi {
    * @param token    登录后拿到的 legacy token（作为 Bearer token 使用）
    */
   static async getCourseTable(semester: string, token: string): Promise<BaseResponse<CourseData[]>> {
+    const key = JSON.stringify([semester, token.trim()]);
+    let pending = CourseApi.pendingCourseTables.get(key);
+    if (!pending) {
+      pending = CourseApi.requestCourseTable(semester, token).finally(() => {
+        CourseApi.pendingCourseTables.delete(key);
+      });
+      CourseApi.pendingCourseTables.set(key, pending);
+    }
+    const response = await pending;
+    // 课表页面和启动预取都会把自己的本地实验课追加到结果中。
+    return {
+      code: response.code,
+      msg: response.msg,
+      data: response.data?.map((course: CourseData): CourseData => ({
+        courseName: course.courseName,
+        teacher: course.teacher,
+        location: course.location,
+        dayOfWeek: course.dayOfWeek,
+        startPeriod: course.startPeriod,
+        endPeriod: course.endPeriod,
+        weekRanges: course.weekRanges,
+        color: course.color,
+        isPhysicalExperiment: course.isPhysicalExperiment,
+        physicalDate: course.physicalDate,
+      })),
+    };
+  }
+
+  private static async requestCourseTable(semester: string, token: string): Promise<BaseResponse<CourseData[]>> {
     try {
       const headers: CourseHeaders = {
         Authorization: token.trim().startsWith('Bearer ') ? token.trim() : `Bearer ${token.trim()}`,
