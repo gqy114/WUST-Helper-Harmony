@@ -59,7 +59,6 @@ export struct CoursePage {
   @State private entranceKey: number = 0;
   @State private selectorHeight: number = 0;
   @State private isRefreshing: boolean = false;
-  @State private refreshRotate: number = 0;
   private sessionRetryTimer: number = -1;
   private weekSyncTimer: number = -1;
   @State private showMoreMenu: boolean = false;
@@ -673,11 +672,10 @@ export struct CoursePage {
     }
     this.isRefreshing = true;
     console.info('CoursePage', 'onRefresh start');
-
-    this.refreshRotate = 0;
-    animateTo({ duration: 380, curve: Curve.Linear }, () => {
-      this.refreshRotate = 360;
-    });
+    const animatedVisibleCourses = !this.loading && this.courseList.length > 0;
+    if (animatedVisibleCourses) {
+      this.entranceKey += 1;
+    }
 
     let message = '刷新成功';
     try {
@@ -701,15 +699,16 @@ export struct CoursePage {
         }
         this.refreshKey = this.refreshKey + 1;
       }
-      if (refreshed) {
-        this.entranceKey += 1;
-      } else {
+      if (!refreshed) {
         message = this.errorMsg || '刷新未完成，请稍后重试';
+      }
+      // 如果没有可用课表，等到首批课程真正加载出来再播放。
+      if (refreshed && !animatedVisibleCourses) {
+        this.entranceKey += 1;
       }
     } catch (error) {
       message = (error as Error).message || '课表刷新失败，请稍后重试';
     } finally {
-      this.refreshRotate = 0;
       this.isRefreshing = false;
     }
     promptAction.showToast({ message, duration: 1500 });
@@ -981,15 +980,18 @@ export struct CoursePage {
               this.startScan();
             })
 
-          Image($r('app.media.refresh'))
-            .width(22)
-            .height(22)
-            .fillColor('#333333')
-            .margin({ right: 8 })
-            .rotate({ angle: this.refreshRotate })
-            .onClick(() => {
-              this.onRefresh();
-            })
+          Stack() {
+            if (this.isRefreshing) {
+              LoadingProgress().width(22).height(22).color('#1EC98D')
+            } else {
+              Image($r('app.media.refresh')).width(22).height(22).fillColor('#333333')
+            }
+          }
+          .width(22)
+          .height(22)
+          .margin({ right: 8 })
+          .accessibilityText(this.isRefreshing ? '正在刷新课表' : '刷新课表')
+          .onClick(() => { this.onRefresh(); })
 
           Image($r('app.media.more_vert'))
             .width(22)
