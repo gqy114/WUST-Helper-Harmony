@@ -34,6 +34,7 @@ const mockCourseList: CourseData[] = [
 @Entry
 @Component
 export struct CoursePage {
+  @Prop active: boolean = true;
   @State private loading: boolean = true;
   @State private errorMsg: string = '';
   @State private empty: boolean = false;
@@ -55,6 +56,7 @@ export struct CoursePage {
   @State private weekDates: string[] = [];
   @State private monthLabel: string = '9月';
   @State private refreshKey: number = 0;
+  @State private entranceKey: number = 0;
   @State private selectorHeight: number = 0;
   @State private isRefreshing: boolean = false;
   @State private refreshRotate: number = 0;
@@ -432,18 +434,18 @@ export struct CoursePage {
   }
 
   /** 调用真实 API 获取课表 */
-  private async fetchCourses(retried: boolean = false): Promise<void> {
+  private async fetchCourses(retried: boolean = false): Promise<boolean> {
     try {
       const s = PreferenceStorage.getInstance();
       if (await s.getCurrentArchiveId() !== 'mine') {
         await this.loadCurrentArchiveCourses();
-        return;
+        return false;
       }
       const token = await s.getToken();
       if (!token) {
         this.showCachedCourses();
         if (this.store.courses.length === 0) this.errorMsg = '教务系统暂不可用，暂无本地课表';
-        return;
+        return false;
       }
 
       // 若学期为空则从 AppStorage 读取
@@ -482,7 +484,7 @@ export struct CoursePage {
           ? (undergradResult.data ?? []) : null;
       }
 
-      if (await s.getCurrentArchiveId() !== 'mine') return;
+      if (await s.getCurrentArchiveId() !== 'mine') return false;
       if (responseCode === 10000 || responseCode === 200 || responseCode === 0) {
         const list: CourseData[] = resp ? resp : [];
         const savedCourses = await s.getCurrentCourses();
@@ -492,7 +494,7 @@ export struct CoursePage {
         await s.setCurrentCourses(list, undefined, 'mine');
         if (await s.getCurrentArchiveId() !== 'mine') {
           await this.loadCurrentArchiveCourses();
-          return;
+          return false;
         }
         this.store.setCourses(list);
         const colored = this.store.courses;
@@ -509,12 +511,12 @@ export struct CoursePage {
         this.filterVisibleCourses();
 
         console.info(TAG, `loaded ${list.length} courses`);
+        return true;
       } else if (responseCode === 401 || responseCode === 403 || responseCode === 10001 || responseCode === 30001) {
         // 研究生的 401 只可能是学校网关/研究生系统拒绝了学号密码，
         // 刷新本科教务 Token 没有任何作用，直接把后端给出的原因展示出来。
         if (!retried && !isGraduate && await TeachingSessionService.ensureSession(true)) {
-          await this.fetchCourses(true);
-          return;
+          return await this.fetchCourses(true);
         }
         this.showCachedCourses();
         if (this.store.courses.length === 0) {
@@ -550,6 +552,7 @@ export struct CoursePage {
         this.errorMsg = '网络请求失败，请检查网络后重试';
       }
     }
+    return false;
   }
 
   private showCachedCourses(): void {
@@ -654,18 +657,18 @@ export struct CoursePage {
     console.info(TAG, `week changed to ${week}`);
   }
 
-  private async refreshSharedArchive(archiveId: string): Promise<void> {
+  private async refreshSharedArchive(archiveId: string): Promise<boolean> {
     const storage = PreferenceStorage.getInstance();
     const accountEpoch = storage.getSessionEpoch();
     const archive = await DynamicScheduleApi.getSharedSchedule(archiveId);
     const archives = await storage.getCourseArchives();
-    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return;
+    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return false;
     const updated = archives.map(item => item.id === archive.id ? archive : item);
     await storage.setCourseArchives(updated, accountEpoch);
-    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return;
+    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return false;
     await storage.setCurrentArchiveCourses(archiveId, archive.courses);
     AppStorage.setOrCreate('courseArchives', updated);
-    await this.loadCurrentArchiveCourses();
+    return await this.loadCurrentArchiveCourses();
   }
 
   /** 右上角刷新课表 */
@@ -683,6 +686,7 @@ export struct CoursePage {
 
     setTimeout(async () => {
       let message = '刷新成功';
+      let refreshed = true;
       if (this.isUseMockData) {
         this.store.setCourses(mockCourseList);
         this.allCourseList = [...mockCourseList];
@@ -695,16 +699,22 @@ export struct CoursePage {
         try {
           const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
           if (archiveId.startsWith('shared_')) {
-            await this.refreshSharedArchive(archiveId);
+            refreshed = await this.refreshSharedArchive(archiveId);
           } else if (archiveId === 'mine') {
-            await this.fetchCourses();
+            refreshed = await this.fetchCourses();
           } else {
-            await this.loadCurrentArchiveCourses();
+            refreshed = await this.loadCurrentArchiveCourses();
           }
           this.refreshKey = this.refreshKey + 1;
         } catch (error) {
+          refreshed = false;
           message = (error as Error).message || '刷新共享课表失败，请稍后重试';
         }
+      }
+      if (refreshed) {
+        this.entranceKey += 1;
+      } else if (message === '刷新成功') {
+        message = this.errorMsg || '刷新未完成，请稍后重试';
       }
 
       if (this.refreshTimer !== -1) {
@@ -1089,6 +1099,8 @@ export struct CoursePage {
         CourseCalendar({
           currentWeek: this.currentWeek,
           refreshKey: this.refreshKey,
+          entranceKey: this.entranceKey,
+          active: this.active,
           onCourseClick: (course: CourseData, relatedCourses: CourseData[]) => this.onCourseTap(course, relatedCourses),
           courseList: this.courseList,
           weekDates: this.weekDates,
