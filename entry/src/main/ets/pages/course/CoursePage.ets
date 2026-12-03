@@ -10,6 +10,7 @@ import { CourseApi } from '../../net/CourseApi';
 import { DynamicScheduleApi } from '../../net/DynamicScheduleApi';
 import { CourseStore } from '../../store/CourseStore';
 import { WeekSelector } from '../../components/WeekSelector';
+import { CourseDetailCard } from '../../components/CourseDetailCard';
 import { CourseCalendar } from '../../components/CourseCalendar';
 import { CourseMoreMenu } from '../../components/CourseMoreMenu';
 import { CampusPicker } from '../../components/CampusPicker';
@@ -730,45 +731,6 @@ export struct CoursePage {
   }
 
   @Builder
-  private courseDetailCard(course: CourseData) {
-    Stack({ alignContent: Alignment.Start }) {
-      Image(this.courseBackground(course))
-        .width('100%').height('100%')
-        .objectFit(ImageFit.Cover)
-        .borderRadius(14).opacity(0.96)
-      Column() {
-        Text(isCourseInWeek(course, this.currentWeek) ? '本周' : '非本周')
-          .fontSize(18).fontWeight(FontWeight.Bold).fontColor('#17324D')
-          .margin({ bottom: 22 })
-        Text(course.courseName)
-          .fontSize(26).fontWeight(FontWeight.Bold).fontColor('#17324D')
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: 18 })
-        Text(course.location)
-          .fontSize(20).fontWeight(FontWeight.Medium).fontColor('#17324D')
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: 18 })
-        Text(course.teacher)
-          .fontSize(20).fontWeight(FontWeight.Medium).fontColor('#17324D')
-          .margin({ bottom: 18 })
-        Text(`教学班 ${course.dayOfWeek} · 第${course.startPeriod}-${course.endPeriod}节`)
-          .fontSize(18).fontColor('#17324D').maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: 18 })
-        Text(`第${course.weekRanges}周`).fontSize(18).fontColor('#17324D')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .width('60%')
-      .padding({ left: 20, right: 16, top: 24, bottom: 24 })
-      .margin({ left: 18 })
-      .backgroundColor('#CCFFFFFF')
-      .borderRadius(16)
-    }
-    .width('76%').height('100%').borderRadius(14).clip(true)
-    .backgroundColor('#FFFFFF').onClick(() => {})
-  }
-
-  @Builder
   private courseDetailOverlay() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
@@ -783,7 +745,8 @@ export struct CoursePage {
       Swiper() {
         ForEach(this.detailCourseList, (detailCourse: CourseData) => {
           Row() {
-            this.courseDetailCard(detailCourse)
+            CourseDetailCard({ course: detailCourse, inWeek: isCourseInWeek(detailCourse, this.currentWeek) })
+              .width('76%')
           }
           .width('100%').height('100%')
           .justifyContent(FlexAlign.Center)
@@ -910,16 +873,6 @@ export struct CoursePage {
     return first
       ? `${now.getFullYear()}-${now.getFullYear() + 1}-1`
       : `${now.getFullYear() - 1}-${now.getFullYear()}-2`;
-  }
-
-  private courseBackground(course: CourseData): Resource {
-    if (!isCourseInWeek(course, this.currentWeek)) return $r('app.media.not_this_week_course');
-    const courseName = course.courseName || '';
-    if (course.isPhysicalExperiment === true || courseName.includes('物理实验') || /^实验\d+-\d+/.test(courseName)) {
-      return $r('app.media.physics_experiment');
-    }
-    if (courseName.includes('体育')) return $r('app.media.pe_course');
-    return $r('app.media.normal_course');
   }
 
   build() {
