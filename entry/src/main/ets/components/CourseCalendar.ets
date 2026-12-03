@@ -27,8 +27,8 @@ const DAYS_7: number[] = [1, 2, 3, 4, 5, 6, 7];
 const WEEKDAY_NAMES_MONDAY_FIRST: string[] = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const WEEKDAY_NAMES_SUNDAY_FIRST: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const PERIOD_SLOT_HEIGHT: number = PERIOD_HEIGHT * 2 + 5;
-const COURSE_ENTRANCE_DURATION = 260;
-const MAX_ENTRANCE_STAGGER = 420;
+const COURSE_ENTRANCE_DURATION = 140;
+const MAX_ENTRANCE_STAGGER = 160;
 
 interface CourseDisplayGroup {
   key: string;
@@ -111,7 +111,7 @@ export struct CourseCalendar {
     this.entranceTimer = setTimeout(() => {
       this.entranceTimer = -1;
       this.coursesShown = true;
-    }, 48);
+    }, 32);
   }
 
   private calcColumnWidth(): void {
@@ -227,7 +227,7 @@ export struct CourseCalendar {
       left.displayCourse.startPeriod - right.displayCourse.startPeriod ||
       this.getColumnIndex(left.displayCourse.dayOfWeek) - this.getColumnIndex(right.displayCourse.dayOfWeek) ||
       left.displayCourse.endPeriod - right.displayCourse.endPeriod);
-    const stagger = Math.min(34, MAX_ENTRANCE_STAGGER / Math.max(1, entranceOrder.length - 1));
+    const stagger = Math.min(16, MAX_ENTRANCE_STAGGER / Math.max(1, entranceOrder.length - 1));
     entranceOrder.forEach((group: CourseDisplayGroup, index: number) => {
       group.entranceDelay = Math.round(index * stagger);
     });

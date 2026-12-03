@@ -60,7 +60,6 @@ export struct CoursePage {
   @State private selectorHeight: number = 0;
   @State private isRefreshing: boolean = false;
   @State private refreshRotate: number = 0;
-  private refreshTimer: number = -1;
   private sessionRetryTimer: number = -1;
   private weekSyncTimer: number = -1;
   @State private showMoreMenu: boolean = false;
@@ -317,10 +316,6 @@ export struct CoursePage {
   }
 
   aboutToDisappear(): void {
-    if (this.refreshTimer !== -1) {
-      clearInterval(this.refreshTimer);
-      this.refreshTimer = -1;
-    }
     if (this.sessionRetryTimer !== -1) {
       clearTimeout(this.sessionRetryTimer);
       this.sessionRetryTimer = -1;
@@ -672,7 +667,7 @@ export struct CoursePage {
   }
 
   /** 右上角刷新课表 */
-  private onRefresh(): void {
+  private async onRefresh(): Promise<void> {
     if (this.isRefreshing) {
       return;
     }
@@ -680,12 +675,12 @@ export struct CoursePage {
     console.info('CoursePage', 'onRefresh start');
 
     this.refreshRotate = 0;
-    animateTo({ duration: 700, curve: Curve.Linear }, () => {
+    animateTo({ duration: 380, curve: Curve.Linear }, () => {
       this.refreshRotate = 360;
     });
 
-    setTimeout(async () => {
-      let message = '刷新成功';
+    let message = '刷新成功';
+    try {
       let refreshed = true;
       if (this.isUseMockData) {
         this.store.setCourses(mockCourseList);
@@ -696,37 +691,28 @@ export struct CoursePage {
         this.refreshKey = this.refreshKey + 1;
         console.info('CoursePage', 'mock data refreshed');
       } else {
-        try {
-          const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
-          if (archiveId.startsWith('shared_')) {
-            refreshed = await this.refreshSharedArchive(archiveId);
-          } else if (archiveId === 'mine') {
-            refreshed = await this.fetchCourses();
-          } else {
-            refreshed = await this.loadCurrentArchiveCourses();
-          }
-          this.refreshKey = this.refreshKey + 1;
-        } catch (error) {
-          refreshed = false;
-          message = (error as Error).message || '刷新共享课表失败，请稍后重试';
+        const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
+        if (archiveId.startsWith('shared_')) {
+          refreshed = await this.refreshSharedArchive(archiveId);
+        } else if (archiveId === 'mine') {
+          refreshed = await this.fetchCourses();
+        } else {
+          refreshed = await this.loadCurrentArchiveCourses();
         }
+        this.refreshKey = this.refreshKey + 1;
       }
       if (refreshed) {
         this.entranceKey += 1;
-      } else if (message === '刷新成功') {
+      } else {
         message = this.errorMsg || '刷新未完成，请稍后重试';
       }
-
-      if (this.refreshTimer !== -1) {
-        clearInterval(this.refreshTimer);
-        this.refreshTimer = -1;
-      }
+    } catch (error) {
+      message = (error as Error).message || '课表刷新失败，请稍后重试';
+    } finally {
       this.refreshRotate = 0;
       this.isRefreshing = false;
-
-      promptAction.showToast({ message, duration: 1500 });
-
-    }, 800);
+    }
+    promptAction.showToast({ message, duration: 1500 });
   }
 
   /** 课程点击弹详情 */
