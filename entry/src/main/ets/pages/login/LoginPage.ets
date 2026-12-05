@@ -433,11 +433,12 @@ struct LoginPage {
 
   private submitSchoolVerification(action: string): void {
     const code = this.schoolCode.trim();
-    if (action !== 'send' && !/^\d{6}$/.test(code)) {
-      promptAction.showToast({ message: '请输入六位验证码', duration: 2000 });
+    if ((action === 'sms' && !/^\d{4,8}$/.test(code)) || (action === 'code' && !/^\d{6}$/.test(code))) {
+      const message = action === 'sms' ? '请输入 4 至 8 位短信验证码' : '请输入「数盾OTP」中的六位动态码';
+      promptAction.showToast({ message, duration: 2000 });
       return;
     }
-    this.showLoading('正在验证…');
+    this.showLoading(action === 'send' ? '正在获取短信验证码…' : '正在验证…');
     this.startLoginTimer();
     this.resolveSchoolVerification(action === 'send' ? { action } : { action, code });
   }
@@ -749,21 +750,26 @@ private async fetchUserInfo(_sid: string): Promise<void> {
     Stack() {
       Column().width('100%').height('100%').backgroundColor('#66000000').onClick(() => {})
       Column({ space: 14 }) {
-        Text('学校校外验证').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333')
+        Text(challenge.op === 'sms' ? '手机验证码' : '学校校外验证')
+          .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333')
         Text(challenge.message || (challenge.op === 'sms'
-          ? `请输入发送至${challenge.phone || '绑定手机'}的短信验证码`
-          : '使用安全令牌动态码，或通过绑定手机验证'))
-          .fontSize(14).fontColor('#666')
-        if (challenge.op === 'sms' || challenge.bound || challenge.manual || challenge.op === 'enroll') {
-          TextInput({ placeholder: challenge.op === 'sms' ? '六位短信验证码' : '六位动态码', text: this.schoolCode })
-            .type(InputType.Number).maxLength(6).height(46).onChange((value: string) => { this.schoolCode = value; })
+          ? '验证码已发送，请查收短信'
+          : '已绑定令牌可在微信「数盾OTP」小程序查看六位动态码。未绑定或令牌丢失，可通过短信重新绑定。'))
+          .fontSize(14).fontColor(challenge.message ? '#b43829' : '#666').width('100%')
+        if (challenge.phone) {
+          Text(`学校绑定手机号  ${challenge.phone}`).fontSize(14).fontColor('#666').width('100%')
+        }
+        if (challenge.op === 'sms' || challenge.bound || challenge.manual) {
+          TextInput({ placeholder: challenge.op === 'sms' ? '手机验证码' : '六位动态码', text: this.schoolCode })
+            .type(InputType.Number).maxLength(challenge.op === 'sms' ? 8 : 6).height(46)
+            .onChange((value: string) => { this.schoolCode = value; })
           Button('验证').backgroundColor(C_THEME).width('100%')
             .onClick(() => this.submitSchoolVerification(challenge.op === 'sms' ? 'sms' : 'code'))
         }
         Row() {
           Button('取消', { type: ButtonType.Normal }).layoutWeight(1)
             .backgroundColor(Color.Transparent).fontColor('#666').onClick(() => this.cancelDeviceLogin?.())
-          Button(challenge.op === 'sms' ? '重新发送短信' : '发送短信', { type: ButtonType.Normal })
+          Button(challenge.op === 'sms' ? '重新获取' : '获取短信验证码', { type: ButtonType.Normal })
             .layoutWeight(1).backgroundColor(Color.Transparent).fontColor('#13895f')
             .onClick(() => this.submitSchoolVerification('send'))
         }.width('100%')

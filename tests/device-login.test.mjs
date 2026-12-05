@@ -123,7 +123,8 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
 
 async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
   decrypt = () => assert.fail('unexpected decrypt'), encrypt = async () => new Uint8Array(16),
-  generateOtp = () => assert.fail('unexpected OTP request'), campusHttp = {}) {
+  generateOtp = () => assert.fail('unexpected OTP request'), campusHttp = {},
+  otpStore = { loadSchoolOtp: async () => '', saveSchoolOtp: async () => {} }) {
   const context = createContext({ console, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
   const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest, LoginSchoolRelay };', { mode: 'transform' });
@@ -138,6 +139,7 @@ async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
       assert.equal(value, 'data:image/png;base64,mock');
       return 'mock-enrollment-token';
     } },
+    './SchoolOtpStore': otpStore,
     './DeviceLoginCrypto': {
       aesGcmDecrypt: decrypt,
       aesGcmEncrypt: encrypt,
@@ -166,6 +168,7 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
   const sent = [];
   const incoming = [];
   const steps = [];
+  const saved = [];
   let connectionHeaders;
   const device = await loadDeviceLogin({
     on: (event, callback) => callbacks.set(event, callback),
@@ -180,7 +183,7 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
     assert.equal(token, 'mock-enrollment-token');
     assert.equal(time, 1796444800000);
     return '654321';
-  });
+  }, {}, { loadSchoolOtp: async () => '', saveSchoolOtp: async (...args) => saved.push(args) });
   const login = device.login(' 123456789012 ', ' test password ', {
     setCancel: () => {},
     prompt: async challenge => {
@@ -201,11 +204,13 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
   ]) {
     incoming.push({ kind: 'mfa', id, result });
     await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+    if (id === 3) assert.deepEqual(saved, [], '学校确认之前不能保存令牌');
   }
   incoming.push({ kind: 'result', result: { code: 200, data: { token: 'mock-cookie' } } });
   await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
   assert.equal((await login).data.token, 'mock-cookie');
   assert.deepEqual(steps, ['options', 'sms']);
+  assert.deepEqual(saved, [['123456789012', 'mock-enrollment-token']]);
   assert.deepEqual(sent.shift(), { kind: 'start', username: '123456789012', password: ' test password ' });
   assert.deepEqual(sent.map(frame => [frame.kind, frame.id, JSON.parse(frame.body_base64)]), [
     ['response', 1, { action: 'send' }],
@@ -213,6 +218,54 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
     ['response', 3, { action: 'code', code: '654321' }],
     ['response', 4, { action: 'saved' }],
     ['response', 5, { action: 'saved', token: 'mock-enrollment-token' }],
+  ]);
+});
+
+test('自动验证先使用当前账号的本机令牌，学校拒绝后可手动验证且不会回传旧令牌', async () => {
+  const callbacks = new Map();
+  const incoming = [];
+  const sent = [];
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async () => true,
+    send: async () => true,
+    close: async () => true,
+  }, {}, false, async () => JSON.stringify(incoming.shift()), async (_key, _nonce, _aad, plaintext) => {
+    sent.push(JSON.parse(plaintext));
+    return new Uint8Array(16);
+  }, async token => {
+    assert.equal(token, 'mock-device-token');
+    return '654321';
+  }, {}, {
+    loadSchoolOtp: async studentId => {
+      assert.equal(studentId, 'test-account');
+      return 'mock-device-token';
+    },
+    saveSchoolOtp: async () => assert.fail('rejected token must not be saved'),
+  });
+  const login = device.login('test-account', 'test-password', {
+    setCancel: () => {},
+    prompt: async challenge => {
+      assert.equal(challenge.manual, true);
+      assert.equal(challenge.message, '动态码未通过');
+      return { action: 'code', code: '123456' };
+    },
+  });
+  const onMessage = callbacks.get('message');
+  await onMessage(undefined, '{"kind":"key","public_key":"mock"}');
+  for (const [id, result] of [
+    [1, { op: 'options', bound: true, token: 'mock-server-token' }],
+    [2, { op: 'options', manual: true, message: '动态码未通过' }],
+    [3, { op: 'save', exportToken: true }],
+  ]) {
+    incoming.push({ kind: 'mfa', id, result });
+    await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+  }
+  incoming.push({ kind: 'result', result: { code: 200 } });
+  await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+  assert.equal((await login).code, 200);
+  assert.deepEqual(sent.slice(1).map(frame => JSON.parse(frame.body_base64)), [
+    { action: 'code', code: '654321' }, { action: 'code', code: '123456' }, { action: 'saved' }
   ]);
 });
 

@@ -5,6 +5,7 @@ import { url } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { generateSchoolOtp } from './SchoolOtp';
 import { readSchoolOtpEnrollment } from './SchoolOtpEnrollment';
+import { loadSchoolOtp, saveSchoolOtp } from './SchoolOtpStore';
 import {
   aesGcmDecrypt, aesGcmEncrypt, base64Decode, base64Encode, bytesToString, encryptSessionKey,
   randomBytes
@@ -340,8 +341,9 @@ export class UndergradDeviceLogin {
     const username = studentId.trim();
     const socket = webSocket.createWebSocket();
     const schoolRelay = new LoginSchoolRelay();
-    // Only a token issued or retrieved for this encrypted login can be returned to the backend.
+    // A token can only be saved or exported after the school accepts its dynamic code.
     let otpToken = '';
+    let otpSaved = false;
     let sessionKey: Uint8Array | undefined = undefined;
     let settled = false;
     let startSubmitted = false;
@@ -440,20 +442,36 @@ export class UndergradDeviceLogin {
             let answer: SchoolVerificationAnswer | undefined;
             if (challenge.op === 'save') {
               answer = { action: 'saved' };
+              if (otpToken && !otpSaved) {
+                try {
+                  await saveSchoolOtp(username, otpToken);
+                  otpSaved = true;
+                } catch {
+                  console.warn(TAG, 'school token device storage unavailable');
+                }
+              }
               if (challenge.exportToken && otpToken) answer.token = otpToken;
             } else {
               if (challenge.manual) otpToken = '';
-              const token = challenge.op === 'enroll' ? challenge.otpUrl :
-                (challenge.op === 'options' && !challenge.manual && !challenge.message ? challenge.token : undefined);
+              let token = challenge.op === 'enroll' ? challenge.otpUrl : undefined;
+              if (challenge.op === 'options' && challenge.bound && !challenge.manual && !challenge.message) {
+                try {
+                  token = await loadSchoolOtp(username) || challenge.token;
+                } catch {
+                  token = challenge.token;
+                }
+              }
+              if (settled) return;
               if (token) {
                 try {
                   const credential = challenge.op === 'enroll' ? await readSchoolOtpEnrollment(token) : token;
                   const code = await generateSchoolOtp(credential, challenge.systemTime);
                   if (settled) return;
                   otpToken = credential;
+                  otpSaved = false;
                   answer = { action: 'code', code };
                 } catch {
-                  challenge.message = '安全令牌无法使用，请通过短信重新绑定';
+                  challenge.message = '手机验证暂时无法完成，请重新获取短信验证码';
                 }
               }
               if (!answer) {
