@@ -3,6 +3,7 @@ import { webSocket } from '@kit.NetworkKit';
 import { http } from '@kit.NetworkKit';
 import { url } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { generateSchoolOtp } from './SchoolOtp';
 import {
   aesGcmDecrypt, aesGcmEncrypt, base64Decode, base64Encode, bytesToString, encryptSessionKey,
   randomBytes
@@ -13,6 +14,7 @@ const DEVICE_LOGIN_WS: string = 'wss://port.happylandmc.cc:52145/UnderGraduate/S
 const CLIENT_AAD: string = 'wust-device-to-server-v1';
 const SERVER_AAD: string = 'wust-server-to-device-v1';
 const SESSION_TIMEOUT_MS: number = 180000;
+const INTERACTIVE_TIMEOUT_MS: number = 600000;
 const START_TIMEOUT_MS: number = 15000;
 const MAX_BODY_BYTES: number = 10 * 1024 * 1024;
 const ALLOWED_HOSTS: string[] = ['auth.wust.edu.cn', 'portal.wust.edu.cn', 'bkjx.wust.edu.cn'];
@@ -49,6 +51,30 @@ export interface DeviceLoginOutcome {
   code: number;
   message: string;
   data?: DeviceLoginData;
+  dialog?: string;
+}
+
+export interface SchoolVerificationPrompt {
+  op: string;
+  phone?: string;
+  message?: string;
+  bound?: boolean;
+  manual?: boolean;
+  token?: string;
+  otpUrl?: string;
+  systemTime?: string | number;
+  exportToken?: boolean;
+}
+
+export interface SchoolVerificationAnswer {
+  action: string;
+  code?: string;
+  token?: string;
+}
+
+export interface DeviceLoginInteraction {
+  prompt: (challenge: SchoolVerificationPrompt) => Promise<SchoolVerificationAnswer>;
+  setCancel: (cancel: () => void) => void;
 }
 
 interface RelayRequest {
@@ -69,7 +95,7 @@ interface RelayResponse {
   error?: string;
 }
 
-interface DevicePayload extends RelayRequest { result?: DeviceLoginOutcome; }
+interface DevicePayload extends RelayRequest { result?: DeviceLoginOutcome | SchoolVerificationPrompt; }
 
 interface ServerMessage {
   kind?: string;
@@ -212,10 +238,11 @@ export class UndergradDeviceLogin {
     return error instanceof DeviceLoginUnavailableError;
   }
 
-  static async login(studentId: string, password: string): Promise<DeviceLoginOutcome> {
+  static async login(studentId: string, password: string, interaction?: DeviceLoginInteraction): Promise<DeviceLoginOutcome> {
     const username = studentId.trim();
-    const pwd = password.trim();
     const socket = webSocket.createWebSocket();
+    // Only a token issued or retrieved for this encrypted login can be returned to the backend.
+    let otpToken = '';
     let sessionKey: Uint8Array | undefined = undefined;
     let settled = false;
     let startSubmitted = false;
@@ -227,6 +254,7 @@ export class UndergradDeviceLogin {
     return new Promise<DeviceLoginOutcome>((resolve, reject) => {
       const cleanup = (): void => {
         settled = true;
+        otpToken = '';
         clearTimeout(timer);
         clearTimeout(startTimer);
         try {
@@ -254,7 +282,8 @@ export class UndergradDeviceLogin {
         if (isStart) clearTimeout(startTimer);
       };
 
-      timer = setTimeout(() => fail('登录超时，请检查网络后重试'), SESSION_TIMEOUT_MS);
+      interaction?.setCancel(() => finish({ code: 499, message: '已取消登录' }));
+      timer = setTimeout(() => fail('登录超时，请重试'), interaction ? INTERACTIVE_TIMEOUT_MS : SESSION_TIMEOUT_MS);
       startTimer = setTimeout(() => fail('登录服务响应超时，请重试'), START_TIMEOUT_MS);
 
       socket.on('open', () => {
@@ -280,7 +309,7 @@ export class UndergradDeviceLogin {
             if (settled) return;
             const sent = await socket.send(JSON.stringify({ kind: 'key', encrypted_key: encryptedKey }));
             if (!sent) throw new Error('登录密钥发送失败');
-            await sendJson(JSON.stringify({ kind: 'start', username, password: pwd }), true);
+            await sendJson(JSON.stringify({ kind: 'start', username, password }), true);
             return;
           }
           if (!startSubmitted || !sessionKey || !message.nonce || !message.data) return;
@@ -292,7 +321,7 @@ export class UndergradDeviceLogin {
             if (settled) return;
             payload = JSON.parse(plain) as DevicePayload;
             if (payload.kind === 'result' && payload.result) {
-              finish(payload.result);
+              finish(payload.result as DeviceLoginOutcome);
               return;
             }
           } finally {
@@ -305,12 +334,49 @@ export class UndergradDeviceLogin {
             await sendJson(JSON.stringify(response as RelayResponse));
             return;
           }
+          if (payload.kind === 'mfa' && payload.result && payload.id !== undefined) {
+            const challenge = payload.result as SchoolVerificationPrompt;
+            let answer: SchoolVerificationAnswer | undefined;
+            if (challenge.op === 'save') {
+              answer = { action: 'saved' };
+              if (challenge.exportToken && otpToken) answer.token = otpToken;
+            } else {
+              if (challenge.manual) otpToken = '';
+              const token = challenge.op === 'enroll' ? challenge.otpUrl :
+                (challenge.op === 'options' && !challenge.manual && !challenge.message ? challenge.token : undefined);
+              if (token) {
+                try {
+                  const code = await generateSchoolOtp(token, challenge.systemTime);
+                  if (settled) return;
+                  otpToken = token;
+                  answer = { action: 'code', code };
+                } catch {
+                  challenge.message = '安全令牌无法使用，请通过短信重新绑定';
+                }
+              }
+              if (!answer) {
+                if (settled) return;
+                answer = interaction ? await interaction.prompt({
+                  op: challenge.op,
+                  phone: challenge.phone,
+                  message: challenge.message,
+                  bound: challenge.bound,
+                  manual: challenge.manual
+                }) : { action: 'cancel' };
+              }
+            }
+            if (settled) return;
+            const response: RelayResponse = { kind: 'response', id: payload.id, body_base64: JSON.stringify(answer) };
+            await sendJson(JSON.stringify(response));
+          }
         } catch (error) {
           fail(`登录过程出错：${(error as Error).message ?? '未知错误'}`);
         }
       });
 
-      socket.connect(DEVICE_LOGIN_WS, { header: { Platform: 'harmony' } }).then((connected: boolean): void => {
+      socket.connect(DEVICE_LOGIN_WS, { header: {
+        Platform: 'harmony', 'X-Wust-Login-Capabilities': 'mfa-v2'
+      } }).then((connected: boolean): void => {
         if (!connected) fail('无法连接登录服务，请检查网络');
       }).catch((): void => {
         fail('无法连接登录服务，请检查网络');
