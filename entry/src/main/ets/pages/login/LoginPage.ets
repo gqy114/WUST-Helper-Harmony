@@ -287,7 +287,7 @@ struct LoginPage {
       } else if (await AppStorage.getInstance().getUseMock()) {
         resp = await ApiService.loginUndergrad(sid, pwd);
       } else {
-        // 新的设备登录：WebSocket 由后端驱动学校登录；不可用时回退旧 HTTP 登录。
+        // 新版校外验证需要设备登录连接贯穿整个认证流程。
         try {
           const outcome = await UndergradDeviceLogin.login(sid, pwd, {
             prompt: (challenge: SchoolVerificationPrompt) => this.requestSchoolVerification(challenge),
@@ -315,12 +315,8 @@ struct LoginPage {
           }
         } catch (deviceError) {
           if (!this.isPageAlive || attempt !== this.loginAttempt) return;
-          if (!UndergradDeviceLogin.canFallback(deviceError as Error)) {
-            const message = (deviceError as Error).message || '登录连接中断，请稍后再试';
-            resp = { code: 503, msg: message };
-          } else {
-            resp = await ApiService.loginUndergrad(sid, pwd);
-          }
+          const message = (deviceError as Error).message || '登录连接中断，请稍后再试';
+          resp = { code: 503, msg: message };
         } finally {
           this.cancelDeviceLogin = undefined;
           this.resolveSchoolVerification({ action: 'cancel' });

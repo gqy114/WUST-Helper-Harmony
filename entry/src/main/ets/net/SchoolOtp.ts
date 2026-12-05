@@ -36,10 +36,22 @@ export async function generateSchoolOtp(token: string, serverTime?: string | num
     throw new Error('不支持的令牌参数');
   }
   const keyData = decodeBase32(parsed.searchParams.get('secret') ?? '');
-  const time = Number(serverTime);
-  const timestamp = Number.isFinite(time) && time >= 1000000000 ?
-    (time >= 100000000000 ? Math.floor(time / 1000) : time) : Math.floor(Date.now() / 1000);
-  const counter = Math.floor(timestamp / period);
+  const text = String(serverTime ?? '');
+  let millis = Number(text);
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) {
+    millis = Date.parse(text.replace(' ', 'T') + '+08:00');
+  } else if (millis >= 1000000000 && millis < 100000000000) {
+    millis *= 1000;
+  }
+  if (!Number.isFinite(millis) || millis < 100000000000) throw new Error('学校令牌时间无效');
+  const windowMs = period * 1000;
+  const remaining = windowMs - millis % windowMs;
+  if (remaining < 3000) {
+    const delay = remaining + 200;
+    await new Promise<void>((resolve) => { setTimeout(resolve, delay); });
+    millis += delay;
+  }
+  const counter = Math.floor(millis / windowMs);
   const counterBytes = new Uint8Array(8);
   const view = new DataView(counterBytes.buffer);
   view.setUint32(0, Math.floor(counter / 0x100000000));

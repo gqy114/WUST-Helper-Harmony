@@ -30,10 +30,11 @@ test('学校请求转发只允许指定教务域名且不跟随重定向', async
   assert.match(ws, /MAX_BODY_BYTES: number = 10 \* 1024 \* 1024/);
 });
 
-test('本科登录优先设备登录，失败回退旧登录；可用 Cookie 换 App 会话', async () => {
+test('本科手动登录使用设备登录，模拟模式保留旧入口，Cookie 可换 App 会话', async () => {
   const page = await readFile(new URL('../entry/src/main/ets/pages/login/LoginPage.ets', import.meta.url), 'utf8');
   assert.match(page, /UndergradDeviceLogin\.login\(sid, pwd, \{/);
-  assert.match(page, /ApiService\.loginUndergrad\(sid, pwd\)/, '设备登录失败时没有回退');
+  assert.match(page, /getUseMock\(\)\) \{\s*resp = await ApiService\.loginUndergrad\(sid, pwd\)/);
+  assert.doesNotMatch(page, /UndergradDeviceLogin\.canFallback/);
   assert.match(page, /saveDeviceAppAuth/, '没有保存设备登录返回的 App 会话');
   const restore = await source('ApiService.ts');
   assert.match(restore, /UndergradDeviceLogin\.complete\(studentId, cookie\)/);
@@ -122,17 +123,21 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
 
 async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
   decrypt = () => assert.fail('unexpected decrypt'), encrypt = async () => new Uint8Array(16),
-  generateOtp = () => assert.fail('unexpected OTP request')) {
+  generateOtp = () => assert.fail('unexpected OTP request'), campusHttp = {}) {
   const context = createContext({ console, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
-  const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest };', { mode: 'transform' });
+  const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest, LoginSchoolRelay };', { mode: 'transform' });
   const module = new SourceTextModule(code, { context });
   const imports = {
-    '@kit.NetworkKit': { webSocket: { createWebSocket: () => socket }, http: {} },
+    '@kit.NetworkKit': { webSocket: { createWebSocket: () => socket }, http: campusHttp },
     '@kit.ArkTS': { url: { URL } },
     '@kit.RemoteCommunicationKit': { rcp: remote },
     '@kit.BasicServicesKit': { BusinessError: undefined },
     './SchoolOtp': { generateSchoolOtp: generateOtp },
+    './SchoolOtpEnrollment': { readSchoolOtpEnrollment: async value => {
+      assert.equal(value, 'data:image/png;base64,mock');
+      return 'mock-enrollment-token';
+    } },
     './DeviceLoginCrypto': {
       aesGcmDecrypt: decrypt,
       aesGcmEncrypt: encrypt,
@@ -152,6 +157,7 @@ async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
     }, { context });
   });
   await module.evaluate();
+  if (exposeRelay === 'campus') return module.namespace.LoginSchoolRelay;
   return exposeRelay ? module.namespace.relaySchoolRequest : module.namespace.UndergradDeviceLogin;
 }
 
@@ -189,7 +195,7 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
   for (const [id, result] of [
     [1, { op: 'options', bound: false, phone: '123****4567' }],
     [2, { op: 'sms', phone: '123****4567' }],
-    [3, { op: 'enroll', otpUrl: 'mock-enrollment-token', systemTime: 1796444800000 }],
+    [3, { op: 'enroll', otpUrl: 'data:image/png;base64,mock', systemTime: 1796444800000 }],
     [4, { op: 'save' }],
     [5, { op: 'save', exportToken: true }],
   ]) {
@@ -210,8 +216,8 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
   ]);
 });
 
-test('学校安全令牌按 RFC 6238 计算六位动态码，同时支持秒和毫秒时间戳', async () => {
-  const context = createContext({});
+test('学校安全令牌按 RFC 6238 计算六位动态码，识别北京时间字符串和时间戳', async () => {
+  const context = createContext({ setTimeout: callback => callback() });
   const code = stripTypeScriptTypes(await source('SchoolOtp.ts'), { mode: 'transform' });
   const module = new SourceTextModule(code, { context });
   const packages = {
@@ -241,7 +247,47 @@ test('学校安全令牌按 RFC 6238 计算六位动态码，同时支持秒和�
   const token = 'otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
   assert.equal(await generate(token, 1234567890), '005924');
   assert.equal(await generate(token, '1234567890000'), '005924');
+  assert.equal(await generate(token, '2009-02-14 07:31:30'), '005924');
+  assert.equal(await generate(token, '2009-02-14 07:31:29'), '005924');
+  await assert.rejects(generate(token, 'invalid time'));
   await assert.rejects(generate(token + '&period=0', 1234567890));
+});
+
+test('教务 CAS 通过安卓同一校园网代理接口保持节点，失败节点按协议排除', async () => {
+  const requests = [];
+  const replies = [[200, 10], [404, 10], [200, 20], [302, 20], [200, 20]];
+  const campusHttp = {
+    RequestMethod: { POST: 'POST' },
+    HttpDataType: { STRING: 'string' },
+    createHttp: () => ({
+      destroy() {},
+      async request(endpoint, options) {
+        assert.equal(endpoint, 'https://port.happylandmc.cc:52145/CampusProxy/Support/request');
+        assert.equal(options.header['X-Wust-Proxy-Json'], 'true');
+        assert.equal(options.maxRedirects, 0);
+        const payload = JSON.parse(options.extraData);
+        assert.equal(payload.require_agent, true);
+        requests.push(payload);
+        const [status_code, agent_id] = replies.shift();
+        return { responseCode: 200, result: JSON.stringify({
+          status_code, agent_id, headers: { 'Set-Cookie': ['a=1', 'b=2'] }, body_base64: ''
+        }) };
+      }
+    })
+  };
+  const Relay = await loadDeviceLogin({}, {}, 'campus', undefined, undefined, undefined, campusHttp);
+  const relay = new Relay();
+  const service = encodeURIComponent('https://bkjx.wust.edu.cn/academic');
+  const auth = await relay.forward({ id: 1, kind: 'request', url: 'https://auth.wust.edu.cn/lyuapServer/login?service=' + service });
+  const academic = await relay.forward({ id: 2, kind: 'request', url: 'https://bkjx.wust.edu.cn/academic' });
+  assert.ok((await relay.forward({ id: 3, kind: 'request', url: 'https://example.com' })).error);
+  assert.equal(auth.status_code, 302);
+  assert.equal(auth.headers['Set-Cookie'].join(';'), 'a=1;b=2');
+  assert.equal(academic.status_code, 200);
+  assert.deepEqual(requests.map(req => [new URL(req.url).pathname, req.agent_id, req.exclude_agents]), [
+    ['/lyuapServer/login', undefined, undefined], ['/authserver/login', 10, undefined],
+    ['/lyuapServer/login', undefined, [10]], ['/authserver/login', 20, [10]], ['/academic', 20, [10]]
+  ]);
 });
 
 test('设备登录只在发送凭据前断开时允许回退', async () => {
