@@ -6,6 +6,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { generateSchoolOtp } from './SchoolOtp';
 import { readSchoolOtpEnrollment } from './SchoolOtpEnrollment';
 import { loadSchoolOtp, saveSchoolOtp } from './SchoolOtpStore';
+import { DEFAULT_RELAY_POLICY, RelayPolicy, RelayPolicyService } from './RelayPolicy';
 import {
   aesGcmDecrypt, aesGcmEncrypt, base64Decode, base64Encode, bytesToString, encryptSessionKey,
   randomBytes
@@ -19,7 +20,6 @@ const SESSION_TIMEOUT_MS: number = 180000;
 const INTERACTIVE_TIMEOUT_MS: number = 600000;
 const START_TIMEOUT_MS: number = 15000;
 const MAX_BODY_BYTES: number = 10 * 1024 * 1024;
-const ALLOWED_HOSTS: string[] = ['auth.wust.edu.cn', 'portal.wust.edu.cn', 'bkjx.wust.edu.cn'];
 const TAG: string = 'DeviceLogin';
 
 export interface DeviceAppUser {
@@ -67,12 +67,28 @@ export interface SchoolVerificationPrompt {
   otpUrl?: string;
   systemTime?: string | number;
   exportToken?: boolean;
+  mode?: string;
+  title?: string;
+  subtitle?: string;
+  confirm_text?: string;
+  cancel_text?: string;
+  image_base64?: string;
+  fields?: SchoolChallengeField[];
+}
+
+export interface SchoolChallengeField {
+  name: string;
+  label?: string;
+  hint?: string;
+  type?: string;
+  required?: boolean;
 }
 
 export interface SchoolVerificationAnswer {
   action: string;
   code?: string;
   token?: string;
+  values?: Record<string, string>;
 }
 
 export interface DeviceLoginInteraction {
@@ -159,23 +175,11 @@ function schoolHeaders(source: Record<string, string[]>): Record<string, string>
   return headers;
 }
 
-function isAllowedUrl(raw: string): boolean {
-  try {
-    const parsed = new url.URL(raw);
-    if (parsed.protocol !== 'https:') return false;
-    if (parsed.port.length > 0 && parsed.port !== '443') return false;
-    if (parsed.username.length > 0 || parsed.password.length > 0) return false;
-    return ALLOWED_HOSTS.indexOf(parsed.hostname) >= 0;
-  } catch (error) {
-    return false;
-  }
-}
-
 /** 转发后端要求手机访问的学校请求，原样返回状态码、响应头和响应体。 */
-async function relaySchoolRequest(request: RelayRequest): Promise<RelayResponse> {
+async function relaySchoolRequest(request: RelayRequest, policy: RelayPolicy = DEFAULT_RELAY_POLICY): Promise<RelayResponse> {
   const id = request.id ?? 0;
   const target = request.url ?? '';
-  if (!isAllowedUrl(target)) {
+  if (!policy.allowed(target)) {
     return { kind: 'response', id, error: '学校地址不受信任，已拒绝转发' };
   }
   const method = (request.method ?? 'GET').toUpperCase();
@@ -257,19 +261,22 @@ class LoginSchoolRelay {
   private academicAgent?: number;
   private excludedAgents: number[] = [];
 
+  constructor(private readonly policy: RelayPolicy = DEFAULT_RELAY_POLICY) {}
+
   async forward(request: RelayRequest): Promise<RelayResponse> {
     const target = request.url ?? '';
-    if (!isAllowedUrl(target)) return relaySchoolRequest(request);
-    const parsed = new url.URL(target);
+    const parsed = this.policy.allowed(target);
+    if (!parsed) return { kind: 'response', id: request.id ?? 0, error: '学校地址不受信任，已拒绝转发' };
+    const legacy = !this.policy.supportsRaw();
     const auth = parsed.hostname === 'auth.wust.edu.cn';
-    if (auth && parsed.pathname === '/lyuapServer/login') {
+    if (legacy && auth && parsed.pathname === '/lyuapServer/login') {
       const service = parsed.searchParams.get('service') ?? '';
-      if (isAllowedUrl(service) && new url.URL(service).hostname === 'bkjx.wust.edu.cn') {
+      if (this.policy.allowed(service)?.hostname === 'bkjx.wust.edu.cn') {
         this.academicExchange = true;
       }
     }
-    const academic = parsed.hostname === 'bkjx.wust.edu.cn' || (auth && this.academicExchange);
-    const response = academic ? await this.forwardAcademic(request, parsed) : await relaySchoolRequest(request);
+    const academic = this.policy.campus(parsed.hostname) || (legacy && auth && this.academicExchange);
+    const response = academic ? await this.forwardAcademic(request, parsed) : await relaySchoolRequest(request, this.policy);
     console.info(TAG, `relay=${academic ? 'campus' : 'device'} status=${response.status_code ?? 0}`);
     return response;
   }
@@ -303,7 +310,7 @@ class LoginSchoolRelay {
         if (!Number.isSafeInteger(agent) || agent <= 0 || status < 100 || status > 599 ||
           (reply.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) break;
         this.academicAgent = agent;
-        if (method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
+        if (!this.policy.supportsRaw() && method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
           if (status === 404 && target.pathname === '/authserver/login') {
             this.excludedAgents.push(agent);
             this.academicAgent = undefined;
@@ -332,6 +339,18 @@ class LoginSchoolRelay {
  */
 class DeviceLoginUnavailableError extends Error {}
 
+function supportedForm(prompt: SchoolVerificationPrompt): boolean {
+  if (prompt.mode !== 'form' || !Array.isArray(prompt.fields) || !prompt.fields.length || prompt.fields.length > 8) return false;
+  const names = new Set<string>();
+  for (const field of prompt.fields) {
+    if (!field || typeof field.name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field.name) ||
+      field.name === 'constructor' || field.name === 'prototype' || names.has(field.name) ||
+      (field.type && field.type !== 'text' && field.type !== 'number' && field.type !== 'password')) return false;
+    names.add(field.name);
+  }
+  return true;
+}
+
 export class UndergradDeviceLogin {
   static canFallback(error: Error): boolean {
     return error instanceof DeviceLoginUnavailableError;
@@ -340,7 +359,7 @@ export class UndergradDeviceLogin {
   static async login(studentId: string, password: string, interaction?: DeviceLoginInteraction): Promise<DeviceLoginOutcome> {
     const username = studentId.trim();
     const socket = webSocket.createWebSocket();
-    const schoolRelay = new LoginSchoolRelay();
+    let schoolRelay = new LoginSchoolRelay();
     // A token can only be saved or exported after the school accepts its dynamic code.
     let otpToken = '';
     let otpSaved = false;
@@ -436,6 +455,15 @@ export class UndergradDeviceLogin {
             await sendJson(JSON.stringify(response as RelayResponse));
             return;
           }
+          if (payload.kind === 'challenge' && Number.isSafeInteger(payload.id) && payload.result) {
+            const prompt = payload.result as SchoolVerificationPrompt;
+            const answer: SchoolVerificationAnswer = interaction && supportedForm(prompt)
+              ? await interaction.prompt(prompt) : { action: 'cancel' };
+            if (settled) return;
+            const response: RelayResponse = { kind: 'response', id: payload.id, body_base64: JSON.stringify(answer) };
+            await sendJson(JSON.stringify(response));
+            return;
+          }
           if (payload.kind === 'mfa' && payload.result && payload.id !== undefined) {
             const challenge = payload.result as SchoolVerificationPrompt;
             console.info(TAG, 'school verification requested');
@@ -494,9 +522,14 @@ export class UndergradDeviceLogin {
         }
       });
 
-      socket.connect(DEVICE_LOGIN_WS, { proxy: 'no-proxy', header: {
-        Platform: 'harmony', 'X-Wust-Login-Capabilities': 'mfa-v2'
-      } }).then((connected: boolean): void => {
+      RelayPolicyService.forLogin().then((policy: RelayPolicy): Promise<boolean> => {
+        if (settled) return Promise.resolve(true);
+        schoolRelay = new LoginSchoolRelay(policy);
+        return socket.connect(DEVICE_LOGIN_WS, { proxy: 'no-proxy', header: {
+          Platform: 'harmony', 'X-Wust-Login-Capabilities': policy.supportsRaw()
+            ? (interaction ? 'mfa-v2,raw-v1,challenge-v1' : 'mfa-v2,raw-v1') : 'mfa-v2'
+        } });
+      }).then((connected: boolean): void => {
         if (!connected) fail('无法连接登录服务，请检查网络');
       }).catch((): void => {
         fail('无法连接登录服务，请检查网络');
