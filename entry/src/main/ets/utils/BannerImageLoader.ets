@@ -16,6 +16,22 @@ const RETRY_AFTER_MS: number = 30_000;
  */
 export class BannerImageLoader {
   private static readonly cache: Map<string, image.PixelMap> = new Map();
+  private static cacheGeneration: number = 0;
+
+  static generation(): number { return BannerImageLoader.cacheGeneration; }
+
+  static cacheBytes(): number {
+    let bytes = 0;
+    BannerImageLoader.cache.forEach((pixel: image.PixelMap) => { bytes += pixel.getPixelBytesNumber(); });
+    return bytes;
+  }
+
+  static clearCache(): void {
+    BannerImageLoader.cacheGeneration++;
+    // 主页可能仍然引用图片，等页面释放引用后再由系统回收。
+    BannerImageLoader.cache.clear();
+    BannerImageLoader.clearFailures();
+  }
   // 记录失败时间而不是永久失败：断网恢复、重新进入首页都应该能重试。
   private static readonly failedAt: Map<string, number> = new Map();
 
@@ -44,6 +60,7 @@ export class BannerImageLoader {
     const cached = BannerImageLoader.cache.get(key);
     if (cached) return cached;
     if (BannerImageLoader.recentlyFailed(key)) return undefined;
+    const generation = BannerImageLoader.cacheGeneration;
     let request: http.HttpRequest | undefined = undefined;
     try {
       request = http.createHttp();
@@ -70,6 +87,10 @@ export class BannerImageLoader {
       source.release();
       if (!pixelMap) {
         BannerImageLoader.markFailed(key);
+        return undefined;
+      }
+      if (generation !== BannerImageLoader.cacheGeneration) {
+        await pixelMap.release();
         return undefined;
       }
       BannerImageLoader.failedAt.delete(key);

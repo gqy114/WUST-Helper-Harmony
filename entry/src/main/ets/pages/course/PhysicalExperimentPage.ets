@@ -1,3 +1,4 @@
+import { CourseReminderService } from '../../service/CourseReminderService';
 import { router, promptAction } from '@kit.ArkUI';
 import { PhysicalExperimentApi, PhysicalExperimentCourse } from '../../net/PhysicalExperimentApi';
 import { CourseStore } from '../../store/CourseStore';
@@ -232,6 +233,7 @@ export struct PhysicalExperimentPage {
       }
       await storage.setPhysicalExperimentCourses(imported);
       await storage.setCurrentCourses(merged);
+      CourseReminderService.refreshInBackground();
       const saved = await storage.getCurrentCourses();
       this.store.setCourses(saved);
       this.hasTimetableExperiments = saved.some((course: CourseData) => course.isPhysicalExperiment === true);

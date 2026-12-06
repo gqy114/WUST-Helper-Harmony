@@ -16,6 +16,7 @@ import { promptAction } from '@kit.ArkUI';
 import router from '@ohos.router';
 import { HomeBanner, HomeContentApi, HomeNotice } from '../../net/HomeContentApi';
 import { BannerImageLoader } from '../../utils/BannerImageLoader';
+import { CommunityNoticeService } from '../../service/CommunityNoticeService';
 import { image } from '@kit.ImageKit';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { CampusWallApi } from '../../net/CampusWallApi';
@@ -109,6 +110,7 @@ struct MainPage {
   @State private failedBannerKeys: string[] = [];
   // 自己抓取解码后的 banner 图：状态码异常但响应体是图片时也能显示。
   @State private bannerPixels: Map<string, image.PixelMap> = new Map();
+  private bannerCacheGeneration: number = BannerImageLoader.generation();
   private bannerLoading: boolean = false;
   @State private homeNoticeText: string = '公告：欢迎使用武科大助手，随时随地开启校园之旅';
   @State private campusWallUnread: number = 0;
@@ -169,6 +171,11 @@ struct MainPage {
     this.refreshCatEasterEgg();
     this.verifyLoginState();
     this.startCommunityBadgeRefresh();
+    if (this.bannerCacheGeneration !== BannerImageLoader.generation()) {
+      this.bannerCacheGeneration = BannerImageLoader.generation();
+      this.bannerPixels = new Map();
+      this.failedBannerKeys = [];
+    }
     // 断网恢复后返回首页 / 切回首页时：只对还没拿到图的 banner 重试一次。
     if (this.homeBanners.length > 0 &&
       this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)))) {
@@ -234,6 +241,7 @@ struct MainPage {
       const now = Date.now();
       if (now - this.communityPostsPolledAt < 60_000) return;
       this.communityPostsPolledAt = now;
+      CommunityNoticeService.check();
       // 优先请求聚合接口，一次拿齐五个板块 + 通知未读数。
       try {
         // 记录请求发出时的已读代次：请求期间打开板块，旧统计结果必须丢弃。
@@ -476,6 +484,7 @@ struct MainPage {
   private async loadBannerPixels(): Promise<void> {
     if (this.bannerLoading) return;
     this.bannerLoading = true;
+    const cacheGeneration = BannerImageLoader.generation();
     try {
       const banners = this.homeBanners;
       for (let i = 0; i < banners.length; i++) {
@@ -483,6 +492,7 @@ struct MainPage {
         const key = this.bannerKey(banner);
         if (this.bannerPixels.has(key)) continue;
         const pixel = await BannerImageLoader.load(banner.imageUrl);
+        if (cacheGeneration !== BannerImageLoader.generation()) break;
         if (!pixel) continue;
         const next = new Map<string, image.PixelMap>(this.bannerPixels);
         next.set(key, pixel);
