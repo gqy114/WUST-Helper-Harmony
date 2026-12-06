@@ -11,6 +11,7 @@ export struct WeeklyWidgetCarousel {
   @Prop subtitle: string = '';
   @Prop textColor: string = '#111111';
   @Prop subColor: string = '#666666';
+  @Prop titleColor: string = '#111111';
   @Prop showArchiveSwitch: boolean = false;
   onArchiveSwitch: () => void = () => {};
   onOpen: () => void = () => {};
@@ -118,7 +119,7 @@ export struct WeeklyWidgetCarousel {
   private weekContent(title: string, courses: string, emptyText: string) {
     Column() {
       Row({ space: 6 }) {
-        Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.textColor).layoutWeight(1)
+        Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.titleColor).layoutWeight(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         // 只有手动滑到非本周后才显示锁按钮；再滑回本周自动隐藏。
         if (this.displayIndex !== this.currentPageIndex()) {
@@ -134,7 +135,8 @@ export struct WeeklyWidgetCarousel {
         }
       }.width('100%').height(28)
       WeeklyWidgetGrid({
-        courses: courses, campus: this.campus, subtitle: emptyText, textColor: this.textColor, subColor: this.subColor
+        courses: courses, campus: this.campus, subtitle: emptyText, textColor: this.textColor, subColor: this.subColor,
+        titleColor: this.titleColor
       }).layoutWeight(1).onClick(() => this.onOpen())
     }.width('100%').height('100%')
   }

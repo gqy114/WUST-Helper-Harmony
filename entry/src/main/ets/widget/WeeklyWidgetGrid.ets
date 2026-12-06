@@ -12,6 +12,7 @@ export struct WeeklyWidgetGrid {
   @Prop subtitle: string = '';
   @Prop textColor: string = '#111111';
   @Prop subColor: string = '#666666';
+  @Prop titleColor: string = '#111111';
 
   private courseBlocks(): WeeklyWidgetCourse[] {
     if (this.courses.length === 0) return [];
@@ -27,7 +28,7 @@ export struct WeeklyWidgetGrid {
       Row() {
         Blank().width(`${TIME_COLUMN}%`)
         ForEach(DAY_LABELS, (day: string) => {
-          Text(day).width(`${DAY_WIDTH}%`).fontSize(11).fontColor(this.textColor).textAlign(TextAlign.Center)
+          Text(day).width(`${DAY_WIDTH}%`).fontSize(11).fontColor(this.titleColor).textAlign(TextAlign.Center)
         }, (day: string) => day)
       }.width('100%').height(19)
 

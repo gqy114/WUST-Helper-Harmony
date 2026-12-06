@@ -11,6 +11,7 @@ export struct DailyWidgetCarousel {
   @Prop accent: string = '#EC5A3C';
   @Prop textColor: string = '#111111';
   @Prop subColor: string = '#666666';
+  @Prop titleColor: string = '#111111';
   @State private locked: boolean = false;
   onSettings: () => void = () => {};
   @Prop showArchiveSwitch: boolean = false;
@@ -30,8 +31,8 @@ export struct DailyWidgetCarousel {
     Column() {
       Row({ space: 6 }) {
         Column({ space: 1 }) {
-          Text(this.dateText).fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.textColor).maxLines(1)
-          Text(this.weekText).fontSize(11).fontColor(this.subColor).maxLines(1)
+          Text(this.dateText).fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.titleColor).maxLines(1)
+          Text(this.weekText).fontSize(11).fontColor(this.titleColor).maxLines(1)
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         Image($r('app.media.setting')).width(22).height(28).objectFit(ImageFit.Contain).fillColor(this.subColor)
           .accessibilityText('小组件设置').onClick(() => this.onSettings())
