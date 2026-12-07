@@ -4,6 +4,7 @@ export struct QuickWidgetContent {
   @Prop subtitle: string = '—';
   @Prop accent: string = '#61A5FA';
   @Prop textColor: string = '#111111';
+  @Prop titleColor: string = '';
   onSettings: () => void = (): void => {};
   onOpen?: (route: string) => void;
 
@@ -27,7 +28,7 @@ export struct QuickWidgetContent {
   build() {
     Column({ space: 5 }) {
       Row() {
-        Text('快捷功能').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.textColor).layoutWeight(1)
+        Text('快捷功能').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.titleColor || this.textColor).layoutWeight(1)
         Image($r('app.media.setting')).width(26).height(24).padding(3)
           .objectFit(ImageFit.Contain).fillColor(this.textColor).accessibilityText('小组件设置')
           .onClick(() => {

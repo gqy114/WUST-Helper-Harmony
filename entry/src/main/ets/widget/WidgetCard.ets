@@ -34,6 +34,7 @@ struct WidgetCard {
   @LocalStorageProp('cardBg') cardBg: string = '#FFFFFF';
   @LocalStorageProp('textColor') textColor: string = '#111111';
   @LocalStorageProp('subColor') subColor: string = '#666666';
+  @LocalStorageProp('titleColor') titleColor: string = '#111111';
   @LocalStorageProp('campus') campus: string = '黄家湖校区';
   @LocalStorageProp('weeklyPages') weeklyPages: string = '';
   @LocalStorageProp('weeklyCurrentWeek') weeklyCurrentWeek: number = 1;
@@ -205,6 +206,7 @@ struct WidgetCard {
             subtitle: this.subtitle,
             accent: this.accent,
             textColor: this.textColor,
+            titleColor: this.titleColor,
             onSettings: () => {
               postCardAction(this, { action: 'router', abilityName: 'EntryAbility',
                 params: { widgetRoute: 'pages/profile/WidgetSettingsPage' } });
@@ -222,6 +224,7 @@ struct WidgetCard {
             accent: this.accent,
             textColor: this.textColor,
             subColor: this.subColor,
+            titleColor: this.titleColor,
             onSettings: () => {
               postCardAction(this, { action: 'router', abilityName: 'EntryAbility',
                 params: { widgetRoute: 'pages/profile/WidgetSettingsPage' } });
@@ -238,7 +241,7 @@ struct WidgetCard {
           WeeklyWidgetCarousel({
             pagesJson: this.weeklyPages, currentWeek: this.weeklyCurrentWeek,
             title: this.title, courses: this.weeklyCourses, campus: this.campus, subtitle: this.subtitle,
-            textColor: this.textColor, subColor: this.subColor, contentPadding: 8,
+            textColor: this.textColor, subColor: this.subColor, titleColor: this.titleColor, contentPadding: 8,
             showArchiveSwitch: true,
             onArchiveSwitch: () => { this.openArchivePicker(); },
             onOpen: () => { this.openApp(); }
@@ -255,6 +258,7 @@ struct WidgetCard {
             accent: this.accent,
             textColor: this.textColor,
             subColor: this.subColor,
+            titleColor: this.titleColor,
             onSettings: () => {
               postCardAction(this, { action: 'router', abilityName: 'EntryAbility',
                 params: { widgetRoute: 'pages/profile/WidgetSettingsPage' } });
