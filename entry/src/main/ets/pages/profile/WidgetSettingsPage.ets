@@ -217,9 +217,11 @@ struct WidgetSettingsPage {
   private async refreshWidgetsInternal(showToast: boolean = true): Promise<void> {
     this.busy = true;
     const storage = PreferencesStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
     try {
       const previewMode = TAB_MODES[this.selectedTab];
       await this.refreshPreview(storage, previewMode);
+      if (!storage.isSessionCurrent(epoch)) return;
       const defaultMode = previewMode === WIDGET_MODE_QUICK ? await WidgetPrefs.getMode(storage) : previewMode;
       const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
       this.publishedCount = infos.length;
@@ -236,7 +238,8 @@ struct WidgetSettingsPage {
           const formMode = (await storage.getSettingString(
             `widgetFormMode_${infos[i].formId}`, '')).trim();
           const mode = formMode.length > 0 ? formMode : defaultMode;
-          const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
+          const snapshot = await WidgetData.build(storage, this.systemDark(), mode, infos[i].formId);
+          if (!storage.isSessionCurrent(epoch)) return;
           const data = formBindingData.createFormBindingData(snapshot);
           await formProvider.updateForm(infos[i].formId, data);
           updated++;
@@ -258,8 +261,9 @@ struct WidgetSettingsPage {
   }
 
   private async refreshPreview(storage: PreferencesStorage, mode: string): Promise<void> {
+    const epoch = storage.getSessionEpoch();
     const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
-    if (TAB_MODES[this.selectedTab] === mode) this.snapshot = snapshot;
+    if (storage.isSessionCurrent(epoch) && TAB_MODES[this.selectedTab] === mode) this.snapshot = snapshot;
   }
 
   private async selectTab(index: number): Promise<void> {
