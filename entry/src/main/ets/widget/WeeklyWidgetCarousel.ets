@@ -1,5 +1,7 @@
 import { WeeklyWidgetGrid } from './WeeklyWidgetGrid';
-import { WeeklyWidgetPages } from './WidgetData';
+import { CourseDetailCard } from '../components/CourseDetailCard';
+import { CourseData } from '../model/CourseModel';
+import { WeeklyWidgetCourse, WeeklyWidgetPages } from './WidgetData';
 
 @Component
 export struct WeeklyWidgetCarousel {
@@ -14,10 +16,12 @@ export struct WeeklyWidgetCarousel {
   @Prop titleColor: string = '#111111';
   @Prop showArchiveSwitch: boolean = false;
   onArchiveSwitch: () => void = () => {};
+  @Prop contentPadding: number = 0;
   onOpen: () => void = () => {};
   @State private pages: WeeklyWidgetPages = { grids: [], weekGridIndexes: [] };
   @State private locked: boolean = false;
   @State private displayIndex: number = 0;
+  @State private selectedCourse: CourseData | null = null;
   private initialized: boolean = false;
   private lastCurrentWeek: number = 1;
   private swiperController: SwiperController = new SwiperController();
@@ -96,6 +100,7 @@ export struct WeeklyWidgetCarousel {
   }
 
   private loadPages(): void {
+    this.selectedCourse = null;
     try {
       this.pages = JSON.parse(this.pagesJson) as WeeklyWidgetPages;
     } catch {
@@ -113,6 +118,24 @@ export struct WeeklyWidgetCarousel {
       // 数据刷新时保留用户当前停留的周，避免锁定页被重置回本周。
       this.displayIndex = Math.max(0, Math.min(this.displayIndex, this.pages.weekGridIndexes.length - 1));
     }
+  }
+
+  private openCourse(course: WeeklyWidgetCourse): void {
+    this.clearReturnTimer();
+    animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+      this.selectedCourse = {
+        courseName: course.name, location: course.location, teacher: course.teacher || '',
+        dayOfWeek: course.day, startPeriod: course.start, endPeriod: course.end,
+        weekRanges: course.weekRanges || String(this.displayIndex + 1), isPhysicalExperiment: course.isPhysicalExperiment,
+      };
+    });
+  }
+
+  private closeCourse(): void {
+    animateTo({ duration: 220, curve: Curve.EaseIn }, () => {
+      this.selectedCourse = null;
+    });
+    if (!this.locked && this.displayIndex !== this.currentPageIndex()) this.startAutoReturn();
   }
 
   @Builder
@@ -136,28 +159,42 @@ export struct WeeklyWidgetCarousel {
       }.width('100%').height(28)
       WeeklyWidgetGrid({
         courses: courses, campus: this.campus, subtitle: emptyText, textColor: this.textColor, subColor: this.subColor,
-        titleColor: this.titleColor
-      }).layoutWeight(1).onClick(() => this.onOpen())
+        titleColor: this.titleColor,
+        onCourseTap: (course: WeeklyWidgetCourse) => this.openCourse(course),
+        onOpen: () => this.onOpen()
+      }).layoutWeight(1)
     }.width('100%').height('100%')
   }
 
   build() {
-    if (this.pages.weekGridIndexes.length > 0) {
-      Swiper(this.swiperController) {
-        ForEach(this.pages.weekGridIndexes, (gridIndex: number, index: number) => {
-          this.weekContent('第' + (index + 1) + '周', this.pages.grids[this.pages.weekGridIndexes[index]], '本周没有课程')
-        }, (gridIndex: number, index: number) =>
-          `${index}-${gridIndex}-${this.pages.grids[this.pages.weekGridIndexes[index]] || ''}`)
+    Stack() {
+      Column() {
+        if (this.pages.weekGridIndexes.length > 0) {
+          Swiper(this.swiperController) {
+            ForEach(this.pages.weekGridIndexes, (gridIndex: number, index: number) => {
+              this.weekContent('第' + (index + 1) + '周', this.pages.grids[this.pages.weekGridIndexes[index]], '本周没有课程')
+            }, (gridIndex: number, index: number) =>
+              `${index}-${gridIndex}-${this.pages.grids[this.pages.weekGridIndexes[index]] || ''}`)
+          }
+          .index(this.displayIndex)
+          .onChange((index: number) => this.onPageChanged(index))
+          .disableSwipe(this.selectedCourse !== null)
+          .vertical(true)
+          .loop(false)
+          .cachedCount(1)
+          .indicator(false)
+          .width('100%').height('100%')
+        } else {
+          this.weekContent(this.title, this.courses, this.subtitle)
+        }
+      }.width('100%').height('100%').padding(this.contentPadding)
+
+      if (this.selectedCourse) {
+        Stack() {
+          CourseDetailCard({ course: this.selectedCourse, inset: 12, onOutsideTap: () => this.closeCourse() })
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.86, y: 0.86 })))
+        }.width('100%').height('100%').backgroundColor('#99000000').transition(TransitionEffect.OPACITY)
       }
-      .index(this.displayIndex)
-      .onChange((index: number) => this.onPageChanged(index))
-      .vertical(true)
-      .loop(false)
-      .cachedCount(1)
-      .indicator(false)
-      .width('100%').height('100%')
-    } else {
-      this.weekContent(this.title, this.courses, this.subtitle)
-    }
+    }.width('100%').height('100%').clip(true)
   }
 }

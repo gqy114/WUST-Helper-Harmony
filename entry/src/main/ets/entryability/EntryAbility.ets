@@ -5,6 +5,8 @@ import { formBindingData, formProvider } from '@kit.FormKit';
 import { WidgetData, WIDGET_MODE_QUICK } from '../widget/WidgetData';
 import router from '@ohos.router';
 import { StorageUtil } from '../utils/StorageUtil';
+import { CourseReminderService } from '../service/CourseReminderService';
+import { CommunityNoticeService } from '../service/CommunityNoticeService';
 import { AppStorage as PreferencesStorage } from '../store/AppStorage';
 
 const DOMAIN = 0x0000;
@@ -191,6 +193,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    CommunityNoticeService.setForeground(true);
+    CourseReminderService.refreshInBackground();
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
     // 某些平板会忽略窗口尚未进入前台时的旋转请求，进入前台后再补一次。
@@ -202,6 +206,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    CommunityNoticeService.setForeground(false);
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
