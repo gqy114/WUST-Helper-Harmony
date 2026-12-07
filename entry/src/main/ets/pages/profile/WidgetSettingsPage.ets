@@ -87,7 +87,7 @@ struct WidgetSettingsPage {
       AppStorage.delete('addCountdownOnLaunch');
       this.addOpen = true;
     }
-    this.loadSettings();
+    this.loadSettings().then(() => { if (params?.chooseTheme) this.pickTheme(); });
     this.refreshPublishedCount();
   }
 

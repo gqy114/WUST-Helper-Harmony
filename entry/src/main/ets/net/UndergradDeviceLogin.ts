@@ -3,6 +3,9 @@ import { webSocket } from '@kit.NetworkKit';
 import { http } from '@kit.NetworkKit';
 import { url } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { generateSchoolOtp } from './SchoolOtp';
+import { readSchoolOtpEnrollment } from './SchoolOtpEnrollment';
+import { loadSchoolOtp, saveSchoolOtp } from './SchoolOtpStore';
 import {
   aesGcmDecrypt, aesGcmEncrypt, base64Decode, base64Encode, bytesToString, encryptSessionKey,
   randomBytes
@@ -13,9 +16,11 @@ const DEVICE_LOGIN_WS: string = 'wss://port.happylandmc.cc:52145/UnderGraduate/S
 const CLIENT_AAD: string = 'wust-device-to-server-v1';
 const SERVER_AAD: string = 'wust-server-to-device-v1';
 const SESSION_TIMEOUT_MS: number = 180000;
+const INTERACTIVE_TIMEOUT_MS: number = 600000;
 const START_TIMEOUT_MS: number = 15000;
 const MAX_BODY_BYTES: number = 10 * 1024 * 1024;
 const ALLOWED_HOSTS: string[] = ['auth.wust.edu.cn', 'portal.wust.edu.cn', 'bkjx.wust.edu.cn'];
+const TAG: string = 'DeviceLogin';
 
 export interface DeviceAppUser {
   id?: number;
@@ -49,6 +54,30 @@ export interface DeviceLoginOutcome {
   code: number;
   message: string;
   data?: DeviceLoginData;
+  dialog?: string;
+}
+
+export interface SchoolVerificationPrompt {
+  op: string;
+  phone?: string;
+  message?: string;
+  bound?: boolean;
+  manual?: boolean;
+  token?: string;
+  otpUrl?: string;
+  systemTime?: string | number;
+  exportToken?: boolean;
+}
+
+export interface SchoolVerificationAnswer {
+  action: string;
+  code?: string;
+  token?: string;
+}
+
+export interface DeviceLoginInteraction {
+  prompt: (challenge: SchoolVerificationPrompt) => Promise<SchoolVerificationAnswer>;
+  setCancel: (cancel: () => void) => void;
 }
 
 interface RelayRequest {
@@ -69,7 +98,24 @@ interface RelayResponse {
   error?: string;
 }
 
-interface DevicePayload extends RelayRequest { result?: DeviceLoginOutcome; }
+interface CampusRequest {
+  method: string;
+  url: string;
+  require_agent: boolean;
+  agent_id?: number;
+  exclude_agents?: number[];
+  headers: Record<string, string>;
+  body_base64?: string;
+}
+
+interface CampusResponse {
+  status_code?: number;
+  agent_id?: number;
+  headers?: Record<string, string[]>;
+  body_base64?: string;
+}
+
+interface DevicePayload extends RelayRequest { result?: DeviceLoginOutcome | SchoolVerificationPrompt; }
 
 interface ServerMessage {
   kind?: string;
@@ -100,6 +146,19 @@ function joinHeader(values: string[], name: string): string {
   return name.toLowerCase() === 'cookie' ? values.join('; ') : values.join(', ');
 }
 
+function schoolHeaders(source: Record<string, string[]>): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const excluded = ['host', 'content-length', 'connection', 'proxy-connection', 'keep-alive', 'transfer-encoding',
+    'upgrade', 'te', 'trailer', 'proxy-authenticate', 'proxy-authorization', 'accept-encoding'];
+  const names = Object.keys(source);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (!excluded.includes(name.toLowerCase())) headers[name] = joinHeader(source[name], name);
+  }
+  headers['Accept-Encoding'] = 'identity';
+  return headers;
+}
+
 function isAllowedUrl(raw: string): boolean {
   try {
     const parsed = new url.URL(raw);
@@ -123,17 +182,7 @@ async function relaySchoolRequest(request: RelayRequest): Promise<RelayResponse>
   if (method !== 'GET' && method !== 'POST') {
     return { kind: 'response', id, error: '不支持的请求方法' };
   }
-  const headers: Record<string, string> = {};
-  const sourceHeaders = request.headers ?? {};
-  const names = Object.keys(sourceHeaders);
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    const lower = name.toLowerCase();
-    if (lower === 'host' || lower === 'content-length' || lower === 'connection' ||
-      lower === 'proxy-connection' || lower === 'accept-encoding') continue;
-    headers[name] = joinHeader(sourceHeaders[name], name);
-  }
-  headers['Accept-Encoding'] = 'identity';
+  const headers = schoolHeaders(request.headers ?? {});
 
   let body: ArrayBuffer | undefined = undefined;
   if (request.body_base64 && request.body_base64.length > 0) {
@@ -154,6 +203,7 @@ async function relaySchoolRequest(request: RelayRequest): Promise<RelayResponse>
   try {
     const relay = new rcp.Request(target, method === 'POST' ? 'POST' : 'GET', headers, body);
     relay.configuration = {
+      proxy: 'no-proxy',
       transfer: { autoRedirect: false, timeout: { connectMs: 15000, transferMs: 30000 } },
       tracing: {
         httpEventsHandler: {
@@ -201,6 +251,81 @@ async function relaySchoolRequest(request: RelayRequest): Promise<RelayResponse>
   }
 }
 
+/** 门户请求由设备发起，教务 CAS 与后续教务请求共用同一校园网代理。 */
+class LoginSchoolRelay {
+  private academicExchange: boolean = false;
+  private academicAgent?: number;
+  private excludedAgents: number[] = [];
+
+  async forward(request: RelayRequest): Promise<RelayResponse> {
+    const target = request.url ?? '';
+    if (!isAllowedUrl(target)) return relaySchoolRequest(request);
+    const parsed = new url.URL(target);
+    const auth = parsed.hostname === 'auth.wust.edu.cn';
+    if (auth && parsed.pathname === '/lyuapServer/login') {
+      const service = parsed.searchParams.get('service') ?? '';
+      if (isAllowedUrl(service) && new url.URL(service).hostname === 'bkjx.wust.edu.cn') {
+        this.academicExchange = true;
+      }
+    }
+    const academic = parsed.hostname === 'bkjx.wust.edu.cn' || (auth && this.academicExchange);
+    const response = academic ? await this.forwardAcademic(request, parsed) : await relaySchoolRequest(request);
+    console.info(TAG, `relay=${academic ? 'campus' : 'device'} status=${response.status_code ?? 0}`);
+    return response;
+  }
+
+  private async forwardAcademic(request: RelayRequest, target: url.URL): Promise<RelayResponse> {
+    const id = request.id ?? 0;
+    const method = (request.method ?? 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'POST') return { kind: 'response', id, error: '不支持的请求方法' };
+    if ((request.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) {
+      return { kind: 'response', id, error: '请求体过大' };
+    }
+    const client = http.createHttp();
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const payload: CampusRequest = {
+          method, url: target.href, require_agent: true, agent_id: this.academicAgent,
+          exclude_agents: this.excludedAgents.length ? this.excludedAgents : undefined,
+          headers: schoolHeaders(request.headers ?? {}), body_base64: request.body_base64
+        };
+        const result = await client.request(`${DEVICE_LOGIN_BASE}/CampusProxy/Support/request`, {
+          method: http.RequestMethod.POST,
+          header: { 'Content-Type': 'application/json', 'X-Wust-Proxy-Json': 'true', Platform: 'harmony' },
+          extraData: JSON.stringify(payload), expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 15000, readTimeout: 35000, usingProxy: false, maxRedirects: 0,
+          maxLimit: 15 * 1024 * 1024
+        });
+        if (result.responseCode !== 200 || typeof result.result !== 'string') break;
+        const reply = JSON.parse(result.result) as CampusResponse;
+        const status = reply.status_code ?? 0;
+        const agent = reply.agent_id ?? 0;
+        if (!Number.isSafeInteger(agent) || agent <= 0 || status < 100 || status > 599 ||
+          (reply.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) break;
+        this.academicAgent = agent;
+        if (method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
+          if (status === 404 && target.pathname === '/authserver/login') {
+            this.excludedAgents.push(agent);
+            this.academicAgent = undefined;
+            target.pathname = '/lyuapServer/login';
+            continue;
+          }
+          if (status === 200 && target.pathname === '/lyuapServer/login') {
+            target.pathname = '/authserver/login';
+            continue;
+          }
+        }
+        return { kind: 'response', id, status_code: status, headers: reply.headers, body_base64: reply.body_base64 };
+      }
+    } catch {
+      console.warn(TAG, 'campus request failed');
+    } finally {
+      client.destroy();
+    }
+    return { kind: 'response', id, error: '校园网代理暂不可用，请稍后重试' };
+  }
+}
+
 /**
  * 本科设备登录：WebSocket + RSA-OAEP + AES-256-GCM。
  * 失败时抛出 Error，由调用方决定是否回退旧登录。
@@ -212,19 +337,25 @@ export class UndergradDeviceLogin {
     return error instanceof DeviceLoginUnavailableError;
   }
 
-  static async login(studentId: string, password: string): Promise<DeviceLoginOutcome> {
+  static async login(studentId: string, password: string, interaction?: DeviceLoginInteraction): Promise<DeviceLoginOutcome> {
     const username = studentId.trim();
-    const pwd = password.trim();
     const socket = webSocket.createWebSocket();
+    const schoolRelay = new LoginSchoolRelay();
+    // A token can only be saved or exported after the school accepts its dynamic code.
+    let otpToken = '';
+    let otpSaved = false;
     let sessionKey: Uint8Array | undefined = undefined;
     let settled = false;
     let startSubmitted = false;
+    let closed = false;
+    let pendingDecodes = 0;
     let timer: number = -1;
     let startTimer: number = -1;
 
     return new Promise<DeviceLoginOutcome>((resolve, reject) => {
       const cleanup = (): void => {
         settled = true;
+        otpToken = '';
         clearTimeout(timer);
         clearTimeout(startTimer);
         try {
@@ -238,6 +369,7 @@ export class UndergradDeviceLogin {
       };
       const fail = (message: string): void => {
         if (settled) return;
+        console.warn(TAG, `connection ended before result startSubmitted=${startSubmitted}`);
         cleanup();
         reject(startSubmitted ? new Error(message) : new DeviceLoginUnavailableError(message));
       };
@@ -252,14 +384,15 @@ export class UndergradDeviceLogin {
         if (isStart) clearTimeout(startTimer);
       };
 
-      timer = setTimeout(() => fail('登录超时，请检查网络后重试'), SESSION_TIMEOUT_MS);
+      interaction?.setCancel(() => finish({ code: 499, message: '已取消登录' }));
+      timer = setTimeout(() => fail('登录超时，请重试'), interaction ? INTERACTIVE_TIMEOUT_MS : SESSION_TIMEOUT_MS);
       startTimer = setTimeout(() => fail('登录服务响应超时，请重试'), START_TIMEOUT_MS);
 
-      socket.on('open', () => {
-        // 连接已建立，等待后端下发 RSA 公钥。
-      });
+      socket.on('open', () => { console.info(TAG, 'relay connected'); });
       socket.on('close', () => {
-        if (!settled) fail('登录连接已断开，请重试');
+        closed = true;
+        // 服务端可能发出最终结果后立即关闭，先处理已经收到的消息。
+        if (pendingDecodes === 0 && !settled) fail('登录连接已断开，请重试');
       });
       socket.on('error', () => {
         if (!settled) fail('无法连接登录服务，请检查网络');
@@ -276,28 +409,94 @@ export class UndergradDeviceLogin {
             if (settled) return;
             const sent = await socket.send(JSON.stringify({ kind: 'key', encrypted_key: encryptedKey }));
             if (!sent) throw new Error('登录密钥发送失败');
-            await sendJson(JSON.stringify({ kind: 'start', username, password: pwd }), true);
+            await sendJson(JSON.stringify({ kind: 'start', username, password }), true);
             return;
           }
           if (!startSubmitted || !sessionKey || !message.nonce || !message.data) return;
-          const plain = await aesGcmDecrypt(sessionKey, base64Decode(message.nonce), SERVER_AAD,
-            base64Decode(message.data));
-          if (settled) return;
-          const payload = JSON.parse(plain) as DevicePayload;
+          pendingDecodes++;
+          let payload: DevicePayload;
+          try {
+            const plain = await aesGcmDecrypt(sessionKey, base64Decode(message.nonce), SERVER_AAD,
+              base64Decode(message.data));
+            if (settled) return;
+            payload = JSON.parse(plain) as DevicePayload;
+            if (payload.kind === 'result' && payload.result) {
+              const result = payload.result as DeviceLoginOutcome;
+              console.info(TAG, `result code=${result.code}`);
+              finish(payload.result as DeviceLoginOutcome);
+              return;
+            }
+          } finally {
+            pendingDecodes--;
+            if (closed && pendingDecodes === 0 && !settled) fail('登录连接已断开，请重试');
+          }
+          if (closed || settled) return;
           if (payload.kind === 'request') {
-            const response = await relaySchoolRequest(payload as RelayRequest);
+            const response = await schoolRelay.forward(payload);
             await sendJson(JSON.stringify(response as RelayResponse));
             return;
           }
-          if (payload.kind === 'result' && payload.result) {
-            finish(payload.result);
+          if (payload.kind === 'mfa' && payload.result && payload.id !== undefined) {
+            const challenge = payload.result as SchoolVerificationPrompt;
+            console.info(TAG, 'school verification requested');
+            let answer: SchoolVerificationAnswer | undefined;
+            if (challenge.op === 'save') {
+              answer = { action: 'saved' };
+              if (otpToken && !otpSaved) {
+                try {
+                  await saveSchoolOtp(username, otpToken);
+                  otpSaved = true;
+                } catch {
+                  console.warn(TAG, 'school token device storage unavailable');
+                }
+              }
+              if (challenge.exportToken && otpToken) answer.token = otpToken;
+            } else {
+              if (challenge.manual) otpToken = '';
+              let token = challenge.op === 'enroll' ? challenge.otpUrl : undefined;
+              if (challenge.op === 'options' && challenge.bound && !challenge.manual && !challenge.message) {
+                try {
+                  token = await loadSchoolOtp(username) || challenge.token;
+                } catch {
+                  token = challenge.token;
+                }
+              }
+              if (settled) return;
+              if (token) {
+                try {
+                  const credential = challenge.op === 'enroll' ? await readSchoolOtpEnrollment(token) : token;
+                  const code = await generateSchoolOtp(credential, challenge.systemTime);
+                  if (settled) return;
+                  otpToken = credential;
+                  otpSaved = false;
+                  answer = { action: 'code', code };
+                } catch {
+                  challenge.message = '手机验证暂时无法完成，请重新获取短信验证码';
+                }
+              }
+              if (!answer) {
+                if (settled) return;
+                answer = interaction ? await interaction.prompt({
+                  op: challenge.op,
+                  phone: challenge.phone,
+                  message: challenge.message,
+                  bound: challenge.bound,
+                  manual: challenge.manual
+                }) : { action: 'cancel' };
+              }
+            }
+            if (settled) return;
+            const response: RelayResponse = { kind: 'response', id: payload.id, body_base64: JSON.stringify(answer) };
+            await sendJson(JSON.stringify(response));
           }
         } catch (error) {
           fail(`登录过程出错：${(error as Error).message ?? '未知错误'}`);
         }
       });
 
-      socket.connect(DEVICE_LOGIN_WS, { header: { Platform: 'harmony' } }).then((connected: boolean): void => {
+      socket.connect(DEVICE_LOGIN_WS, { proxy: 'no-proxy', header: {
+        Platform: 'harmony', 'X-Wust-Login-Capabilities': 'mfa-v2'
+      } }).then((connected: boolean): void => {
         if (!connected) fail('无法连接登录服务，请检查网络');
       }).catch((): void => {
         fail('无法连接登录服务，请检查网络');
@@ -320,6 +519,7 @@ export class UndergradDeviceLogin {
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 15000,
         readTimeout: 30000,
+        usingProxy: false,
         maxRedirects: 0
       });
       if (response.responseCode !== 200) {
