@@ -76,6 +76,7 @@ export class CourseReminderService {
   private static async reconcile(): Promise<number> {
     const storage = AppStorage.getInstance();
     const epoch = storage.getSessionEpoch();
+    const dataEpoch = storage.getCourseDataEpoch();
     const raw = await storage.getSettingString(SCHEDULE_KEY, '');
     const enabled = await storage.getSettingBool('courseReminderEnabled', false);
     if (!enabled && !raw) return 0;
@@ -87,7 +88,7 @@ export class CourseReminderService {
     const planned = schedule ? planCourseReminders(schedule.courses, schedule.termStart,
       await storage.getSettingString('courseCampus', '黄家湖校区'), COURSE_LEAD_TIMES.includes(lead) ? lead : 10,
       continuous, new Date()) : [];
-    if (!storage.isSessionCurrent(epoch)) return 0;
+    if (!storage.isSessionCurrent(epoch) || storage.getCourseDataEpoch() !== dataEpoch) return 0;
     const keys = planned.map((item: CourseReminder) => JSON.stringify([sid, item.title, item.detail, item.fire, item.end]));
     const previous = raw ? JSON.parse(raw) as PublishedReminder[] : [];
     const valid = await reminderAgentManager.getAllValidReminders();
@@ -108,7 +109,7 @@ export class CourseReminderService {
     }
     let lastError: Error | undefined;
     for (let i = 0; i < planned.length; i++) {
-      if (!storage.isSessionCurrent(epoch)) break;
+      if (!storage.isSessionCurrent(epoch) || storage.getCourseDataEpoch() !== dataEpoch) break;
       const item = planned[i];
       const old = next.find(known => known.key === keys[i]);
       if (old && (item.fire <= Date.now() || matches.some(match =>
