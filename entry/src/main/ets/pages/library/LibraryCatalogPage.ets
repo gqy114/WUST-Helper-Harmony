@@ -80,6 +80,7 @@ struct LibraryCatalogPage {
   private submit(keyword: string): void {
     const value = keyword.trim();
     if (!value) return;
+    this.getUIContext().getFocusController().clearFocus();
     this.input = value;
     this.query = value;
     this.page = 0;
@@ -112,8 +113,11 @@ struct LibraryCatalogPage {
         TextInput({ placeholder: '输入书名、作者或 ISBN', text: this.input })
           .layoutWeight(1).enterKeyType(EnterKeyType.Search)
           .onChange(value => { this.input = value; }).onSubmit(() => this.submit(this.input))
-        Image($r('app.media.search')).width(24).height(24).padding(2)
-          .fillColor('#187453').accessibilityText('搜索').onClick(() => this.submit(this.input))
+        Button({ type: ButtonType.Circle }) {
+          Image($r('app.media.search')).width(22).height(22).fillColor('#187453')
+        }
+        .width(44).height(44).backgroundColor('#E4F5ED')
+        .accessibilityText('搜索').onClick(() => this.submit(this.input))
       }.padding({ left: 16, right: 20, top: 12, bottom: 8 }).width('100%')
 
       List({ space: 10 }) {
