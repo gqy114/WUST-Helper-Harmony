@@ -260,3 +260,29 @@ test('every campus list page guards load and loadMore with a request generation'
     assert.ok(guards >= (name === 'SecondHandBookPage' ? 4 : 2), `${name} 每个分页响应都要校验代次`);
   }
 });
+
+test('聚合红点接口缺失后六小时内跳过请求，到期再次探测', async () => {
+  let status = 404;
+  const { calls, wall } = await createBooks(() => status === 404
+    ? response(404, 'not found')
+    : response(200, { code: 200, timestamp: 1000,
+      data: { counts: { wall: 1, lost: 0, team: 0, help: 0, book: 0, messages: 0 } } }));
+  const before = Date.now();
+  assert.equal(await wall.badges(0, 0, 0, 0, 0), null);
+  assert.ok(wall.badgesUnavailableUntil >= before + 6 * 60 * 60 * 1000);
+  for (let poll = 0; poll < 5; poll++) assert.equal(await wall.badges(0, 0, 0, 0, 0), null);
+  assert.equal(calls.length, 1);
+  status = 200;
+  wall.badgesUnavailableUntil = Date.now() - 1;
+  assert.equal((await wall.badges(0, 0, 0, 0, 0)).wall, 1);
+  assert.equal(calls.length, 2);
+});
+
+test('临时 503 或 401 不会被记为聚合接口未部署', async () => {
+  let status = 503;
+  const { calls, wall } = await createBooks(() => response(status, {}));
+  await assert.rejects(() => wall.badges(0, 0, 0, 0, 0));
+  status = 401;
+  await assert.rejects(() => wall.badges(0, 0, 0, 0, 0));
+  assert.equal(calls.length, 2);
+});

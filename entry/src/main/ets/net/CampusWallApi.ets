@@ -164,7 +164,11 @@ interface DeleteResponse { code?: number; message?: string; }
 interface AcceptReplyResponse { code?: number; message?: string; data?: Record<string, number | string>; }
 interface NotificationResponse { code?: number; message?: string; data?: CampusWallNotificationPage; }
 interface WallHeaders extends Record<string, string> { Authorization: string; Platform: string; Accept: string; }
+const BADGE_CAPABILITY_RETRY_MS = 6 * 60 * 60 * 1000;
+
 export class CampusWallApi {
+  private static badgesUnavailableUntil: number = 0;
+
   private static fullAssetUrl(url: string): string {
     if (!url || url.startsWith('http') || url.startsWith('file:') || url.startsWith('data:')) return url;
     return `https://lyzyy.love${url.startsWith('/') ? '' : '/'}${url}`;
@@ -258,7 +262,8 @@ export class CampusWallApi {
 
   /** 一次请求返回五个板块 + 通知未读数；后端未部署时调用方回退旧接口。 */
   static async badges(sinceWall: number, sinceLost: number, sinceTeam: number, sinceHelp: number,
-    sinceBook: number): Promise<CampusBadgeCounts> {
+    sinceBook: number): Promise<CampusBadgeCounts | null> {
+    if (Date.now() < CampusWallApi.badgesUnavailableUntil) return null;
     const params: string[] = [];
     if (sinceWall > 0) params.push('wall=' + sinceWall);
     if (sinceLost > 0) params.push('lost=' + sinceLost);
@@ -268,6 +273,12 @@ export class CampusWallApi {
     const query = params.length > 0 ? '?' + params.join('&') : '';
     const response = await HttpRequest.get<CampusBadgeCountsResponse>(
       'https://lyzyy.love:8081/api/v1/campus-wall/badges' + query, await CampusWallApi.headers());
+    const status = response.response.responseCode;
+    if (status === 404 || status === 405 || status === 501) {
+      CampusWallApi.badgesUnavailableUntil = Date.now() + BADGE_CAPABILITY_RETRY_MS;
+      console.info('CampusWallApi', 'Aggregate badge endpoint unavailable; using per-section counts');
+      return null;
+    }
     const body = response.data;
     const counts = body?.data?.counts;
     const timestamp = body?.timestamp;
