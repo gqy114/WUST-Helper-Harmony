@@ -326,10 +326,6 @@ struct CourseArchivePage {
     return archive.isMine ? '#438969' : archive.relation === '情侣课表' ? '#A25068' : '#666666';
   }
 
-  private archiveTextColor(archive: CourseArchive): string {
-    return archive.isMine ? '#438969' : archive.relation === '情侣课表' ? '#F6D9DE' : '#C2C2C2';
-  }
-
   @Builder
   private archiveCard(archive: CourseArchive) {
     Stack({ alignContent: Alignment.End }) {
@@ -339,7 +335,7 @@ struct CourseArchivePage {
       Column() {
         Row({ space: 8 }) {
           Text(this.archiveTitle(archive)).fontSize(18).fontWeight(FontWeight.Bold)
-            .fontColor(this.archiveTextColor(archive)).layoutWeight(1).maxLines(2)
+            .fontColor(this.archiveColor(archive)).layoutWeight(1).maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.currentArchiveId === archive.id) {
             Text('当前课表').fontSize(12).fontColor(Color.White).backgroundColor(this.archiveColor(archive))
@@ -348,7 +344,7 @@ struct CourseArchivePage {
         }.width('100%')
         Text([archive.isMine ? '我的课表' : archive.relation || '共享课表', archive.semester,
           archive.isMine ? '' : archive.name].filter((value: string) => !!value).join(' · '))
-          .fontSize(13).fontColor(this.archiveTextColor(archive)).margin({ top: 8 }).maxLines(2)
+          .fontSize(13).fontColor(this.archiveColor(archive)).margin({ top: 8 }).maxLines(2)
         Row({ space: 10 }) {
           Button(this.currentArchiveId === archive.id ? '显示中' : '显示')
             .fontSize(14).fontColor(Color.White).backgroundColor(this.archiveColor(archive))
