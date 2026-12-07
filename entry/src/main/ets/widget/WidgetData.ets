@@ -23,8 +23,18 @@ const ACCENT_KEY: string = 'widgetAccent';
 const BACKGROUND_KEY: string = 'widgetBackgroundPath';
 const OPACITY_KEY: string = 'widgetBackgroundOpacity';
 const THEME_KEY: string = 'widgetTheme';
+const APPEARANCE_KEY_PREFIX: string = 'widgetAppearance_';
+const TITLE_COLOR_LIGHT: string = '#111111';
+const TITLE_COLOR_DARK: string = '#FFFFFF';
 
 export const DEFAULT_BACKGROUND_OPACITY: number = 0.7;
+
+export interface WidgetAppearance {
+  theme: string;
+  background: string;
+  opacity: number;
+  titleColor: string;
+}
 
 export interface WidgetCountdownItem {
   title: string;
@@ -64,6 +74,8 @@ export interface WidgetSnapshot {
   cardBg: string;
   textColor: string;
   subColor: string;
+  /** 标题/日期/周次颜色；空串表示跟随主题 */
+  titleColor?: string;
   updatedAt: string;
   weeklyCourses?: string;
   weeklyPages?: string;
@@ -72,6 +84,15 @@ export interface WidgetSnapshot {
   dailyCourses?: string;
   dailyWeekday?: string;
   countdownSlides?: string;
+  scheduleArchiveId?: string;
+  cardAccount?: string;
+  scheduleStatus?: string;
+  scheduleOptions?: string;
+}
+
+export interface WidgetScheduleOption {
+  id: string;
+  label: string;
 }
 
 export interface WeeklyWidgetPages {
@@ -108,6 +129,11 @@ function themeColors(dark: boolean): string[] {
   return dark ? ['#1C1C1E', '#FFFFFF', '#B9BDC6'] : ['#F2FFFFFF', '#111111', '#666666'];
 }
 
+function normalOpacity(value: number | undefined, fallback: number): number {
+  if (value === undefined || value === null || isNaN(value)) return fallback;
+  return Math.min(1, Math.max(0.2, value));
+}
+
 function normalizeOpacity(value: number): number {
   if (isNaN(value)) return DEFAULT_BACKGROUND_OPACITY;
   const bounded = Math.min(1, Math.max(0.2, value));
@@ -117,7 +143,8 @@ function normalizeOpacity(value: number): number {
 export class WidgetPrefs {
   static async getMode(storage: AppStorage): Promise<string> {
     const mode = await storage.getSettingString(MODE_KEY, WIDGET_MODE_COUNTDOWN);
-    if (mode === WIDGET_MODE_DAILY || mode === WIDGET_MODE_WEEKLY || mode === WIDGET_MODE_COUNTDOWN) {
+    if (mode === WIDGET_MODE_DAILY || mode === WIDGET_MODE_WEEKLY || mode === WIDGET_MODE_COUNTDOWN ||
+      mode === WIDGET_MODE_QUICK) {
       return mode;
     }
     return WIDGET_MODE_COUNTDOWN;
@@ -201,6 +228,63 @@ export class WidgetPrefs {
     await storage.setSettingString(THEME_KEY, theme);
   }
 
+  private static validTheme(theme: string): string {
+    return theme === WIDGET_THEME_LIGHT || theme === WIDGET_THEME_DARK ? theme : WIDGET_THEME_SYSTEM;
+  }
+
+  private static validTitleColor(value: string): string {
+    const color = (value || '').trim();
+    return /^#[0-9A-Fa-f]{6}$/.test(color) ? color.toUpperCase() : '';
+  }
+
+  private static defaultTitleColor(theme: string, systemDark: boolean): string {
+    const dark = theme === WIDGET_THEME_DARK || (theme === WIDGET_THEME_SYSTEM && systemDark);
+    return dark ? TITLE_COLOR_DARK : TITLE_COLOR_LIGHT;
+  }
+
+  /** 每种卡片独立保存外观；没有 per-mode 数据时回退旧全局设置。 */
+  static async getAppearance(storage: AppStorage, mode: string): Promise<WidgetAppearance> {
+    const raw = await storage.getSettingString(APPEARANCE_KEY_PREFIX + mode, '');
+    const legacyTheme = await WidgetPrefs.getTheme(storage);
+    const legacyBackground = await WidgetPrefs.getBackground(storage);
+    const legacyOpacity = await WidgetPrefs.getBackgroundOpacity(storage);
+    if (raw.length > 0) {
+      try {
+        const parsed = JSON.parse(raw) as WidgetAppearance;
+        if (parsed && typeof parsed === 'object') {
+          return {
+            theme: WidgetPrefs.validTheme(String(parsed.theme || '')),
+            background: typeof parsed.background === 'string' ? parsed.background : legacyBackground,
+            opacity: normalOpacity(parsed.opacity, legacyOpacity),
+            titleColor: WidgetPrefs.validTitleColor(String(parsed.titleColor || ''))
+          };
+        }
+      } catch {
+        // 损坏的 per-mode JSON 回退到旧配置。
+      }
+    }
+    return {
+      theme: legacyTheme,
+      background: legacyBackground,
+      opacity: legacyOpacity,
+      titleColor: ''
+    };
+  }
+
+  static async setAppearance(storage: AppStorage, mode: string, appearance: WidgetAppearance): Promise<void> {
+    const normalized: WidgetAppearance = {
+      theme: WidgetPrefs.validTheme(appearance.theme),
+      background: (appearance.background || '').trim(),
+      opacity: normalOpacity(appearance.opacity, DEFAULT_BACKGROUND_OPACITY),
+      titleColor: WidgetPrefs.validTitleColor(appearance.titleColor)
+    };
+    await storage.setSettingString(APPEARANCE_KEY_PREFIX + mode, JSON.stringify(normalized));
+  }
+
+  static defaultTitleColorFor(theme: string, systemDark: boolean): string {
+    return WidgetPrefs.defaultTitleColor(theme, systemDark);
+  }
+
   private static async readItems(storage: AppStorage, key: string): Promise<WidgetCountdownItem[]> {
     const raw = await storage.getSettingString(key, '');
     if (raw.length === 0) return [];
@@ -251,12 +335,18 @@ export class WidgetData {
     return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
   }
 
-  private static async currentWeek(storage: AppStorage): Promise<number> {
-    const startText = await storage.getTermStartDate();
-    const start = WidgetData.parseDate(startText);
+  private static async currentWeek(storage: AppStorage, termStart: string, semester: string): Promise<number> {
+    let start = WidgetData.parseDate(termStart);
     if (start === null) {
-      const saved = await storage.getWeek();
-      return saved > 0 ? saved : 1;
+      const match = /^(\d{4})-\d{4}-([12])$/.exec(semester);
+      if (match) {
+        const year = Number(match[1]);
+        start = match[2] === '1' ? new Date(year, 8, 1) : new Date(year + 1, 1, 15);
+        while (start.getDay() !== 1) start.setDate(start.getDate() + 1);
+      } else {
+        const saved = await storage.getWeek();
+        return saved > 0 ? saved : 1;
+      }
     }
     const today = new Date();
     const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
@@ -519,14 +609,17 @@ export class WidgetData {
   }
 
   static async build(storage: AppStorage, systemDark: boolean = false,
-    modeOverride: string = ''): Promise<WidgetSnapshot> {
+    modeOverride: string = '', formId: string = ''): Promise<WidgetSnapshot> {
     const mode = modeOverride.length > 0 ? modeOverride : await WidgetPrefs.getMode(storage);
     const accent = await WidgetPrefs.getAccent(storage);
-    const theme = await WidgetPrefs.getTheme(storage);
+    const appearance = await WidgetPrefs.getAppearance(storage, mode);
+    const theme = appearance.theme;
     const dark = theme === WIDGET_THEME_DARK || (theme === WIDGET_THEME_SYSTEM && systemDark);
     const colors = themeColors(dark);
-    const bg = await WidgetPrefs.getBackground(storage);
-    const bgOpacity = await WidgetPrefs.getBackgroundOpacity(storage);
+    const bg = appearance.background;
+    // 自定义背景按 Android 行为保持全不透明；滑块只影响默认背景。
+    const bgOpacity = bg.length > 0 ? 1 : appearance.opacity;
+    const titleColor = appearance.titleColor || WidgetPrefs.defaultTitleColorFor(theme, systemDark);
 
     let snapshot: WidgetSnapshot;
     if (mode === WIDGET_MODE_QUICK) {
@@ -541,15 +634,21 @@ export class WidgetData {
       const custom = await WidgetPrefs.getCountdowns(storage);
       snapshot = WidgetData.countdownSnapshot([...exams, ...custom], accent, today);
     } else {
-      let courses: CourseData[] = [];
-      try {
-        courses = await storage.getCurrentCourses();
-      } catch {
-        courses = [];
-      }
-      const week = await WidgetData.currentWeek(storage);
+      const schedule = await storage.getWidgetSchedule(formId);
+      const week = schedule.status ? 1 : await WidgetData.currentWeek(storage, schedule.termStart, schedule.semester);
       const campus = await storage.getSettingString('courseCampus', '黄家湖校区');
-      snapshot = WidgetData.courseSnapshot(courses, week, mode, accent, new Date(), campus);
+      snapshot = WidgetData.courseSnapshot(schedule.courses, week, mode, accent, new Date(), campus);
+      if (formId && schedule.archiveId) {
+        const options: WidgetScheduleOption[] = [{ id: 'mine', label: '我的课表' }];
+        schedule.archives.filter(archive => archive.id !== 'mine').forEach(archive => {
+          options.push({ id: archive.id, label: archive.relation ? archive.relation + '（' + archive.name + '）'
+            : archive.name });
+        });
+        snapshot.scheduleArchiveId = schedule.archiveId;
+        snapshot.scheduleOptions = JSON.stringify(options);
+      }
+      snapshot.cardAccount = schedule.account;
+      snapshot.scheduleStatus = schedule.status || '';
       snapshot.campus = campus;
     }
     snapshot.bg = bg;
@@ -557,6 +656,7 @@ export class WidgetData {
     snapshot.cardBg = colors[0];
     snapshot.textColor = colors[1];
     snapshot.subColor = colors[2];
+    snapshot.titleColor = titleColor;
     return snapshot;
   }
 }

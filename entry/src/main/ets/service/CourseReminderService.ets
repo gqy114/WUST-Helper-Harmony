@@ -83,7 +83,8 @@ export class CourseReminderService {
     const permitted = enabled && await storage.getIsLogin() && await notificationManager.isNotificationEnabled();
     const lead = await storage.getSettingNumber('courseReminderLead', 10);
     const continuous = await storage.getSettingBool('courseReminderContinuous', true);
-    const planned = permitted ? planCourseReminders(await storage.getOwnReminderCourses(), await storage.getTermStartDate(),
+    const schedule = permitted ? await storage.getWidgetSchedule('', true) : undefined;
+    const planned = schedule ? planCourseReminders(schedule.courses, schedule.termStart,
       await storage.getSettingString('courseCampus', '黄家湖校区'), COURSE_LEAD_TIMES.includes(lead) ? lead : 10,
       continuous, new Date()) : [];
     if (!storage.isSessionCurrent(epoch)) return 0;

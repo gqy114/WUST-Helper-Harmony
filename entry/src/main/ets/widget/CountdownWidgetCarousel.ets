@@ -8,6 +8,7 @@ export struct CountdownWidgetCarousel {
   @Prop emptyText: string = '';
   @Prop textColor: string = '#111111';
   @Prop subColor: string = '#666666';
+  @Prop titleColor: string = '#111111';
   @Prop accent: string = '#EC5A3C';
   @Prop initialCompact: boolean = false;
   @State private widthToHeight: number = 0;
@@ -74,7 +75,7 @@ export struct CountdownWidgetCarousel {
   @Builder
   private titleAndDate(slide: WidgetCountdownSlide) {
     Column({ space: 3 }) {
-      Text(slide.title).fontSize(this.compact() ? 17 : 16).fontWeight(FontWeight.Bold).fontColor(this.textColor)
+      Text(slide.title).fontSize(this.compact() ? 17 : 16).fontWeight(FontWeight.Bold).fontColor(this.titleColor)
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
       Text(slide.date).fontSize(this.compact() ? 10 : 12).fontColor(this.subColor)
         .maxLines(1).minFontSize(8).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
@@ -117,7 +118,7 @@ export struct CountdownWidgetCarousel {
     Column() {
       if (!this.compact()) {
         Row({ space: 5 }) {
-          Text('倒计时').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.textColor).layoutWeight(1)
+          Text('倒计时').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.titleColor).layoutWeight(1)
           this.lockIcon(26)
           this.icon($r('app.media.setting'), '小组件设置', () => this.onSettings())
           this.icon($r('app.media.refresh'), '刷新倒计时', () => this.onRefresh())

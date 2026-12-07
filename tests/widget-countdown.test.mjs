@@ -42,8 +42,8 @@ test('自定义背景：选图后按 2:1 裁剪并保存到沙箱', async () => 
   assert.match(page, /const CROP_WIDTH = 300;/, '缺少裁剪宽度');
   assert.match(page, /const CROP_HEIGHT = 150;/, '裁剪比例不是 2:1');
   assert.match(page, /getComponentSnapshot\(\)\.get\('widgetCropBox'\)/, '没有截取裁剪框');
-  assert.match(page, /widget_bg\.jpg/, '没有保存背景文件');
-  assert.match(page, /WidgetPrefs\.setBackground\(/, '背景没有持久化');
+  assert.match(page, /widget_bg_\$\{this\.currentMode\(\)\}\.jpg/, '没有按卡片类型保存背景文件');
+  assert.match(page, /saveAppearance\(\)/, '背景没有持久化');
 });
 
 test('不透明度默认 70%，只作用于背景图', async () => {
@@ -52,8 +52,8 @@ test('不透明度默认 70%，只作用于背景图', async () => {
   assert.match(data, /getBackgroundOpacity/, '缺少不透明度偏好');
   const page = await source('entry/src/main/ets/pages/profile/WidgetSettingsPage.ets');
   const preview = page.slice(page.indexOf('private previewCard()'), page.indexOf('build()'));
-  assert.match(preview, /Image\(this\.backgroundSource\(\)\)[\s\S]*?\.opacity\(this\.backgroundOpacity\)/,
-    '背景图没有使用不透明度');
+  assert.match(preview, /Image\(this\.backgroundSource\(\)\)[\s\S]*?\.opacity\(this\.backgroundPath\.length > 0 \? 1 : this\.backgroundOpacity\)/,
+    '自定义背景应全不透明，默认背景使用不透明度');
   assert.doesNotMatch(preview, /Text\([\s\S]*?\)\.opacity\(/, '不透明度不能作用到文字');
   assert.match(page, /Text\(`\$\{Math\.round\(this\.backgroundOpacity \* 100\)\}%`\)/, '缺少百分比显示');
 });

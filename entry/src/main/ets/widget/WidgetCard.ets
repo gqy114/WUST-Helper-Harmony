@@ -9,6 +9,9 @@ import { DailyWidgetCarousel } from './DailyWidgetCarousel';
 import { CountdownWidgetCarousel } from './CountdownWidgetCarousel';
 import { QuickWidgetContent } from './QuickWidgetContent';
 
+import { WidgetScheduleOption } from './WidgetData';
+
+const ARCHIVES_PER_PAGE = 3;
 const LINE_COUNT = 4;
 
 let widgetStorage: LocalStorage = new LocalStorage();
@@ -31,12 +34,82 @@ struct WidgetCard {
   @LocalStorageProp('cardBg') cardBg: string = '#FFFFFF';
   @LocalStorageProp('textColor') textColor: string = '#111111';
   @LocalStorageProp('subColor') subColor: string = '#666666';
+  @LocalStorageProp('titleColor') titleColor: string = '#111111';
   @LocalStorageProp('campus') campus: string = '黄家湖校区';
   @LocalStorageProp('weeklyPages') weeklyPages: string = '';
   @LocalStorageProp('weeklyCurrentWeek') weeklyCurrentWeek: number = 1;
   @LocalStorageProp('weeklyCourses') weeklyCourses: string = '';
   @LocalStorageProp('dailyCourses') dailyCourses: string = '';
   @LocalStorageProp('dailyWeekday') dailyWeekday: string = '';
+
+  @LocalStorageProp('scheduleArchiveId') scheduleArchiveId: string = '';
+  @LocalStorageProp('cardAccount') cardAccount: string = '';
+  @LocalStorageProp('scheduleStatus') scheduleStatus: string = '';
+  @LocalStorageProp('scheduleOptions') scheduleOptions: string = '';
+  @State private choosingArchive: boolean = false;
+  @State private archivePage: number = 0;
+
+  private archiveOptions(): WidgetScheduleOption[] {
+    try {
+      return JSON.parse(this.scheduleOptions || '[]') as WidgetScheduleOption[];
+    } catch {
+      return [];
+    }
+  }
+
+  private pageOptions(): WidgetScheduleOption[] {
+    const start = this.archivePage * ARCHIVES_PER_PAGE;
+    return this.archiveOptions().slice(start, start + ARCHIVES_PER_PAGE);
+  }
+
+  private openArchivePicker(): void {
+    this.archivePage = 0;
+    this.choosingArchive = true;
+    postCardAction(this, { action: 'message', params: { action: 'archiveOptions' } });
+  }
+
+  private selectArchive(id: string): void {
+    this.choosingArchive = false;
+    postCardAction(this, { action: 'message', params: { action: 'selectArchive', archiveId: id, account: this.cardAccount } });
+  }
+
+  private openApp(): void {
+    postCardAction(this, { action: 'router', abilityName: 'EntryAbility', params: { message: 'open' } });
+  }
+
+  @Builder
+  private archivePicker() {
+    Column() {
+      Row({ space: 8 }) {
+        Text('选择课表').fontSize(13).fontWeight(FontWeight.Bold).fontColor(this.textColor).layoutWeight(1)
+        if (this.archiveOptions().length > ARCHIVES_PER_PAGE) {
+          Text('‹').fontSize(19).fontColor(this.archivePage > 0 ? this.textColor : this.subColor)
+            .width(24).textAlign(TextAlign.Center).accessibilityText('上一页').onClick(() => {
+              if (this.archivePage > 0) this.archivePage--;
+            })
+          Text('›').fontSize(19).fontColor(this.textColor).width(24).textAlign(TextAlign.Center)
+            .accessibilityText('下一页').onClick(() => {
+              if ((this.archivePage + 1) * ARCHIVES_PER_PAGE < this.archiveOptions().length) this.archivePage++;
+            })
+        }
+        Text('×').fontSize(19).fontColor(this.subColor).width(24).textAlign(TextAlign.Center)
+          .accessibilityText('关闭课表选项').onClick(() => { this.choosingArchive = false; })
+      }.width('100%').height(23)
+      ForEach(this.pageOptions(), (option: WidgetScheduleOption) => {
+        Row({ space: 4 }) {
+          Text(option.label).fontSize(12).fontColor(this.textColor).maxLines(1).layoutWeight(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.scheduleArchiveId === option.id) {
+            Text('✓').fontSize(12).fontColor(this.accent)
+          }
+        }.width('100%').height(25).padding({ left: 4, right: 6 })
+          .accessibilitySelected(this.scheduleArchiveId === option.id).onClick(() => this.selectArchive(option.id))
+      }, (option: WidgetScheduleOption) => option.id)
+      if (this.archiveOptions().length === 0) {
+        Text('正在读取课表档案…').fontSize(12).fontColor(this.subColor).margin({ top: 8 })
+      }
+    }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
+  }
 
   private lineAt(index: number): string {
     if (index === 0) return this.line0;
@@ -115,12 +188,25 @@ struct WidgetCard {
       }
 
       Column() {
-        if (this.mode === 'quick') {
+        if ((this.mode === 'daily' || this.mode === 'weekly') && this.scheduleStatus) {
+          Text(this.scheduleStatus === 'switching' ? '账号切换中' : '登录后查看课表')
+            .fontSize(14).fontColor(this.textColor)
+          Text(this.scheduleStatus === 'switching' ? '点击刷新' : '打开应用')
+            .fontSize(12).fontColor(this.subColor).padding(8)
+            .onClick(() => {
+              if (this.scheduleStatus === 'switching') {
+                postCardAction(this, { action: 'message', params: { action: 'refresh' } });
+              } else {
+                this.openApp();
+              }
+            })
+        } else if (this.mode === 'quick') {
           QuickWidgetContent({
             title: this.title,
             subtitle: this.subtitle,
             accent: this.accent,
             textColor: this.textColor,
+            titleColor: this.titleColor,
             onSettings: () => {
               postCardAction(this, { action: 'router', abilityName: 'EntryAbility',
                 params: { widgetRoute: 'pages/profile/WidgetSettingsPage' } });
@@ -138,6 +224,7 @@ struct WidgetCard {
             accent: this.accent,
             textColor: this.textColor,
             subColor: this.subColor,
+            titleColor: this.titleColor,
             onSettings: () => {
               postCardAction(this, { action: 'router', abilityName: 'EntryAbility',
                 params: { widgetRoute: 'pages/profile/WidgetSettingsPage' } });
@@ -154,19 +241,24 @@ struct WidgetCard {
           WeeklyWidgetCarousel({
             pagesJson: this.weeklyPages, currentWeek: this.weeklyCurrentWeek,
             title: this.title, courses: this.weeklyCourses, campus: this.campus, subtitle: this.subtitle,
-            textColor: this.textColor, subColor: this.subColor, contentPadding: 8,
-            onOpen: () => this.openApp()
-          })
-            .layoutWeight(1)
+            textColor: this.textColor, subColor: this.subColor, titleColor: this.titleColor, contentPadding: 8,
+            showArchiveSwitch: true,
+            onArchiveSwitch: () => { this.openArchivePicker(); },
+            onOpen: () => { this.openApp(); }
+          }).layoutWeight(1)
         } else if (this.mode === 'daily') {
           DailyWidgetCarousel({
             dateText: this.title,
             weekText: this.dailyWeekday,
+            showArchiveSwitch: true,
+            onArchiveSwitch: () => { this.openArchivePicker(); },
+            onOpen: () => { this.openApp(); },
             courses: this.dailyCourses,
             emptyText: this.subtitle,
             accent: this.accent,
             textColor: this.textColor,
             subColor: this.subColor,
+            titleColor: this.titleColor,
             onSettings: () => {
               postCardAction(this, { action: 'router', abilityName: 'EntryAbility',
                 params: { widgetRoute: 'pages/profile/WidgetSettingsPage' } });
@@ -183,17 +275,21 @@ struct WidgetCard {
       .height('100%')
       .padding(this.mode === 'countdown' || this.mode === 'weekly' ? 0 : (this.mode === 'quick' ? 10 : 8))
       .justifyContent(FlexAlign.Center)
+      .visibility(this.choosingArchive && !this.scheduleStatus ? Visibility.Hidden : Visibility.Visible)
+
+      if (this.choosingArchive && !this.scheduleStatus) {
+        Column() {
+          this.archivePicker()
+        }.width('100%').height('100%').padding(8)
+      }
     }
     .width('100%')
     .height('100%')
     .borderRadius(16)
     .clip(true)
     .onClick(() => {
-      if (this.mode !== 'weekly') this.openApp();
+      if (this.mode !== 'daily' && this.mode !== 'weekly') this.openApp();
     })
   }
 
-  private openApp(): void {
-    postCardAction(this, { action: 'router', abilityName: 'EntryAbility', params: { message: 'open' } });
-  }
 }

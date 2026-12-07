@@ -24,10 +24,11 @@ import {
   WidgetData,
   WidgetPrefs,
   WidgetSnapshot,
+  WidgetAppearance,
   WIDGET_MODE_COUNTDOWN,
   WIDGET_MODE_DAILY,
-  WIDGET_MODE_QUICK,
   WIDGET_MODE_WEEKLY,
+  WIDGET_MODE_QUICK,
   WIDGET_THEME_DARK,
   WIDGET_THEME_LIGHT,
   WIDGET_THEME_SYSTEM,
@@ -43,6 +44,7 @@ const BUNDLE_NAME = 'wust.linghang.wusthelper';
 // 卡片默认 4:2，裁剪框按 2:1 显示。
 const CROP_WIDTH = 300;
 const CROP_HEIGHT = 150;
+const TITLE_COLORS: string[] = ['#111111', '#FFFFFF', '#666666', '#2F80ED', '#20C997', '#F2994A', '#E5484D', '#9B51E0', '#00A6A6', '#8D6E63'];
 
 @Entry
 @Component
@@ -63,6 +65,10 @@ struct WidgetSettingsPage {
   @State private backgroundPath: string = '';
   @State private backgroundOpacity: number = DEFAULT_BACKGROUND_OPACITY;
   @State private theme: string = WIDGET_THEME_SYSTEM;
+  @State private titleColor: string = '';
+  @State private titleColorOpen: boolean = false;
+  @State private titleColorInput: string = '';
+  private opacitySaveTimer: number = -1;
 
   // 裁剪器
   @State private showingCropper: boolean = false;
@@ -91,6 +97,13 @@ struct WidgetSettingsPage {
     this.refreshPublishedCount();
   }
 
+  aboutToDisappear(): void {
+    if (this.opacitySaveTimer !== -1) {
+      clearTimeout(this.opacitySaveTimer);
+      this.opacitySaveTimer = -1;
+    }
+  }
+
   private leaveSettings(): void {
     if (Number(router.getLength()) > 1) {
       router.back();
@@ -115,19 +128,43 @@ struct WidgetSettingsPage {
   private async loadSettings(): Promise<void> {
     const storage = PreferencesStorage.getInstance();
     const mode = await WidgetPrefs.getMode(storage);
-    this.selectedTab = mode === WIDGET_MODE_DAILY ? 1 : (mode === WIDGET_MODE_WEEKLY ? 2 : 0);
+    this.selectedTab = mode === WIDGET_MODE_DAILY ? 1 : (mode === WIDGET_MODE_WEEKLY ? 2 : (mode === WIDGET_MODE_QUICK ? 3 : 0));
     this.accent = await WidgetPrefs.getAccent(storage);
     this.countdowns = await WidgetPrefs.getCountdowns(storage);
     const sid = (await storage.getStudentId()).trim();
     let cachedTerm = (await storage.getSemester()).trim();
     if (!cachedTerm) cachedTerm = (await storage.getSelectSemester()).trim();
     this.examCountdowns = await WidgetPrefs.getExamCountdowns(storage, sid, cachedTerm);
-    this.backgroundPath = await WidgetPrefs.getBackground(storage);
-    this.backgroundOpacity = await WidgetPrefs.getBackgroundOpacity(storage);
-    this.theme = await WidgetPrefs.getTheme(storage);
+    await this.loadAppearance();
     this.snapshot = await WidgetData.build(storage, this.systemDark());
     // 后台同步一次考试倒计时，失败不影响页面。
     this.syncExamCountdowns(false);
+  }
+
+  private currentMode(): string {
+    return TAB_MODES[this.selectedTab] || WIDGET_MODE_COUNTDOWN;
+  }
+
+  private currentAppearance(): WidgetAppearance {
+    return {
+      theme: this.theme,
+      background: this.backgroundPath,
+      opacity: this.backgroundOpacity,
+      titleColor: this.titleColor
+    };
+  }
+
+  private async loadAppearance(): Promise<void> {
+    const appearance = await WidgetPrefs.getAppearance(PreferencesStorage.getInstance(), this.currentMode());
+    this.theme = appearance.theme;
+    this.backgroundPath = appearance.background;
+    this.backgroundOpacity = appearance.opacity;
+    this.titleColor = appearance.titleColor;
+  }
+
+  private async saveAppearance(refresh: boolean = true): Promise<void> {
+    await WidgetPrefs.setAppearance(PreferencesStorage.getInstance(), this.currentMode(), this.currentAppearance());
+    if (refresh) await this.refreshWidgets(false);
   }
 
   private systemDark(): boolean {
@@ -217,9 +254,11 @@ struct WidgetSettingsPage {
   private async refreshWidgetsInternal(showToast: boolean = true): Promise<void> {
     this.busy = true;
     const storage = PreferencesStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
     try {
       const previewMode = TAB_MODES[this.selectedTab];
       await this.refreshPreview(storage, previewMode);
+      if (!storage.isSessionCurrent(epoch)) return;
       const defaultMode = previewMode === WIDGET_MODE_QUICK ? await WidgetPrefs.getMode(storage) : previewMode;
       const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
       this.publishedCount = infos.length;
@@ -236,7 +275,8 @@ struct WidgetSettingsPage {
           const formMode = (await storage.getSettingString(
             `widgetFormMode_${infos[i].formId}`, '')).trim();
           const mode = formMode.length > 0 ? formMode : defaultMode;
-          const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
+          const snapshot = await WidgetData.build(storage, this.systemDark(), mode, infos[i].formId);
+          if (!storage.isSessionCurrent(epoch)) return;
           const data = formBindingData.createFormBindingData(snapshot);
           await formProvider.updateForm(infos[i].formId, data);
           updated++;
@@ -258,14 +298,16 @@ struct WidgetSettingsPage {
   }
 
   private async refreshPreview(storage: PreferencesStorage, mode: string): Promise<void> {
+    const epoch = storage.getSessionEpoch();
     const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
-    if (TAB_MODES[this.selectedTab] === mode) this.snapshot = snapshot;
+    if (storage.isSessionCurrent(epoch) && TAB_MODES[this.selectedTab] === mode) this.snapshot = snapshot;
   }
 
   private async selectTab(index: number): Promise<void> {
     this.selectedTab = index;
     const storage = PreferencesStorage.getInstance();
     const mode = TAB_MODES[index];
+    await this.loadAppearance();
     if (mode === WIDGET_MODE_QUICK) {
       await this.refreshPreview(storage, mode);
       return;
@@ -320,15 +362,27 @@ struct WidgetSettingsPage {
         const value = THEME_VALUES[index];
         if (!value) return;
         this.theme = value;
-        WidgetPrefs.setTheme(PreferencesStorage.getInstance(), value).then(() => this.refreshWidgets(false));
+        // 与 Android 一致：切换主题时恢复该主题的默认外观。
+        this.backgroundPath = '';
+        this.titleColor = '';
+        this.backgroundOpacity = this.isDarkTheme(value) ? 0.98 : 0.72;
+        this.saveAppearance();
       }
     });
   }
 
-  private themeColors(): string[] {
-    const dark = this.theme === WIDGET_THEME_DARK || (this.theme === WIDGET_THEME_SYSTEM && this.systemDark());
-    return dark ? ['#1C1C1E', '#FFFFFF', '#B9BDC6'] : ['#FFFFFF', '#111111', '#666666'];
+  private isDarkTheme(theme: string): boolean {
+    return theme === WIDGET_THEME_DARK || (theme === WIDGET_THEME_SYSTEM && this.systemDark());
   }
+
+  private themeColors(): string[] {
+    return this.isDarkTheme(this.theme) ? ['#1C1C1E', '#FFFFFF', '#B9BDC6'] : ['#FFFFFF', '#111111', '#666666'];
+  }
+
+  private titleColorValue(): string {
+    return this.titleColor || this.themeColors()[1];
+  }
+
 
   private async chooseBackground(): Promise<void> {
     try {
@@ -418,7 +472,7 @@ struct WidgetSettingsPage {
       const options: image.PackingOption = { format: 'image/jpeg', quality: 92 };
       const buffer = await packer.packing(snapshot, options);
       const context = getContext(this) as common.UIAbilityContext;
-      const path = `${context.filesDir}/widget_bg.jpg`;
+      const path = `${context.filesDir}/widget_bg_${this.currentMode()}.jpg`;
       const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
       try {
         fileIo.writeSync(file.fd, buffer);
@@ -427,8 +481,7 @@ struct WidgetSettingsPage {
       }
       const stored = `file://${path}`;
       this.backgroundPath = stored;
-      await WidgetPrefs.setBackground(PreferencesStorage.getInstance(), stored);
-      await this.refreshWidgets(false);
+      await this.saveAppearance();
       promptAction.showToast({ message: '背景已更新', duration: 1500 });
     } catch (error) {
       console.warn(TAG, `set background failed: ${JSON.stringify(error)}`);
@@ -441,15 +494,51 @@ struct WidgetSettingsPage {
   }
 
   private async clearBackground(): Promise<void> {
+    const oldPath = this.backgroundPath;
     this.backgroundPath = '';
-    await WidgetPrefs.setBackground(PreferencesStorage.getInstance(), '');
-    await this.refreshWidgets(false);
+    await this.saveAppearance();
+    // 只删除当前模式生成的文件，旧版共享 widget_bg.jpg 不能误删。
+    const modeFile = `widget_bg_${this.currentMode()}.jpg`;
+    if (oldPath.indexOf(modeFile) >= 0) {
+      try {
+        const context = getContext(this) as common.UIAbilityContext;
+        fileIo.unlinkSync(`${context.filesDir}/${modeFile}`);
+      } catch (error) {
+        console.warn(TAG, 'remove widget background failed');
+      }
+    }
   }
 
-  private async changeOpacity(value: number): Promise<void> {
-    this.backgroundOpacity = value;
-    await WidgetPrefs.setBackgroundOpacity(PreferencesStorage.getInstance(), value);
-    await this.refreshWidgets(false);
+  private changeOpacity(value: number): void {
+    this.backgroundOpacity = Math.min(1, Math.max(0.2, value));
+    if (this.opacitySaveTimer !== -1) clearTimeout(this.opacitySaveTimer);
+    // 拖动结束 250ms 后再落盘，避免每一帧都刷新桌面卡片。
+    this.opacitySaveTimer = setTimeout(() => {
+      this.opacitySaveTimer = -1;
+      this.saveAppearance();
+    }, 250);
+  }
+
+  private pickTitleColor(color: string): void {
+    this.titleColor = color;
+    this.titleColorOpen = false;
+    // 选色后固定为当前明暗主题，避免系统切换覆盖用户选择。
+    this.theme = this.isDarkTheme(this.theme) ? WIDGET_THEME_DARK : WIDGET_THEME_LIGHT;
+    this.saveAppearance();
+  }
+
+  private openTitleColor(): void {
+    this.titleColorInput = this.titleColorValue();
+    this.titleColorOpen = true;
+  }
+
+  private applyTitleColorInput(): void {
+    const color = this.titleColorInput.trim().toUpperCase();
+    if (!/^#[0-9A-F]{6}$/.test(color)) {
+      promptAction.showToast({ message: '请输入 #RRGGBB 格式的颜色', duration: 1800 });
+      return;
+    }
+    this.pickTitleColor(color);
   }
 
   private pickDate(): void {
@@ -521,13 +610,60 @@ struct WidgetSettingsPage {
   }
 
   @Builder
+  private colorAppearanceRow(title: string, value: string, color: string, action: () => void) {
+    Row() {
+      Text(title).fontSize(16).fontColor('#222222').layoutWeight(1)
+      Text(value).fontSize(13).fontColor('#999999').margin({ right: 8 })
+      Row().width(24).height(24).borderRadius(7).backgroundColor(color)
+        .border({ width: 1, color: '#E4E4E4' }).margin({ right: 8 })
+      Image($r('app.media.ic_arrow_right')).width(18).height(18).fillColor('#BBBBBB')
+    }
+    .width('100%').height(54).padding({ left: 16, right: 16 })
+    .onClick(action)
+  }
+
+  @Builder
+  private titleColorPicker() {
+    Column()
+      .width('100%').height('100%').backgroundColor('#66000000')
+      .onClick(() => { this.titleColorOpen = false; })
+
+    Column() {
+      Text('标题颜色').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#333333')
+        .width('100%').textAlign(TextAlign.Center).margin({ bottom: 16 })
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+        ForEach(TITLE_COLORS, (color: string) => {
+          Row()
+            .width(42).height(42).borderRadius(11).backgroundColor(color)
+            .border({ width: this.titleColor === color ? 3 : 1,
+              color: this.titleColor === color ? '#20C997' : '#E4E4E4' })
+            .margin({ bottom: 10 })
+            .onClick(() => { this.pickTitleColor(color); })
+        }, (color: string) => color)
+      }.width('100%')
+      Row({ space: 8 }) {
+        TextInput({ text: this.titleColorInput, placeholder: '#RRGGBB' })
+          .layoutWeight(1).height(44).enableAutoFill(false)
+          .onChange((value: string) => { this.titleColorInput = value; })
+        Button('应用').height(44).fontSize(15).fontColor(Color.White)
+          .backgroundColor('#20C997').borderRadius(8)
+          .onClick(() => { this.applyTitleColorInput(); })
+      }.width('100%').margin({ top: 8 })
+      Button('取消').width('100%').height(44).fontSize(16).fontColor('#666666')
+        .backgroundColor('#F0F0F0').borderRadius(8).margin({ top: 12 })
+        .onClick(() => { this.titleColorOpen = false; })
+    }
+    .width('82%').padding(22).backgroundColor('#FFFFFF').borderRadius(20)
+  }
+
+  @Builder
   private previewCard() {
     Stack() {
       Row().width('100%').height('100%').backgroundColor(this.themeColors()[0])
       if (this.backgroundPath.length > 0) {
         Image(this.backgroundSource())
           .width('100%').height('100%').objectFit(ImageFit.Cover)
-          .opacity(this.backgroundOpacity)
+          .opacity(this.backgroundPath.length > 0 ? 1 : this.backgroundOpacity)
       }
       Column() {
         if (this.selectedTab === 2) {
@@ -554,6 +690,7 @@ struct WidgetSettingsPage {
             accent: this.accent,
             textColor: this.themeColors()[1],
             subColor: this.themeColors()[2],
+            titleColor: this.titleColorValue(),
             onSettings: () => { this.helpOpen = true; },
             onRefresh: () => { this.refreshWidgets(true); }
           })
@@ -566,7 +703,8 @@ struct WidgetSettingsPage {
             campus: this.snapshot?.campus ?? '黄家湖校区',
             subtitle: this.snapshot?.subtitle ?? '正在加载数据…',
             textColor: this.themeColors()[1],
-            subColor: this.themeColors()[2]
+            subColor: this.themeColors()[2],
+            titleColor: this.titleColorValue()
           }).layoutWeight(1)
         } else if (TAB_MODES[this.selectedTab] === WIDGET_MODE_QUICK) {
           QuickWidgetContent({
@@ -574,6 +712,7 @@ struct WidgetSettingsPage {
             subtitle: this.snapshot && this.snapshot.mode === WIDGET_MODE_QUICK ? this.snapshot.subtitle : '—',
             accent: this.accent,
             textColor: this.themeColors()[1],
+            titleColor: this.titleColorValue(),
             onSettings: () => { this.helpOpen = true; }
           })
         } else {
@@ -583,6 +722,7 @@ struct WidgetSettingsPage {
             accent: this.accent,
             textColor: this.themeColors()[1],
             subColor: this.themeColors()[2],
+            titleColor: this.titleColorValue(),
             onSettings: () => { this.helpOpen = true; },
             onRefresh: () => { this.refreshWidgets(true); },
             onAdd: () => { this.addOpen = true; }
@@ -713,9 +853,8 @@ struct WidgetSettingsPage {
                 this.pickTheme();
               })
               Divider().color('#F0F0F0').margin({ left: 16 })
-              this.appearanceRow('标题颜色', '默认', true, () => {
-                promptAction.showToast({ message: '标题颜色将在后续版本开放', duration: 1600 });
-              })
+              this.colorAppearanceRow('标题颜色', this.titleColor.length > 0 ? this.titleColor : '默认',
+                this.titleColorValue(), () => { this.openTitleColor(); })
               Divider().color('#F0F0F0').margin({ left: 16 })
               Row() {
                 Text('不透明度').fontSize(16).fontColor('#222222').width(110)
@@ -838,6 +977,10 @@ struct WidgetSettingsPage {
         .height('100%')
         .backgroundColor('#F5F5F5')
         .justifyContent(FlexAlign.Start)
+      }
+
+      if (this.titleColorOpen) {
+        this.titleColorPicker()
       }
 
       if (this.helpOpen) {

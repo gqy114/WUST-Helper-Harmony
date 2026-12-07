@@ -260,6 +260,53 @@ test('共享档案读取本档案的实验，刷新共享课程不丢失实验�
   assert.deepEqual(await names(), ['刷新后的共享课程']);
 });
 
+test('删除当前共享档案前先恢复自己的课程，且保留同账号其他档案', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  const mine = { id: 'mine', name: '我的课表', semester: '2026-2027-1', courses: courses('我的课程'), isMine: true };
+  const shared = { id: 'shared_example', name: '同学', semester: '2025-2026-2',
+    courses: courses('共享课程'), isMine: false, relation: '同学课表', termStartDate: '2026-03-02' };
+  const friend = { ...shared, id: 'archive_friend', relation: '朋友课表' };
+  await storage.setCourseArchives([mine, shared, friend]);
+  assert.equal(await storage.activateCourseArchive(shared, epoch), true);
+  assert.equal(await storage.getSharedArchiveTermStartDate(shared.id), '2026-03-02');
+  assert.equal((await storage.getCurrentCourses())[0].courseName, '共享课程');
+  assert.equal(await storage.removeCourseArchive(shared.id, epoch), false);
+  assert.equal(await storage.activateCourseArchive(mine, epoch), true);
+  assert.equal(await storage.removeCourseArchive(shared.id, epoch), true);
+  assert.equal((await storage.getCurrentCourses())[0].courseName, '我的课程');
+  assert.deepEqual(Array.from(await storage.getCourseArchives(), item => item.id), [mine.id, friend.id]);
+});
+
+test('每张桌面课表卡片独立保存课表，切换 App 档案不会改变已添加的卡片', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  const mine = { id: 'mine', name: '我的课表', semester: '2026-2027-1',
+    courses: courses('我的课程'), isMine: true, termStartDate: '2026-09-01' };
+  const friend = { id: 'shared_friend', name: '朋友', semester: '2025-2026-2',
+    courses: courses('朋友课程'), isMine: false, termStartDate: '2026-03-02' };
+  await storage.setCourseArchives([mine, friend]);
+  await storage.activateCourseArchive(friend, epoch);
+  assert.equal((await storage.getWidgetSchedule('daily-1')).archiveId, friend.id);
+  await storage.activateCourseArchive(mine, epoch);
+  assert.equal((await storage.getWidgetSchedule('weekly-2')).archiveId, mine.id);
+  assert.equal((await storage.getWidgetSchedule('daily-1')).termStart, friend.termStartDate);
+
+  await storage.setWidgetScheduleArchive('weekly-2', friend.id);
+  await storage.setWidgetScheduleArchive('daily-1', mine.id);
+  await storage.setWidgetScheduleArchive('weekly-2', 'missing');
+  await storage.init({});
+  assert.equal((await storage.getWidgetSchedule('daily-1')).courses[0].courseName, '我的课程');
+  assert.equal((await storage.getWidgetSchedule('weekly-2')).courses[0].courseName, '朋友课程');
+  assert.equal(await storage.getCurrentArchiveId(), mine.id);
+
+  await storage.removeCourseArchive(friend.id, epoch);
+  assert.equal((await storage.getWidgetSchedule('weekly-2')).archiveId, mine.id);
+  assert.equal((await storage.getWidgetSchedule('weekly-2')).archives.some(item => item.id === friend.id), false);
+});
+
 test('共享档案开学日期从当前账号档案取得，不读取全局缓存', async () => {
   const { storage } = await createStorage();
   await storage.setStudentId('A');
@@ -271,6 +318,54 @@ test('共享档案开学日期从当前账号档案取得，不读取全局缓�
     courses: [] }]);
   assert.equal(await storage.getSharedArchiveTermStartDate('shared_same'), '2026-09-07');
   assert.equal(await storage.getSharedArchiveTermStartDate('shared_missing'), '');
+});
+
+test('当前我的课表在升级后采用当前课程的学期，不沿用旧档案日期', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setSemester('2026-2027-1');
+  await storage.setCourseArchives([{ id: 'mine', name: '我的课表', isMine: true, semester: '2025-2026-2',
+    termStartDate: '2026-03-02', courses: courses('旧课程') }]);
+  await storage.setCurrentCourses(courses('当前课表'));
+  const widget = await storage.getWidgetSchedule('weekly');
+  assert.equal(widget.semester, '2026-2027-1');
+  assert.match(widget.termStart, /^2026-(08|09)-/);
+  assert.equal(widget.courses[0].courseName, '当前课表');
+});
+
+test('同一账号切换学期后桌面周次只使用所选学期的开学日', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setSettingString('termStartDate_A', '2026-09-07');
+  await storage.setSemester('2026-2027-1');
+  assert.equal((await storage.getWidgetSchedule()).termStart, '2026-09-07');
+  await storage.setSemester('2026-2027-2');
+  const spring = await storage.getWidgetSchedule();
+  assert.equal(spring.semester, '2026-2027-2');
+  assert.match(spring.termStart, /^2027-/);
+  await storage.setAccountTermStartDate('A', '2026-2027-2', '2027-03-01');
+  assert.equal((await storage.getWidgetSchedule()).termStart, '2027-03-01');
+  await storage.setSemester('2026-2027-1');
+  assert.equal((await storage.getWidgetSchedule()).termStart, '2026-09-07');
+});
+
+test('档案激活等待实验课写入键时切号不会覆盖新账号实验记录', async () => {
+  const { storage } = await createStorage();
+  const experiments = name => courses(name).map(course => ({ ...course, isPhysicalExperiment: true }));
+  await storage.setStudentId('B');
+  await storage.setPhysicalExperimentCourses(experiments('B 的实验'));
+  await storage.setStudentId('A');
+  await storage.getPhysicalExperimentCourses();
+  const resolveKey = storage.physicalExperimentKey.bind(storage);
+  let requests = 0;
+  storage.physicalExperimentKey = async id => {
+    if (++requests === 2) await storage.setStudentId('B');
+    return resolveKey(id);
+  };
+  const epoch = storage.getSessionEpoch();
+  const archive = { id: 'mine', name: 'A 的课表', courses: experiments('A 的实验') };
+  assert.equal(await storage.activateCourseArchive(archive, epoch), false);
+  assert.deepEqual(Array.from(await storage.getPhysicalExperimentCourses(), course => course.courseName), ['B 的实验']);
 });
 
 test('电表缓存合并时保留仍未读到的本地电表，更新云端匹配的余额', async () => {
@@ -285,4 +380,129 @@ test('电表缓存合并时保留仍未读到的本地电表，更新云端匹�
   assert.deepEqual(JSON.parse(await storage.getElectricityRoomsCache()), [
     { id: 'shared', remaining: '20' }, { id: 'local' },
   ]);
+});
+
+test('卡片点击入队后切号，旧账号的课表选择不会覆盖新账号', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setCourseArchives([{ id: 'shared_a', name: 'A 的共享课表', isMine: false, semester: '2026-2027-1', courses: [] }]);
+  const clickEpoch = storage.getSessionEpoch();
+  await storage.setStudentId('B');
+  await storage.setCourseArchives([{ id: 'shared_b', name: 'B 的共享课表', isMine: false, semester: '2026-2027-1', courses: [] }]);
+  await storage.setSettingString('widgetScheduleArchive_form1_B', 'shared_b');
+  await storage.setWidgetScheduleArchive('form1', 'mine', clickEpoch);
+  assert.equal(await storage.getSettingString('widgetScheduleArchive_form1_B', ''), 'shared_b');
+});
+
+test('卡片点击消息携带发起账号，执行时核对账号和会话', async () => {
+  const card = await readFile(new URL('../entry/src/main/ets/widget/WidgetCard.ets', import.meta.url), 'utf8');
+  assert.match(card, /params: \{ action: 'selectArchive', archiveId: id, account: this\.cardAccount \}/,
+    '卡片点击没有携带账号');
+  const form = await readFile(new URL('../entry/src/main/ets/entryformability/EntryFormAbility.ets', import.meta.url), 'utf8');
+  assert.match(form, /applyData\(formId, event\?\.action === 'selectArchive' \? event\.archiveId : undefined,/,
+    '没有把卡片消息传给 applyData');
+  assert.match(form, /expectedAccount \|\| AppStorage\.getInstance\(\)\.getCachedStudentId\(\)/,
+    '没有固定点击时账号');
+});
+
+test('卡片课表、选项和账号来自同一次读取，自动刷新不重置旧选择', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  const mine = { id: 'mine', name: '我的课表', semester: '2026-2027-1', courses: [], isMine: true };
+  const friend = { id: 'shared_b', name: 'B 的课表', semester: '2026-2027-1', courses: [], isMine: false };
+  await storage.setCourseArchives([mine, friend]);
+  await storage.setWidgetScheduleArchive('f1', friend.id, epoch, 'A');
+  const before = await storage.getWidgetSchedule('f1');
+  assert.equal(before.account, 'A');
+  assert.equal(before.archiveId, friend.id);
+  await storage.setSettingString('widgetScheduleArchive_f1_A', 'missing');
+  const fallback = await storage.getWidgetSchedule('f1');
+  assert.equal(fallback.archiveId, 'mine');
+  assert.equal(await storage.getSettingString('widgetScheduleArchive_f1_A', ''), 'missing', '自动刷新重写了旧选择');
+});
+
+test('切号进行中拒绝生成混合账号的桌面课表', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setSemester('2026-2027-1');
+  await storage.setCurrentCourses(courses('A 的课程'));
+  let release;
+  storage.profileWriteChain = new Promise(resolve => { release = resolve; });
+  const switchAccount = storage.setStudentId('B');
+  try {
+    const schedule = await storage.getWidgetSchedule('daily-switch');
+    assert.equal(schedule.status, 'switching');
+    assert.equal(schedule.account, '');
+    assert.equal(schedule.courses.length, 0);
+  } finally {
+    release();
+    await switchAccount;
+  }
+});
+
+test('同一学号切换身份清除旧教务密码和令牌', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setToken('undergrad-token');
+  await storage.setPassword('undergrad-password');
+  await storage.setIsGraduate(true);
+  assert.equal(await storage.getToken(), '');
+  assert.equal(await storage.getPassword(), '');
+});
+
+test('升级后桌面卡片沿用本学期旧版准确开学日期', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setSemester('2026-2027-1');
+  await storage.setTermStartDate('2026-09-14');
+  await storage.setCourseArchives([{ id: 'mine', name: '我的课表', isMine: true,
+    semester: '2026-2027-1', termStartDate: '2026-09-07', courses: [] }]);
+  assert.equal((await storage.getWidgetSchedule('weekly')).termStart, '2026-09-14');
+  await storage.setSemester('2026-2027-2');
+  assert.match((await storage.getWidgetSchedule('daily')).termStart, /^2027-/);
+});
+
+test('自动刷新先入队，随后点击切换的档案不会被自动写入覆盖', async () => {
+  const { storage, control } = await createStorage();
+  await storage.setStudentId('A');
+  const sid = 'A';
+  const epoch = storage.getSessionEpoch();
+  const archive = { id: 'shared_friend', name: '朋友的课表', isMine: false, semester: '2026-2027-1', courses: [] };
+  await storage.setCourseArchives([archive]);
+  control.holdCurrentCourses();
+  const hold = storage.setCurrentCourses(courses('我的课程'));
+  while (!control.waiting) await new Promise(resolve => setTimeout(resolve, 1));
+  const refresh = storage.getWidgetSchedule('f1');
+  const click = storage.setWidgetScheduleArchive('f1', archive.id, epoch, sid);
+  control.release();
+  await hold;
+  assert.equal((await refresh).archiveId, 'mine');
+  await click;
+  assert.equal((await storage.getWidgetSchedule('f1')).archiveId, archive.id);
+});
+
+test('点击先入队时，后续自动刷新读取已切换的档案', async () => {
+  const { storage, control } = await createStorage();
+  await storage.setStudentId('A');
+  const epoch = storage.getSessionEpoch();
+  const archive = { id: 'shared_friend', name: '朋友的课表', isMine: false, semester: '2026-2027-1', courses: [] };
+  await storage.setCourseArchives([archive]);
+  control.holdCurrentCourses();
+  const hold = storage.setCurrentCourses(courses('我的课程'));
+  while (!control.waiting) await new Promise(resolve => setTimeout(resolve, 1));
+  let queued;
+  const ready = new Promise(resolve => { queued = resolve; });
+  const enqueue = storage.enqueueCourseWrite.bind(storage);
+  storage.enqueueCourseWrite = task => {
+    const result = enqueue(task);
+    queued();
+    return result;
+  };
+  const click = storage.setWidgetScheduleArchive('f2', archive.id, epoch, 'A');
+  await ready;
+  const refresh = storage.getWidgetSchedule('f2');
+  control.release();
+  await Promise.all([hold, click]);
+  assert.equal((await refresh).archiveId, archive.id);
 });
