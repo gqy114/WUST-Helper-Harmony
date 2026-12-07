@@ -1,3 +1,4 @@
+import { credentialVaultModule } from './helpers/credential-vault.mjs';
 // 认证恢复期间切号：旧请求的令牌/头像不能写到新账号。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,13 +23,14 @@ async function loadStorage() {
   }, { context: ctx });
   const code = await readFile(`${root}/store/AppStorage.ts`, 'utf8');
   const mod = new SourceTextModule(stripTypeScriptTypes(code, { mode: 'transform' }), { context: ctx });
-  await mod.link((name) => name === '@kit.ArkData' ? ark : name === '@kit.AbilityKit' ? ability : course);
+  await mod.link((name) => name === './CredentialVault' ? credentialVaultModule(ctx) : name === '@kit.ArkData' ? ark : name === '@kit.AbilityKit' ? ability : course);
   await mod.evaluate();
   const storage = mod.namespace.AppStorage.getInstance();
   const db = new Map();
   storage.kvStore = {
     get: async (key, fallback) => db.has(key) ? db.get(key) : fallback,
     put: async (key, value) => { db.set(key, value); },
+    delete: async key => { db.delete(key); },
     flush: async () => {},
   };
   return { storage, db };

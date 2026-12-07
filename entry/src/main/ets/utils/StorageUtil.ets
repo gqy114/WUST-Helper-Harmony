@@ -1,8 +1,5 @@
 /**
- * StorageUtil - 登录状态持久化。
- *
- * 使用 UserPreferences 保存 token、用户名和用户 ID，
- * 供启动时判断是否已登录，以及退出登录时清除。
+ * 清理旧版在独立 Preferences 中保存的登录信息。
  */
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
@@ -21,31 +18,6 @@ export class StorageUtil {
     }
   }
 
-  static async saveLoginInfo(token: string, username: string, userId: string): Promise<void> {
-    if (StorageUtil.preferences === null) {
-      return;
-    }
-    await StorageUtil.preferences.put(KEY_TOKEN, token);
-    await StorageUtil.preferences.put(KEY_USERNAME, username);
-    await StorageUtil.preferences.put(KEY_USER_ID, userId);
-    await StorageUtil.preferences.flush();
-    console.info('StorageUtil', 'saveLoginInfo success');
-  }
-
-  static getToken(): string {
-    if (StorageUtil.preferences === null) {
-      return '';
-    }
-    return StorageUtil.preferences.getSync(KEY_TOKEN, '') as string;
-  }
-
-  static getUsername(): string {
-    if (StorageUtil.preferences === null) {
-      return '';
-    }
-    return StorageUtil.preferences.getSync(KEY_USERNAME, '') as string;
-  }
-
   static async clearLoginInfo(): Promise<void> {
     if (StorageUtil.preferences === null) {
       return;
@@ -57,8 +29,4 @@ export class StorageUtil {
     console.info('StorageUtil', 'clearLoginInfo success');
   }
 
-  static isLoggedIn(): boolean {
-    const token = StorageUtil.getToken();
-    return token !== null && token !== undefined && token !== '';
-  }
 }
