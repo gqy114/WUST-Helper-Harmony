@@ -756,7 +756,7 @@ struct MainPage {
 
         // ── Tab 2：课表 ──
         TabContent() {
-          CoursePage()
+          CoursePage({ active: this.currentTab === TabIndex.COURSE })
         }
         .tabBar(this.TabBarBuilder(TabIndex.COURSE))
 

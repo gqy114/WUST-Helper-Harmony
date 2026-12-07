@@ -11,6 +11,49 @@ const source = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 const transform = (code) => stripTypeScriptTypes(code, { mode: 'transform' });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+test('本科课表复用同会话同学期的在途请求，返回后仍可重新拉取', async () => {
+  const context = createContext({ console });
+  const responses = Promise.withResolvers();
+  const calls = [];
+  const http = new SyntheticModule(['HttpRequest'], function () {
+    this.setExport('HttpRequest', {
+      get: async (url, headers) => {
+        calls.push([new URL(url).searchParams.get('term'), headers.Authorization]);
+        await responses.promise;
+        return { data: { code: 200, data: [{ name: '线性代数' }] } };
+      },
+    });
+  }, { context });
+  const code = transform(await source('../entry/src/main/ets/net/CourseApi.ets'));
+  const module = new SourceTextModule(code, { context });
+  await module.link((name) => {
+    if (name === './HttpRequest') return http;
+    const type = name.endsWith('BaseResponse') ? 'BaseResponse' : 'CourseData';
+    return new SyntheticModule([type], function () { this.setExport(type, undefined); }, { context });
+  });
+  await module.evaluate();
+  const api = module.namespace.CourseApi;
+  const prefetch = api.getCourseTable('2026-2027-1', 'token-A');
+  const manual = api.getCourseTable('2026-2027-1', 'token-A');
+  const otherAccount = api.getCourseTable('2026-2027-1', 'token-B');
+  const otherTerm = api.getCourseTable('2026-2027-2', 'token-A');
+  assert.deepEqual(calls, [
+    ['2026-2027-1', 'Bearer token-A'],
+    ['2026-2027-1', 'Bearer token-B'],
+    ['2026-2027-2', 'Bearer token-A'],
+  ]);
+
+  responses.resolve();
+  const [prefetched, refreshed] = await Promise.all([prefetch, manual, otherAccount, otherTerm]);
+  prefetched.data[0].courseName = '修改过的课程';
+  prefetched.data.push({ courseName: '本地实验' });
+  assert.equal(refreshed.data.length, 1);
+  assert.equal(refreshed.data[0].courseName, '线性代数');
+
+  await api.getCourseTable('2026-2027-1', 'token-A');
+  assert.equal(calls.length, 4);
+});
+
 /**
  * scenario:
  *  - 'switch-during-request'：请求返回前切号（版本号变化）
