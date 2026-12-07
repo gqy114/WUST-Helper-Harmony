@@ -65,11 +65,14 @@ const toolList: CardItem[] = [
   { title: "校园黄页", desc: "号码通讯录", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.ic_yellow_page'), route: "pages/campus/YellowPagesPage" },
   { title: "查电费", desc: "寝室剩余电量", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.electricity_bill'), route: "pages/main/ElectricityPage" },
   { title: "第二课堂", desc: "素质发展学分", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.second_classroom'), route: "pages/main/SecondClassroomPage" },
+  { title: '校园 WiFi', desc: '连接与状态', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_campus_network'), route: 'pages/campus/CampusWifiPage' },
+  { title: '学生评价', desc: '学期教学评价', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_teaching_evaluation'), route: 'pages/campus/TeachingEvaluationPage' },
+  { title: '洗衣机', desc: '按楼栋查询洗衣机', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_laundry'), route: 'pages/campus/LaundryPage' },
   { title: "饮水机", desc: "扫码取水与结算", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.water_dispenser'), route: "pages/main/WaterDispenserPage" }
 ]
 
 /** 新安装默认显示的工具。饮水机仍保留在工具管理中，但不再默认占用首页位置。 */
-const defaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '查电费', '第二课堂'];
+const defaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '查电费', '第二课堂', '校园 WiFi', '学生评价', '洗衣机'];
 const legacyDefaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '饮水机', '查电费'];
 
 //校园墙单独通栏对象
@@ -87,7 +90,8 @@ const campusCommunityList: CardItem[] = [
   { title: '失物招领', desc: '找回丢失物品', bgColor: '#E7F8E9', titleColor: '#27865D', icon: $r('app.media.campus_found'), route: 'pages/campus/CampusLostPage' },
   { title: '竞赛组队', desc: '找队友找队伍', bgColor: '#E4F3FF', titleColor: '#2478B5', icon: $r('app.media.campus_match'), route: 'pages/campus/CampusMatchPage' },
   { title: '求助', desc: '提问并采纳答案', bgColor: '#FFF0D9', titleColor: '#B56A12', icon: $r('app.media.campus_help'), route: 'pages/campus/CampusHelpPage' },
-  { title: '二手书', desc: '闲置书籍买卖', bgColor: '#FFF8D8', titleColor: '#857A25', icon: $r('app.media.second_hand_book'), route: 'pages/campus/SecondHandBookPage' }
+  { title: '二手书', desc: '闲置书籍买卖', bgColor: '#FFF8D8', titleColor: '#857A25', icon: $r('app.media.second_hand_book'), route: 'pages/campus/SecondHandBookPage' },
+  { title: '社团门户', desc: '查找社团和小组', bgColor: '#F0E8FA', titleColor: '#704696', icon: $r('app.media.ic_campus_club_pennant'), route: 'pages/campus/ClubPortalPage' }
 ]
 
 
