@@ -11,8 +11,7 @@ import { ScheduleSettings, DEFAULT_SETTINGS, CourseArchive, CourseData } from '.
 import { CredentialVault } from './CredentialVault';
 
 const PASSWORD_KEYS: string[] = ['password', 'physicalExperimentPassword'];
-const SESSION_KEYS: string[] = ['password', 'physicalExperimentPassword', 'token',
-  'appAuthAccessToken', 'appAuthRefreshToken'];
+const SESSION_TOKEN_KEYS: string[] = ['token', 'appAuthAccessToken', 'appAuthRefreshToken'];
 const STORE_NAME = 'wusthelper_prefs';
 
 interface ElectricityCacheRoom { id: string; }
@@ -92,7 +91,8 @@ export class AppStorage {
       await this.kvStore?.flush();
     }
     if (!loggedIn && foundLegacyPassword) {
-      for (const key of SESSION_KEYS) await this.putStr(key, '');
+      for (const key of SESSION_TOKEN_KEYS) await this.putStr(key, '');
+      for (const key of PASSWORD_KEYS) await this.putStr(key, '');
       await this.putStr('studentId', '');
     }
   }
@@ -354,7 +354,8 @@ export class AppStorage {
     await this.putBool('isLogin', v);
     if (previous !== v) this.onElectricityRoomsChanged?.();
   }
-  async clearSavedSession(expectedEpoch: number = this.sessionEpoch, expectedStudentId: string = ''): Promise<boolean> {
+  async clearSavedSession(expectedEpoch: number = this.sessionEpoch, expectedStudentId: string = '',
+    clearExtraCredentials?: () => Promise<void>): Promise<boolean> {
     if (!this.isSessionCurrent(expectedEpoch)) return false;
     if (expectedStudentId) {
       const sid = await this.getStudentId();
@@ -366,6 +367,10 @@ export class AppStorage {
     this.bumpSessionEpoch();
     const clear = async (): Promise<void> => {
       await this.profileWriteChain;
+      // Keep the account available for retry if secure storage cannot delete a secret.
+      for (const key of SESSION_TOKEN_KEYS) await this.putStr(key, '');
+      await clearExtraCredentials?.();
+      for (const key of PASSWORD_KEYS) await this.putStr(key, '');
       await this.putBool('isLogin', false);
       await this.putStr('studentId', '');
       await this.putStr('login_msg', '');
@@ -373,7 +378,6 @@ export class AppStorage {
       await this.putNum('token_last_use_time', 0);
       await this.putNum('appAuthExpiresAt', 0);
       await this.putNum('appAuthRefreshExpiresAt', 0);
-      for (const key of SESSION_KEYS) await this.putStr(key, '');
       await this.resetCourseCache();
     };
     const run = this.accountWriteChain.then(clear, clear);

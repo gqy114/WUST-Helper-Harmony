@@ -310,6 +310,27 @@ test('已登录用户升级迁移明文密码，退出后清除全部凭据并�
   assert.equal(await storage.setTeachingSessionIfCurrent(epoch, 'A', 'late', ''), false);
 });
 
+test('安全令牌删除失败时旧会话不可用，保留账号以便重试退出', async () => {
+  const { storage } = await createStorage();
+  await storage.setStudentId('A');
+  await storage.setIsLogin(true);
+  await storage.setPassword('saved-password');
+  const epoch = storage.getSessionEpoch();
+  await storage.setTeachingSessionIfCurrent(epoch, 'A', 'token-A', '');
+  await storage.setAppAuthTokensIfSession(epoch, 'A', 'access-A', 'refresh-A', 100, 200);
+  await assert.rejects(storage.clearSavedSession(epoch, '', async () => {
+    throw new Error('secure storage unavailable');
+  }), /secure storage unavailable/);
+  assert.equal(await storage.getStudentId(), 'A');
+  assert.deepEqual(await Promise.all([
+    storage.getToken(), storage.getAppAuthAccessToken(), storage.getAppAuthRefreshToken(),
+  ]), ['', '', '']);
+  assert.equal(await storage.setTeachingSessionIfCurrent(epoch, 'A', 'late', ''), false);
+  assert.equal(await storage.clearSavedSession(), true);
+  assert.equal(await storage.getStudentId(), '');
+  assert.equal(await storage.getPassword(), '');
+});
+
 test('旧版退出后遗留的密码不会恢复为新版本会话', async () => {
   const { storage, store } = await createStorage([
     ['studentId', JSON.stringify('A')], ['isLogin', false],

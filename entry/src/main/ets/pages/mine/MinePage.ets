@@ -20,6 +20,7 @@ import { StorageUtil } from '../../utils/StorageUtil';
 import { UserApi } from '../../net/UserApi';
 import { ApiService, CookieManager } from '../../net/ApiService';
 import { CourseStore } from '../../store/CourseStore';
+import { clearSchoolOtp } from '../../net/SchoolOtpStore';
 import { UserStore } from '../../store/UserStore';
 import { UserInfo } from '../../model/UserInfoModel';
 import { HttpRequest } from '../../net/HttpRequest';
@@ -277,8 +278,14 @@ struct MinePage {
 
   private async clearLoginState(): Promise<void> {
     const s = PreferenceStorage.getInstance();
-    if (!await s.clearSavedSession()) throw new Error('登录状态已变更，请重试');
-    CookieManager.clear();
+    const epoch = s.getSessionEpoch();
+    const studentId = (await s.getStudentId()).trim();
+    const isGraduate = await s.getIsGraduate();
+    const cleared = await s.clearSavedSession(epoch, '', async () => {
+      CookieManager.clear();
+      if (studentId && !isGraduate) await clearSchoolOtp(studentId);
+    });
+    if (!cleared) throw new Error('登录状态已变更，请重试');
     CourseStore.getInstance().setCourses([]);
     await StorageUtil.clearLoginInfo();
   }
