@@ -12,6 +12,8 @@ import netConnection from '@ohos.net.connection';
 import { AppStorage } from '../../store/AppStorage';
 import { CourseStore } from '../../store/CourseStore';
 import { ApiService } from '../../net/ApiService';
+import { HomeContentApi } from '../../net/HomeContentApi';
+import type { HomeNotice } from '../../net/HomeContentApi';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
 import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
@@ -149,6 +151,11 @@ struct LoginPage {
   @State private schoolVerification: SchoolVerificationPrompt | undefined = undefined;
   @State private schoolCode: string = '';
   private challengeValues: Record<string, string> = {};
+  @State private loginNotices: HomeNotice[] = [];
+  @State private noticeOpen: boolean = false;
+  @State private noticeIndex: number = 0;
+  private noticeRequest: number = 0;
+  private noticeAutoAllowed: boolean = true;
   private answerSchoolVerification?: (answer: SchoolVerificationAnswer) => void;
   private cancelDeviceLogin?: () => void;
   private verifyState: string = '';
@@ -184,9 +191,14 @@ struct LoginPage {
     console.info(TAG, 'onPageShow');
     this.initDialogs();
     this.restoreCredentials();
+    this.loadLoginNotices();
   }
 
   onBackPress(): boolean {
+    if (this.noticeOpen) {
+      this.noticeOpen = false;
+      return true;
+    }
     if (this.cancelDeviceLogin) {
       this.cancelDeviceLogin();
       return true;
@@ -200,12 +212,45 @@ struct LoginPage {
 
   onPageHide(): void {
     this.clearTimers();
+    this.noticeRequest++;
+    this.noticeOpen = false;
   }
 
   aboutToDisappear(): void {
     this.clearTimers();
     this.isPageAlive = false;
+    this.noticeRequest++;
     this.cancelDeviceLogin?.();
+  }
+
+  private async loadLoginNotices(): Promise<void> {
+    const request = ++this.noticeRequest;
+    try {
+      const notices = await HomeContentApi.preLoginNotices();
+      if (!this.isPageAlive || this.noticeRequest !== request || this.noticeOpen) return;
+      this.loginNotices = notices;
+      if (notices.length && this.noticeAutoAllowed && !this.isLoggingIn && !this.showTwoVerifyPanel &&
+        !this.schoolVerification && !this.isShowErrorDialog && !this.isShowLoadingDialog) this.openLoginNotices();
+    } catch {
+      // An unavailable bulletin must not prevent access to the login form.
+    }
+  }
+
+  private openLoginNotices(): void {
+    if (this.isLoggingIn || this.schoolVerification || this.showTwoVerifyPanel || this.isShowErrorDialog) return;
+    this.noticeIndex = 0;
+    this.noticeAutoAllowed = false;
+    this.noticeOpen = true;
+  }
+
+  private nextLoginNotice(): void {
+    if (this.noticeIndex + 1 < this.loginNotices.length) this.noticeIndex++;
+    else this.noticeOpen = false;
+  }
+
+  private noticeHeadline(): string {
+    return this.loginNotices.map((notice: HomeNotice) =>
+      ('【' + notice.title + '】' + notice.content).replace(/\s+/g, ' ')).join('   ·   ');
   }
   // ══════════ 恢复凭据 & 检查协议 ══════════
 
@@ -230,6 +275,7 @@ struct LoginPage {
   // ══════════ 登录按钮点击 ══════════
 
   private onLoginClick(): void {
+    this.noticeAutoAllowed = false;
     console.info(TAG, 'onLoginClick entered');
     const sid = this.studentId.trim();
     const pwd = this.password;
@@ -835,12 +881,50 @@ private async fetchUserInfo(_sid: string): Promise<void> {
     }.width('100%').height('100%')
   }
 
+  @Builder
+  private loginNoticeBanner() {
+    Row({ space: 8 }) {
+      Image($r('app.media.bell')).width(17).height(17).objectFit(ImageFit.Contain)
+      Marquee({ start: !this.noticeOpen, step: 2, loop: -1, src: this.noticeHeadline() })
+        .fontColor('#137354').fontSize(14).layoutWeight(1)
+      Text('查看 ›').fontSize(14).fontColor('#137354')
+    }.width('92%').height(44).padding({ left: 12, right: 12 })
+      .margin({ top: 12 }).borderRadius(14).backgroundColor('#E5F6EE')
+      .accessibilityText('登录公告，查看详情')
+      .onClick(() => this.openLoginNotices())
+  }
+
+  @Builder
+  private loginNoticeDialog() {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#88000000').onClick(() => {})
+      Column({ space: 12 }) {
+        Text(this.loginNotices[this.noticeIndex].title).fontSize(20).fontWeight(FontWeight.Bold).width('100%')
+        if (this.loginNotices.length > 1) {
+          Text(`${this.noticeIndex + 1} / ${this.loginNotices.length}`).fontSize(13).width('100%')
+        }
+        Scroll() {
+          Text(this.loginNotices[this.noticeIndex].content).fontSize(16).lineHeight(26)
+            .textAlign(TextAlign.Start).width('100%').height('auto')
+        }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+        Divider()
+        Button(this.noticeIndex + 1 < this.loginNotices.length ? '下一条' : '我知道了',
+          { type: ButtonType.Normal }).width('100%').height(44).backgroundColor(Color.Transparent)
+          .fontColor('#137354').fontSize(16).onClick(() => this.nextLoginNotice())
+      }.width('90%').height('49%').padding({ left: 20, right: 20, top: 22, bottom: 10 })
+        .borderRadius(18).backgroundColor($r('sys.color.ohos_id_color_background'))
+    }.width('100%').height('100%').zIndex(30)
+  }
+
   build() {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(Color.White)
 
       Scroll() {
         Column() {
+          if (this.loginNotices.length > 0) {
+            this.loginNoticeBanner()
+          }
           // ── Logo + 标题 ──
           Row() {
             Image($r('app.media.logo')).width(60).height(60).borderRadius(8).objectFit(ImageFit.Contain)
@@ -876,12 +960,14 @@ private async fetchUserInfo(_sid: string): Promise<void> {
           // ── 输入区 ──
           Column() {
             TextInput({ text: this.studentId, placeholder: '学号' })
+              .onFocus(() => { this.noticeAutoAllowed = false; })
               .enableAutoFill(true)
               .fontSize(16).height(48).backgroundColor('#f5f5f5').borderRadius(8)
               .onChange((v: string) => { this.studentId = v; })
 
             Row() {
               TextInput({ text: this.password, placeholder: '教务处密码' })
+                .onFocus(() => { this.noticeAutoAllowed = false; })
                 .enableAutoFill(true)
                 .fontSize(16).height(48)
                 .type(this.isPasswordVisible ? InputType.Normal : InputType.Password)
@@ -956,6 +1042,9 @@ private async fetchUserInfo(_sid: string): Promise<void> {
           content: this.errorContent,
           onClose: () => { this.isShowErrorDialog = false; }
         })
+      }
+      if (this.noticeOpen && this.loginNotices.length > 0) {
+        this.loginNoticeDialog()
       }
     }.width('100%').height('100%')
   }
