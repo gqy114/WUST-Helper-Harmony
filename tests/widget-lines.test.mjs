@@ -73,13 +73,17 @@ test('周课表网格保留完整周次、周日、晚课和同节次不同课�
   const courses = makeCourses(7);
   courses[6].startPeriod = 10;
   courses[6].endPeriod = 12;
-  courses.push({ ...courses[6], courseName: '同时间课程', color: undefined });
+  courses.push({ ...courses[6], courseName: '同时间课程', color: undefined,
+    teacher: '实验老师', weekRanges: '3-12', isPhysicalExperiment: true });
   courses.push({ ...courses[6], courseName: '非本周课程', weekRanges: '1-2' });
   const grid = JSON.parse(WidgetData.courseSnapshot(courses, 10, 'weekly', '#1ec98d').weeklyCourses);
   assert.equal(grid.length, 8);
   assert.deepEqual(grid.slice(-2).map(({ day, start, end, lane, lanes }) => [day, start, end, lane, lanes]),
     [[7, 10, 12, 0, 2], [7, 10, 12, 1, 2]]);
   assert.match(grid.at(-1).color, /^#[0-9a-f]{6}$/i);
+  const { teacher, weekRanges, isPhysicalExperiment } = grid.at(-1);
+  assert.deepEqual({ teacher, weekRanges, isPhysicalExperiment },
+    { teacher: '实验老师', weekRanges: '3-12', isPhysicalExperiment: true });
 });
 
 test('五门课程：显示三门 + 还有两门提示', async () => {

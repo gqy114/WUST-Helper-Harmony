@@ -154,7 +154,8 @@ struct WidgetCard {
           WeeklyWidgetCarousel({
             pagesJson: this.weeklyPages, currentWeek: this.weeklyCurrentWeek,
             title: this.title, courses: this.weeklyCourses, campus: this.campus, subtitle: this.subtitle,
-            textColor: this.textColor, subColor: this.subColor
+            textColor: this.textColor, subColor: this.subColor, contentPadding: 8,
+            onOpen: () => this.openApp()
           })
             .layoutWeight(1)
         } else if (this.mode === 'daily') {
@@ -180,7 +181,7 @@ struct WidgetCard {
       }
       .width('100%')
       .height('100%')
-      .padding(this.mode === 'countdown' ? 0 : (this.mode === 'quick' ? 10 : 8))
+      .padding(this.mode === 'countdown' || this.mode === 'weekly' ? 0 : (this.mode === 'quick' ? 10 : 8))
       .justifyContent(FlexAlign.Center)
     }
     .width('100%')
@@ -188,13 +189,11 @@ struct WidgetCard {
     .borderRadius(16)
     .clip(true)
     .onClick(() => {
-      postCardAction(this, {
-        action: 'router',
-        abilityName: 'EntryAbility',
-        params: {
-          message: 'open'
-        }
-      });
+      if (this.mode !== 'weekly') this.openApp();
     })
+  }
+
+  private openApp(): void {
+    postCardAction(this, { action: 'router', abilityName: 'EntryAbility', params: { message: 'open' } });
   }
 }
