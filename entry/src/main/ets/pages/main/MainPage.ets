@@ -259,34 +259,36 @@ struct MainPage {
         const sinceHelp = await this.readCommunitySeen(account, 'help');
         const sinceBook = await this.readCommunitySeen(account, 'book');
         const result = await CampusWallApi.badges(sinceWall, sinceLost, sinceTeam, sinceHelp, sinceBook);
-        if (!await this.isCommunityAccountCurrent(account, epoch)) return;
-        const sinceMap: Map<string, number> = new Map();
-        sinceMap.set('wall', sinceWall);
-        sinceMap.set('lost', sinceLost);
-        sinceMap.set('team', sinceTeam);
-        sinceMap.set('help', sinceHelp);
-        sinceMap.set('book', sinceBook);
-        const countMap: Map<string, number> = new Map();
-        countMap.set('wall', result.wall);
-        countMap.set('lost', result.lost);
-        countMap.set('team', result.team);
-        countMap.set('help', result.help);
-        countMap.set('book', result.book);
-        for (const key of ['wall', 'lost', 'team', 'help', 'book']) {
-          if ((this.communitySeenRevision.get(key) ?? 0) !== (revisionMap.get(key) ?? 0)) continue;
-          const since = sinceMap.get(key) ?? 0;
-          this.communityCheckedAt.set(key, result.checkedAt);
-          // 首次成功取数时，用服务端时间建立账号自己的已读基线。
-          if (since <= 0) await storage.setSettingNumber(this.communitySeenKey(account, key), result.checkedAt);
-          // 等待落盘期间用户可能打开板块，必须再校验一次代次。
-          if ((this.communitySeenRevision.get(key) ?? 0) !== (revisionMap.get(key) ?? 0)) continue;
-          this.setCommunityUnread(key, since > 0 ? (countMap.get(key) ?? 0) : 0);
+        if (result) {
+          if (!await this.isCommunityAccountCurrent(account, epoch)) return;
+          const sinceMap: Map<string, number> = new Map();
+          sinceMap.set('wall', sinceWall);
+          sinceMap.set('lost', sinceLost);
+          sinceMap.set('team', sinceTeam);
+          sinceMap.set('help', sinceHelp);
+          sinceMap.set('book', sinceBook);
+          const countMap: Map<string, number> = new Map();
+          countMap.set('wall', result.wall);
+          countMap.set('lost', result.lost);
+          countMap.set('team', result.team);
+          countMap.set('help', result.help);
+          countMap.set('book', result.book);
+          for (const key of ['wall', 'lost', 'team', 'help', 'book']) {
+            if ((this.communitySeenRevision.get(key) ?? 0) !== (revisionMap.get(key) ?? 0)) continue;
+            const since = sinceMap.get(key) ?? 0;
+            this.communityCheckedAt.set(key, result.checkedAt);
+            // 首次成功取数时，用服务端时间建立账号自己的已读基线。
+            if (since <= 0) await storage.setSettingNumber(this.communitySeenKey(account, key), result.checkedAt);
+            // 等待落盘期间用户可能打开板块，必须再校验一次代次。
+            if ((this.communitySeenRevision.get(key) ?? 0) !== (revisionMap.get(key) ?? 0)) continue;
+            this.setCommunityUnread(key, since > 0 ? (countMap.get(key) ?? 0) : 0);
+          }
+          if (this.communityMessageRevision === messageRevision) {
+            this.communityMessageUnread = result.messages;
+          }
+          this.communityMessagesPolledAt = now;
+          return;
         }
-        if (this.communityMessageRevision === messageRevision) {
-          this.communityMessageUnread = result.messages;
-        }
-        this.communityMessagesPolledAt = now;
-        return;
       } catch (error) {
         // 新接口尚未部署时回退到旧的分板块接口。
         console.warn(TAG, 'community badges aggregate unavailable, fallback');
