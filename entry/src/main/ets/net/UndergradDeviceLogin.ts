@@ -125,6 +125,7 @@ interface CampusRequest {
 }
 
 interface CampusResponse {
+  code?: number;
   status_code?: number;
   agent_id?: number;
   headers?: Record<string, string[]>;
@@ -173,6 +174,11 @@ function schoolHeaders(source: Record<string, string[]>): Record<string, string>
   }
   headers['Accept-Encoding'] = 'identity';
   return headers;
+}
+
+function formatNetworkError(error: Object | undefined, fallback: string): string {
+  const code = (error as BusinessError)?.code;
+  return typeof code === 'number' && Number.isSafeInteger(code) ? `[${code}] ${fallback}` : fallback;
 }
 
 /** 转发后端要求手机访问的学校请求，原样返回状态码、响应头和响应体。 */
@@ -249,7 +255,7 @@ async function relaySchoolRequest(request: RelayRequest, policy: RelayPolicy = D
     };
   } catch (error) {
     if (tooLarge) return { kind: 'response', id, error: '响应体过大' };
-    return { kind: 'response', id, error: `手机无法访问学校：${(error as Error).message ?? '网络错误'}` };
+    return { kind: 'response', id, error: `手机无法访问学校：${formatNetworkError(error as Object, '网络错误')}` };
   } finally {
     client.close();
   }
@@ -261,13 +267,17 @@ class LoginSchoolRelay {
   private academicAgent?: number;
   private excludedAgents: number[] = [];
 
-  constructor(private readonly policy: RelayPolicy = DEFAULT_RELAY_POLICY) {}
+  readonly raw: boolean;
+
+  constructor(private readonly policy: RelayPolicy = DEFAULT_RELAY_POLICY) {
+    this.raw = policy.supportsRaw();
+  }
 
   async forward(request: RelayRequest): Promise<RelayResponse> {
     const target = request.url ?? '';
     const parsed = this.policy.allowed(target);
     if (!parsed) return { kind: 'response', id: request.id ?? 0, error: '学校地址不受信任，已拒绝转发' };
-    const legacy = !this.policy.supportsRaw();
+    const legacy = !this.raw;
     const auth = parsed.hostname === 'auth.wust.edu.cn';
     if (legacy && auth && parsed.pathname === '/lyuapServer/login') {
       const service = parsed.searchParams.get('service') ?? '';
@@ -275,9 +285,18 @@ class LoginSchoolRelay {
         this.academicExchange = true;
       }
     }
-    const academic = this.policy.campus(parsed.hostname) || (legacy && auth && this.academicExchange);
-    const response = academic ? await this.forwardAcademic(request, parsed) : await relaySchoolRequest(request, this.policy);
-    console.info(TAG, `relay=${academic ? 'campus' : 'device'} status=${response.status_code ?? 0}`);
+    // raw-v1 的校园网代理回退由后端发起，手机收到后直接请求学校。
+    const academic = legacy && (this.policy.campus(parsed.hostname) || (auth && this.academicExchange));
+    const response = academic
+      ? await this.forwardAcademic(request, parsed)
+      : await relaySchoolRequest(request, this.policy);
+    const mode = legacy ? 'legacy' : 'raw-v1';
+    const route = academic ? 'campus' : 'device';
+    if (response.error) {
+      console.warn(TAG, `mode=${mode} relay=${route} request failed: ${response.error}`);
+    } else {
+      console.info(TAG, `mode=${mode} relay=${route} status=${response.status_code ?? 0}`);
+    }
     return response;
   }
 
@@ -289,6 +308,7 @@ class LoginSchoolRelay {
       return { kind: 'response', id, error: '请求体过大' };
     }
     const client = http.createHttp();
+    let lastError = '校园网代理暂不可用，请稍后重试';
     try {
       for (let attempt = 0; attempt < 4; attempt++) {
         const payload: CampusRequest = {
@@ -300,17 +320,25 @@ class LoginSchoolRelay {
           method: http.RequestMethod.POST,
           header: { 'Content-Type': 'application/json', 'X-Wust-Proxy-Json': 'true', Platform: 'harmony' },
           extraData: JSON.stringify(payload), expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 15000, readTimeout: 35000, usingProxy: false, maxRedirects: 0,
-          maxLimit: 15 * 1024 * 1024
+          connectTimeout: 15000, readTimeout: 35000,
+          usingProxy: false, maxRedirects: 0, maxLimit: 15 * 1024 * 1024
         });
-        if (result.responseCode !== 200 || typeof result.result !== 'string') break;
+        if (result.responseCode !== 200 || typeof result.result !== 'string') {
+          lastError = `校园网代理返回 HTTP ${result.responseCode}`;
+          break;
+        }
         const reply = JSON.parse(result.result) as CampusResponse;
         const status = reply.status_code ?? 0;
         const agent = reply.agent_id ?? 0;
         if (!Number.isSafeInteger(agent) || agent <= 0 || status < 100 || status > 599 ||
-          (reply.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) break;
+          (reply.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) {
+          if (typeof reply.code === 'number' && Number.isSafeInteger(reply.code) && reply.code !== 200) {
+            lastError = `校园网代理返回业务码 ${reply.code}`;
+          }
+          break;
+        }
         this.academicAgent = agent;
-        if (!this.policy.supportsRaw() && method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
+        if (method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
           if (status === 404 && target.pathname === '/authserver/login') {
             this.excludedAgents.push(agent);
             this.academicAgent = undefined;
@@ -324,12 +352,12 @@ class LoginSchoolRelay {
         }
         return { kind: 'response', id, status_code: status, headers: reply.headers, body_base64: reply.body_base64 };
       }
-    } catch {
-      console.warn(TAG, 'campus request failed');
+    } catch (error) {
+      lastError = `校园网代理连接失败：${formatNetworkError(error as Object, '网络错误')}`;
     } finally {
       client.destroy();
     }
-    return { kind: 'response', id, error: '校园网代理暂不可用，请稍后重试' };
+    return { kind: 'response', id, error: lastError };
   }
 }
 
@@ -452,6 +480,7 @@ export class UndergradDeviceLogin {
           if (closed || settled) return;
           if (payload.kind === 'request') {
             const response = await schoolRelay.forward(payload);
+            if (settled || closed) return;
             await sendJson(JSON.stringify(response as RelayResponse));
             return;
           }
@@ -526,7 +555,7 @@ export class UndergradDeviceLogin {
         if (settled) return Promise.resolve(true);
         schoolRelay = new LoginSchoolRelay(policy);
         return socket.connect(DEVICE_LOGIN_WS, { proxy: 'no-proxy', header: {
-          Platform: 'harmony', 'X-Wust-Login-Capabilities': policy.supportsRaw()
+          Platform: 'harmony', 'X-Wust-Login-Capabilities': schoolRelay.raw
             ? (interaction ? 'mfa-v2,raw-v1,challenge-v1' : 'mfa-v2,raw-v1') : 'mfa-v2'
         } });
       }).then((connected: boolean): void => {

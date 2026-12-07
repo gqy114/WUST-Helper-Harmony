@@ -108,19 +108,30 @@ export class RelayPolicyService {
     try {
       const response = await client.request(CONFIG_URL, {
         method: http.RequestMethod.GET, header: { Platform: 'harmony' }, expectDataType: http.HttpDataType.STRING,
-        connectTimeout: 2000, readTimeout: 2000, maxRedirects: 0, usingProxy: false, maxLimit: 128 * 1024
+        connectTimeout: 4000, readTimeout: 4000, maxRedirects: 0, usingProxy: false, maxLimit: 128 * 1024
       });
-      if (response.responseCode !== 200 || typeof response.result !== 'string') return RelayPolicyService.policy;
+      if (response.responseCode !== 200 || typeof response.result !== 'string') {
+        console.warn('RelayPolicy', `config unavailable status=${response.responseCode}`);
+        return RelayPolicyService.policy;
+      }
       const config = JSON.parse(response.result) as ConfigResponse;
-      if ((config.code !== 0 && config.code !== '0' && config.code !== 200) || !config.data) return RelayPolicyService.policy;
+      if ((config.code !== 0 && config.code !== '0' && config.code !== 200) || !config.data) {
+        console.warn('RelayPolicy', 'config response missing policy');
+        return RelayPolicyService.policy;
+      }
       const policy = await verifyRelayPolicy(config.data);
-      if (policy && policy.issuedAt >= RelayPolicyService.policy.issuedAt) {
+      if (!policy) {
+        console.warn('RelayPolicy', 'config policy verification failed; using fallback policy');
+        return RelayPolicyService.policy;
+      }
+      if (policy.issuedAt >= RelayPolicyService.policy.issuedAt) {
         RelayPolicyService.policy = policy;
         const stored: SignedPolicy = { relayPolicy: config.data.relayPolicy, relayPolicySig: config.data.relayPolicySig };
         await storage.setSettingString(CACHE_KEY, JSON.stringify(stored));
       }
     } catch {
       // 配置服务不可用时继续使用未过期的已验签策略或内置域名。
+      console.warn('RelayPolicy', 'config fetch or cache write failed');
     } finally {
       client.destroy();
     }

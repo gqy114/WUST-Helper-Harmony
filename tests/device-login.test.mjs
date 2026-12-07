@@ -125,8 +125,8 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
 async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
   decrypt = () => assert.fail('unexpected decrypt'), encrypt = async () => new Uint8Array(16),
   generateOtp = () => assert.fail('unexpected OTP request'), campusHttp = {},
-  otpStore = { loadSchoolOtp: async () => '', saveSchoolOtp: async () => {} }, raw = false) {
-  const context = createContext({ console, setTimeout, clearTimeout });
+  otpStore = { loadSchoolOtp: async () => '', saveSchoolOtp: async () => {} }, raw = false, logger = console) {
+  const context = createContext({ console: logger, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
   const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest, LoginSchoolRelay };', { mode: 'transform' });
   const module = new SourceTextModule(code, { context });
@@ -493,4 +493,60 @@ test('设备代理把 302、Location 和多个 Cookie 原样交给后端', async
   assert.deepEqual(Array.from(result.headers.location), ['/next']);
   assert.deepEqual(Array.from(result.headers['set-cookie']), ['a=1', 'b=2']);
   assert.deepEqual(calls, [false]);
+});
+
+test('raw-v1 教务请求直接由设备转发，保留跳转和脱敏网络错误', async () => {
+  const logged = [];
+  const logger = { info: (...args) => logged.push(args.join(' ')), warn: (...args) => logged.push(args.join(' ')) };
+  const targets = [];
+  const remote = {
+    Request: class {
+      constructor(target) { this.target = target; }
+    },
+    createSession: () => ({
+      async fetch(request) {
+        targets.push(request.target);
+        if (targets.length === 2) {
+          throw { code: 1007900028, message: 'connect timeout: ' + request.target };
+        }
+        return { statusCode: 302, headers: { location: ['/jsxsd/framework/xsMain.jsp'] } };
+      },
+      close() {},
+    }),
+  };
+  const campusHttp = { createHttp: () => assert.fail('raw-v1 must not call the campus proxy again') };
+  const Relay = await loadDeviceLogin({}, remote, 'campus', undefined, undefined, undefined,
+    campusHttp, undefined, true, logger);
+  const relay = new Relay();
+  const url = 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp?ticket=ST-private';
+  const request = { id: 1, kind: 'request', url };
+  const redirected = await relay.forward(request);
+  assert.equal(redirected.status_code, 302);
+  assert.equal(redirected.headers.location[0], '/jsxsd/framework/xsMain.jsp');
+  assert.equal((await relay.forward(request)).error, '手机无法访问学校：[1007900028] 网络错误');
+  assert.deepEqual(targets, [url, url]);
+  assert.match(logged.join(' '), /1007900028/);
+  assert.doesNotMatch(logged.join(' '), /ST-private|connect timeout/);
+});
+
+test('旧版教务代理失败时保留业务错误码，且不会重复提交 POST', async () => {
+  let count = 0;
+  const campusHttp = {
+    RequestMethod: { POST: 'POST' },
+    HttpDataType: { STRING: 'string' },
+    createHttp: () => ({
+      destroy() {},
+      async request() {
+        count++;
+        return { responseCode: 200, result: JSON.stringify({ code: 502, message: 'ST-private' }) };
+      },
+    }),
+  };
+  const remote = { createSession: () => assert.fail('legacy proxy failure must not repeat the POST') };
+  const Relay = await loadDeviceLogin({}, remote, 'campus', undefined, undefined, undefined, campusHttp);
+  const result = await new Relay().forward({
+    id: 1, kind: 'request', url: 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp', method: 'POST',
+  });
+  assert.equal(count, 1);
+  assert.equal(result.error, '校园网代理返回业务码 502');
 });
