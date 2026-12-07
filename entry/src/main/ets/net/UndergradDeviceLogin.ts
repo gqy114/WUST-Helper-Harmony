@@ -125,6 +125,9 @@ interface CampusRequest {
 }
 
 interface CampusResponse {
+  code?: number;
+  message?: string;
+  msg?: string;
   status_code?: number;
   agent_id?: number;
   headers?: Record<string, string[]>;
@@ -173,6 +176,16 @@ function schoolHeaders(source: Record<string, string[]>): Record<string, string>
   }
   headers['Accept-Encoding'] = 'identity';
   return headers;
+}
+
+function formatNetworkError(error: Object | undefined, fallback: string): string {
+  const biz = error as BusinessError;
+  const code = biz?.code;
+  const message = (error as Error)?.message ?? '';
+  if (code !== undefined && code !== null && `${code}`.length > 0) {
+    return message ? `[${code}] ${message}` : `[${code}] ${fallback}`;
+  }
+  return message || fallback;
 }
 
 /** 转发后端要求手机访问的学校请求，原样返回状态码、响应头和响应体。 */
@@ -249,7 +262,7 @@ async function relaySchoolRequest(request: RelayRequest, policy: RelayPolicy = D
     };
   } catch (error) {
     if (tooLarge) return { kind: 'response', id, error: '响应体过大' };
-    return { kind: 'response', id, error: `手机无法访问学校：${(error as Error).message ?? '网络错误'}` };
+    return { kind: 'response', id, error: `手机无法访问学校：${formatNetworkError(error as Object, '网络错误')}` };
   } finally {
     client.close();
   }
@@ -276,12 +289,28 @@ class LoginSchoolRelay {
       }
     }
     const academic = this.policy.campus(parsed.hostname) || (legacy && auth && this.academicExchange);
-    const response = academic ? await this.forwardAcademic(request, parsed) : await relaySchoolRequest(request, this.policy);
-    console.info(TAG, `relay=${academic ? 'campus' : 'device'} status=${response.status_code ?? 0}`);
+    let response = academic
+      ? await this.forwardAcademic(request, parsed, legacy)
+      : await relaySchoolRequest(request, this.policy);
+    let route = academic ? 'campus' : 'device';
+    if (academic && response.error) {
+      const campusError = response.error;
+      const fallback = await relaySchoolRequest(request, this.policy);
+      route = 'campus->device';
+      response = fallback.error
+        ? { kind: 'response', id: request.id ?? 0, error: `${campusError}；${fallback.error}` }
+        : fallback;
+    }
+    const mode = legacy ? 'legacy' : 'raw-v1';
+    if (response.error) {
+      console.warn(TAG, `mode=${mode} relay=${route} host=${parsed.hostname} path=${parsed.pathname} err=${response.error}`);
+    } else {
+      console.info(TAG, `mode=${mode} relay=${route} host=${parsed.hostname} path=${parsed.pathname} status=${response.status_code ?? 0}`);
+    }
     return response;
   }
 
-  private async forwardAcademic(request: RelayRequest, target: url.URL): Promise<RelayResponse> {
+  private async forwardAcademic(request: RelayRequest, target: url.URL, legacy: boolean): Promise<RelayResponse> {
     const id = request.id ?? 0;
     const method = (request.method ?? 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'POST') return { kind: 'response', id, error: '不支持的请求方法' };
@@ -289,8 +318,10 @@ class LoginSchoolRelay {
       return { kind: 'response', id, error: '请求体过大' };
     }
     const client = http.createHttp();
+    let lastError = '校园网代理暂不可用，请稍后重试';
     try {
-      for (let attempt = 0; attempt < 4; attempt++) {
+      const maxAttempts = legacy ? 4 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const payload: CampusRequest = {
           method, url: target.href, require_agent: true, agent_id: this.academicAgent,
           exclude_agents: this.excludedAgents.length ? this.excludedAgents : undefined,
@@ -300,17 +331,25 @@ class LoginSchoolRelay {
           method: http.RequestMethod.POST,
           header: { 'Content-Type': 'application/json', 'X-Wust-Proxy-Json': 'true', Platform: 'harmony' },
           extraData: JSON.stringify(payload), expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 15000, readTimeout: 35000, usingProxy: false, maxRedirects: 0,
-          maxLimit: 15 * 1024 * 1024
+          connectTimeout: legacy ? 15000 : 5000, readTimeout: legacy ? 35000 : 10000,
+          usingProxy: false, maxRedirects: 0, maxLimit: 15 * 1024 * 1024
         });
-        if (result.responseCode !== 200 || typeof result.result !== 'string') break;
+        if (result.responseCode !== 200 || typeof result.result !== 'string') {
+          lastError = `校园网代理返回 HTTP ${result.responseCode}`;
+          break;
+        }
         const reply = JSON.parse(result.result) as CampusResponse;
         const status = reply.status_code ?? 0;
         const agent = reply.agent_id ?? 0;
         if (!Number.isSafeInteger(agent) || agent <= 0 || status < 100 || status > 599 ||
-          (reply.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) break;
+          (reply.body_base64?.length ?? 0) > Math.ceil(MAX_BODY_BYTES / 3) * 4) {
+          const reason = (reply.message ?? reply.msg ?? '').trim();
+          if (reason) lastError = `校园网代理不可用：${reason}`;
+          else if (reply.code !== undefined && reply.code !== 200) lastError = `校园网代理返回业务码 ${reply.code}`;
+          break;
+        }
         this.academicAgent = agent;
-        if (!this.policy.supportsRaw() && method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
+        if (legacy && method === 'GET' && target.hostname === 'auth.wust.edu.cn') {
           if (status === 404 && target.pathname === '/authserver/login') {
             this.excludedAgents.push(agent);
             this.academicAgent = undefined;
@@ -324,12 +363,13 @@ class LoginSchoolRelay {
         }
         return { kind: 'response', id, status_code: status, headers: reply.headers, body_base64: reply.body_base64 };
       }
-    } catch {
-      console.warn(TAG, 'campus request failed');
+    } catch (error) {
+      lastError = `校园网代理连接失败：${formatNetworkError(error as Object, '网络错误')}`;
+      console.warn(TAG, `campus request failed: ${lastError}`);
     } finally {
       client.destroy();
     }
-    return { kind: 'response', id, error: '校园网代理暂不可用，请稍后重试' };
+    return { kind: 'response', id, error: lastError };
   }
 }
 
@@ -452,6 +492,7 @@ export class UndergradDeviceLogin {
           if (closed || settled) return;
           if (payload.kind === 'request') {
             const response = await schoolRelay.forward(payload);
+            if (settled || closed) return;
             await sendJson(JSON.stringify(response as RelayResponse));
             return;
           }

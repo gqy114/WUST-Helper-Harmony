@@ -494,3 +494,54 @@ test('设备代理把 302、Location 和多个 Cookie 原样交给后端', async
   assert.deepEqual(Array.from(result.headers['set-cookie']), ['a=1', 'b=2']);
   assert.deepEqual(calls, [false]);
 });
+
+test('校园网代理不可用时，raw-v1 教务请求回退手机直连；两者均失败时保留原始原因与错误码', async () => {
+  let proxyCalls = 0;
+  const campusHttp = {
+    RequestMethod: { POST: 'POST' },
+    HttpDataType: { STRING: 'string' },
+    createHttp: () => ({
+      destroy() {},
+      async request() {
+        proxyCalls++;
+        return {
+          responseCode: 200,
+          result: JSON.stringify({ code: 502, message: '没有可用的校园网代理连接' }),
+        };
+      },
+    }),
+  };
+  let directCalls = 0;
+  const okRemote = {
+    Request: class {},
+    createSession: () => ({
+      fetch: async () => {
+        directCalls++;
+        return { statusCode: 200, headers: { 'content-type': ['text/html'] } };
+      },
+      close() {},
+    }),
+  };
+  const RelayOk = await loadDeviceLogin({}, okRemote, 'campus', undefined, undefined, undefined, campusHttp, undefined, true);
+  const relayOk = new RelayOk();
+  const rescued = await relayOk.forward({ id: 1, kind: 'request', url: 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp?ticket=ST-1' });
+  assert.equal(proxyCalls, 1);
+  assert.equal(directCalls, 1);
+  assert.equal(rescued.status_code, 200);
+  assert.equal(rescued.error, undefined);
+
+  const failRemote = {
+    Request: class {},
+    createSession: () => ({
+      fetch: async () => {
+        throw { code: 1007900028, message: 'connect timeout' };
+      },
+      close() {},
+    }),
+  };
+  const RelayFail = await loadDeviceLogin({}, failRemote, 'campus', undefined, undefined, undefined, campusHttp, undefined, true);
+  const relayFail = new RelayFail();
+  const failed = await relayFail.forward({ id: 2, kind: 'request', url: 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp?ticket=ST-2' });
+  assert.match(failed.error, /没有可用的校园网代理连接/);
+  assert.match(failed.error, /\[1007900028\] connect timeout/);
+});
