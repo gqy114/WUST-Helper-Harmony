@@ -2,11 +2,14 @@ import { AppStorage } from './AppStorage';
 
 /** 图书馆模块里可以被收藏的条目（公告/活动/资源）。 */
 export interface LibraryFavorite {
-  kind: string;   // article | resource
-  id: number;
+  kind: string;   // article | resource | book
+  id: number | string;
   title: string;
   link: string;
   tag: string;
+  bibId?: string;
+  bibNo?: string;
+  isbn?: string;
 }
 
 const LEGACY_STORAGE_KEY = 'libraryFavorites';
@@ -50,7 +53,8 @@ export class LibraryFavorites {
     try {
       const parsed = JSON.parse(raw) as LibraryFavorite[];
       if (!Array.isArray(parsed)) return [];
-      return parsed.filter((item: LibraryFavorite) => !!item && !!item.kind && (item.id || 0) > 0);
+      return parsed.filter((item: LibraryFavorite) => !!item && !!item.kind &&
+        (item.kind === 'book' ? typeof item.id === 'string' && !!item.id.trim() : typeof item.id === 'number' && item.id > 0));
     } catch {
       return [];
     }
@@ -138,7 +142,7 @@ export class LibraryFavorites {
     await run;
   }
 
-  private keyOf(kind: string, id: number): string {
+  private keyOf(kind: string, id: number | string): string {
     return `${kind}-${id}`;
   }
 
@@ -153,7 +157,7 @@ export class LibraryFavorites {
   }
 
   /** 收藏列表是同步缓存，列表页渲染时直接调用（需先 list() 完成加载）。 */
-  has(kind: string, id: number): boolean {
+  has(kind: string, id: number | string): boolean {
     const key = this.keyOf(kind, id);
     return this.items.some((item: LibraryFavorite) => this.keyOf(item.kind, item.id) === key);
   }
