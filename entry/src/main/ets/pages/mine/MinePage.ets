@@ -17,6 +17,7 @@ import uniformTypeDescriptor from '@ohos.data.uniformTypeDescriptor';
 import { RouterUtil } from '../../utils/RouterUtil';
 import { AppStorage as PreferenceStorage } from '../../store/AppStorage';
 import { StorageUtil } from '../../utils/StorageUtil';
+import { clearSchoolOtp } from '../../net/SchoolOtpStore';
 import { UserApi } from '../../net/UserApi';
 import { ApiService } from '../../net/ApiService';
 import { UserStore } from '../../store/UserStore';
@@ -266,11 +267,15 @@ struct MinePage {
 
   /** 退出登录 */
   private doLogout(): void {
-    this.clearLoginState().then(() => RouterUtil.toLogin());
+    this.clearLoginState().then(() => RouterUtil.toLogin()).catch(() => {
+      promptAction.showToast({ message: '退出登录失败，请稍后重试', duration: 2000 });
+    });
   }
 
   private async clearLoginState(): Promise<void> {
     const s = PreferenceStorage.getInstance();
+    const studentId = (await s.getStudentId()).trim();
+    if (studentId && !await s.getIsGraduate()) await clearSchoolOtp(studentId);
     await s.setToken('');
     await s.setTokenUpdateTime(0);
     await s.setTokenLastUseTime(0);
