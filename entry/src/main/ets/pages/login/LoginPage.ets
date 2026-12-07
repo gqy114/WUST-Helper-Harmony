@@ -13,6 +13,7 @@ import { AppStorage } from '../../store/AppStorage';
 import { CourseStore } from '../../store/CourseStore';
 import { ApiService } from '../../net/ApiService';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
+import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
 import { StorageUtil } from '../../utils/StorageUtil';
 import { common } from '@kit.AbilityKit'
@@ -145,6 +146,11 @@ struct LoginPage {
   @State private errorContent: string = '';
   @State private showTwoVerifyPanel: boolean = false;
   @State private verifyCode: string = '';
+  @State private schoolVerification: SchoolVerificationPrompt | undefined = undefined;
+  @State private schoolCode: string = '';
+  private challengeValues: Record<string, string> = {};
+  private answerSchoolVerification?: (answer: SchoolVerificationAnswer) => void;
+  private cancelDeviceLogin?: () => void;
   private verifyState: string = '';
   private verifyStudentId: string = '';
   private verifyPassword: string = '';
@@ -181,6 +187,10 @@ struct LoginPage {
   }
 
   onBackPress(): boolean {
+    if (this.cancelDeviceLogin) {
+      this.cancelDeviceLogin();
+      return true;
+    }
     if (this.isLoggingIn) {
       console.info(TAG, 'back blocked - logging in');
       return true;
@@ -195,6 +205,7 @@ struct LoginPage {
   aboutToDisappear(): void {
     this.clearTimers();
     this.isPageAlive = false;
+    this.cancelDeviceLogin?.();
   }
   // ══════════ 恢复凭据 & 检查协议 ══════════
 
@@ -221,8 +232,7 @@ struct LoginPage {
   private onLoginClick(): void {
     console.info(TAG, 'onLoginClick entered');
     const sid = this.studentId.trim();
-    const pwd = this.password.trim();
-    console.info(TAG, 'onLoginClick sid=' + sid + ' pwdLen=' + pwd.length);
+    const pwd = this.password;
     if (sid.length !== 12) {
       console.info(TAG, 'onLoginClick validation failed, sidLen=' + sid.length);
       promptAction.showToast({ message: '请输入正确的学号(12位)', duration: 2000 });
@@ -272,14 +282,25 @@ struct LoginPage {
     try {
       let resp: BaseResponse<TokenDataContent | GraduateLoginDataContent>;
       let deviceData: DeviceLoginData | undefined = undefined;
+      let deviceDialog: string | undefined;
       if (isGraduate) {
         resp = await ApiService.loginGraduate(sid, pwd);
       } else if (await AppStorage.getInstance().getUseMock()) {
         resp = await ApiService.loginUndergrad(sid, pwd);
       } else {
-        // 新的设备登录：WebSocket 由后端驱动学校登录；不可用时回退旧 HTTP 登录。
+        // 新版校外验证需要设备登录连接贯穿整个认证流程。
         try {
-          const outcome = await UndergradDeviceLogin.login(sid, pwd);
+          const outcome = await UndergradDeviceLogin.login(sid, pwd, {
+            prompt: (challenge: SchoolVerificationPrompt) => this.requestSchoolVerification(challenge),
+            setCancel: (cancel: () => void) => { this.cancelDeviceLogin = cancel; }
+          });
+          if (outcome.code === 499) {
+            this.clearLoginTimer();
+            this.hideLoading();
+            this.isLoggingIn = false;
+            return;
+          }
+          deviceDialog = outcome.dialog;
           if (outcome.code === 200 && outcome.data?.token?.trim()) {
             deviceData = outcome.data;
             const tokenData: TokenDataContent = {
@@ -295,12 +316,11 @@ struct LoginPage {
           }
         } catch (deviceError) {
           if (!this.isPageAlive || attempt !== this.loginAttempt) return;
-          if (!UndergradDeviceLogin.canFallback(deviceError as Error)) {
-            const message = (deviceError as Error).message || '登录连接中断，请稍后再试';
-            resp = { code: 503, msg: message };
-          } else {
-            resp = await ApiService.loginUndergrad(sid, pwd);
-          }
+          const message = (deviceError as Error).message || '登录连接中断，请稍后再试';
+          resp = { code: 503, msg: message };
+        } finally {
+          this.cancelDeviceLogin = undefined;
+          this.resolveSchoolVerification({ action: 'cancel' });
         }
       }
       if (!this.isPageAlive || attempt !== this.loginAttempt) return;
@@ -376,7 +396,11 @@ struct LoginPage {
       } else {
         this.hideLoading();
         this.isLoggingIn = false;
-        this.handleLoginFail(sid, resp?.msg ?? '登录失败', resp?.code === 400 || resp?.code === 401 || resp?.code === 403);
+        if (deviceDialog) {
+          this.showErrorDialog(resp.msg ?? '需要完成学校认证', deviceDialog);
+        } else {
+          this.handleLoginFail(sid, resp?.msg ?? '登录失败', resp?.code === 400 || resp?.code === 401 || resp?.code === 403);
+        }
       }
     } catch {
       if (!this.isPageAlive || attempt !== this.loginAttempt) return;
@@ -386,6 +410,95 @@ struct LoginPage {
       promptAction.showToast({ message: '\u767b\u5f55\u8bf7\u6c42\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u7f51\u7edc', duration: 3000 });
       console.error(TAG, 'login error');
     }
+  }
+
+  private requestSchoolVerification(challenge: SchoolVerificationPrompt): Promise<SchoolVerificationAnswer> {
+    if (!this.isPageAlive) {
+      const answer: SchoolVerificationAnswer = { action: 'cancel' };
+      return Promise.resolve(answer);
+    }
+    this.clearLoginTimer();
+    this.hideLoading();
+    this.schoolCode = '';
+    this.challengeValues = {};
+    this.schoolVerification = challenge;
+    return new Promise<SchoolVerificationAnswer>((resolve) => { this.answerSchoolVerification = resolve; });
+  }
+
+  private resolveSchoolVerification(answer: SchoolVerificationAnswer): void {
+    const resolve = this.answerSchoolVerification;
+    this.answerSchoolVerification = undefined;
+    this.schoolVerification = undefined;
+    this.schoolCode = '';
+    this.challengeValues = {};
+    resolve?.(answer);
+  }
+
+  private submitSchoolVerification(action: string): void {
+    const code = this.schoolCode.trim();
+    if ((action === 'sms' && !/^\d{4,8}$/.test(code)) || (action === 'code' && !/^\d{6}$/.test(code))) {
+      const message = action === 'sms' ? '请输入 4 至 8 位短信验证码' : '请输入「数盾OTP」中的六位动态码';
+      promptAction.showToast({ message, duration: 2000 });
+      return;
+    }
+    this.showLoading(action === 'send' ? '正在获取短信验证码…' : '正在验证…');
+    this.startLoginTimer();
+    this.resolveSchoolVerification(action === 'send' ? { action } : { action, code });
+  }
+
+  private submitSchoolChallenge(challenge: SchoolVerificationPrompt): void {
+    const values: Record<string, string> = {};
+    for (const field of challenge.fields ?? []) {
+      const value = this.challengeValues[field.name] ?? '';
+      if (field.required !== false && value.trim().length === 0) {
+        promptAction.showToast({ message: '请填写' + this.challengeText(field.label, '所需信息') });
+        return;
+      }
+      values[field.name] = value;
+    }
+    this.showLoading('正在验证…');
+    this.startLoginTimer();
+    this.resolveSchoolVerification({ action: 'submit', values });
+  }
+
+  private challengeText(value: string | undefined, fallback: string = ''): string {
+    return typeof value === 'string' ? value.slice(0, 240) : fallback;
+  }
+
+  private challengeImage(value: string | undefined): string {
+    if (typeof value !== 'string' || value.length > 256 * 1024) return '';
+    const encoded = value.replace(/^data:image\/png;base64,/, '');
+    return /^iVBORw0KGgo[A-Za-z0-9+/=\r\n]+$/.test(encoded) ? 'data:image/png;base64,' + encoded : '';
+  }
+
+  @Builder
+  private schoolChallengePanel(challenge: SchoolVerificationPrompt) {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#66000000').onClick(() => {})
+      Scroll() {
+        Column({ space: 12 }) {
+          Text(this.challengeText(challenge.title, '学校安全验证')).fontSize(20).fontWeight(FontWeight.Bold)
+          if (this.challengeText(challenge.subtitle)) Text(this.challengeText(challenge.subtitle)).fontSize(14)
+          if (this.challengeText(challenge.message)) Text(this.challengeText(challenge.message)).fontSize(14)
+          if (this.challengeImage(challenge.image_base64)) {
+            Image(this.challengeImage(challenge.image_base64)).height(104).width('100%').objectFit(ImageFit.Contain)
+          }
+          ForEach(challenge.fields ?? [], (field: SchoolChallengeField) => {
+            Column({ space: 4 }) {
+              if (this.challengeText(field.label)) Text(this.challengeText(field.label)).fontSize(14)
+              TextInput({ placeholder: this.challengeText(field.hint, '请输入') }).maxLength(256)
+                .enableAutoFill(false)
+                .type(field.type === 'number' ? InputType.Number : (field.type === 'password' ? InputType.Password : InputType.Normal))
+                .onChange((value: string) => { this.challengeValues[field.name] = value; })
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }, (field: SchoolChallengeField) => field.name)
+          Button(this.challengeText(challenge.confirm_text, '验证')).width('100%')
+            .backgroundColor(C_THEME).onClick(() => this.submitSchoolChallenge(challenge))
+          Button(this.challengeText(challenge.cancel_text, '取消')).width('100%')
+            .onClick(() => this.cancelDeviceLogin?.())
+        }.width('100%').padding(20)
+      }.width('86%').constraintSize({ maxHeight: '76%' }).backgroundColor(Color.White).borderRadius(14)
+    }.width('100%').height('100%')
   }
 
   private showTwoVerify(state: string, phone: string, sid: string, pwd: string): void {
@@ -690,6 +803,38 @@ private async fetchUserInfo(_sid: string): Promise<void> {
 
   // ══════════ UI 布局 ══════════
 
+  @Builder
+  schoolVerificationPanel(challenge: SchoolVerificationPrompt) {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#66000000').onClick(() => {})
+      Column({ space: 14 }) {
+        Text(challenge.op === 'sms' ? '手机验证码' : '学校校外验证')
+          .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333')
+        Text(challenge.message || (challenge.op === 'sms'
+          ? '验证码已发送，请查收短信'
+          : '已绑定令牌可在微信「数盾OTP」小程序查看六位动态码。未绑定或令牌丢失，可通过短信重新绑定。'))
+          .fontSize(14).fontColor(challenge.message ? '#b43829' : '#666').width('100%')
+        if (challenge.phone) {
+          Text(`学校绑定手机号  ${challenge.phone}`).fontSize(14).fontColor('#666').width('100%')
+        }
+        if (challenge.op === 'sms' || challenge.bound || challenge.manual) {
+          TextInput({ placeholder: challenge.op === 'sms' ? '手机验证码' : '六位动态码', text: this.schoolCode })
+            .type(InputType.Number).maxLength(challenge.op === 'sms' ? 8 : 6).height(46)
+            .onChange((value: string) => { this.schoolCode = value; })
+          Button('验证').backgroundColor(C_THEME).width('100%')
+            .onClick(() => this.submitSchoolVerification(challenge.op === 'sms' ? 'sms' : 'code'))
+        }
+        Row() {
+          Button('取消', { type: ButtonType.Normal }).layoutWeight(1)
+            .backgroundColor(Color.Transparent).fontColor('#666').onClick(() => this.cancelDeviceLogin?.())
+          Button(challenge.op === 'sms' ? '重新获取' : '获取短信验证码', { type: ButtonType.Normal })
+            .layoutWeight(1).backgroundColor(Color.Transparent).fontColor('#13895f')
+            .onClick(() => this.submitSchoolVerification('send'))
+        }.width('100%')
+      }.width('84%').padding(20).backgroundColor(Color.White).borderRadius(14)
+    }.width('100%').height('100%')
+  }
+
   build() {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(Color.White)
@@ -795,6 +940,14 @@ private async fetchUserInfo(_sid: string): Promise<void> {
         .position({ x: '8%', y: '36%' }).width('84%').padding(24)
         .backgroundColor(Color.White).borderRadius(14).shadow({ radius: 12, color: '#40000000' })
         .zIndex(20)
+      }
+
+      if (this.schoolVerification) {
+        if (this.schoolVerification.mode === 'form') {
+          this.schoolChallengePanel(this.schoolVerification)
+        } else {
+          this.schoolVerificationPanel(this.schoolVerification)
+        }
       }
 
       if (this.isShowErrorDialog) {

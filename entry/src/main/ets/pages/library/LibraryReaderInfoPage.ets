@@ -1,6 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { AppStorage } from '../../store/AppStorage';
-import { LibraryApi, LibraryReaderInfo } from '../../net/LibraryApi';
+import { LibraryApi, LibraryReaderInfo, librarySuccess } from '../../net/LibraryApi';
 
 @Entry
 @Component
@@ -10,14 +10,20 @@ struct LibraryReaderInfoPage {
   @State private loading: boolean = true;
   @State private error: string = '';
 
+  private loadGeneration: number = 0;
+
   aboutToAppear(): void { this.load(); }
+  aboutToDisappear(): void { this.loadGeneration++; }
 
   private async load(): Promise<void> {
+    const generation = ++this.loadGeneration;
     this.loading = true;
     this.error = '';
-    this.studentId = await AppStorage.getInstance().getStudentId();
-    const result = await LibraryApi.getReaderInfo(this.studentId);
-    if (result.code === 200 || result.code === 0 || result.code === 10000 || result.code === 20000) {
+    const studentId = await AppStorage.getInstance().getStudentId();
+    const result = await LibraryApi.getReaderInfo();
+    if (generation !== this.loadGeneration) return;
+    if (librarySuccess(result.code)) {
+      this.studentId = studentId;
       this.info = result.data;
     } else {
       this.error = result.msg;
@@ -57,9 +63,9 @@ struct LibraryReaderInfoPage {
               this.infoRow('姓名', this.info.name || this.info.patronName || '--')
               this.infoRow('读者证号', this.info.cardNo || this.info.readerCode || this.studentId)
               this.infoRow('读者类型', this.info.type || this.info.readerType || '--')
-              this.infoRow('账户状态', this.info.status || '正常')
-              this.infoRow('当前借阅', `${this.info.loanCount || this.info.currentLoanCount || 0} 本`)
-              this.infoRow('借阅额度', `${this.info.loanLimit || this.info.maxLoanCount || 0} 本`)
+              this.infoRow('账户状态', this.info.status || '--')
+              this.infoRow('当前借阅', `${this.info.loanCount ?? this.info.currentLoanCount ?? 0} 本`)
+              this.infoRow('借阅额度', `${this.info.loanLimit ?? this.info.maxLoanCount ?? 0} 本`)
               this.infoRow('有效期至', this.info.expiryDate || this.info.expireDate || '--')
             }
             .width('100%').padding({ left: 22, right: 22 }).backgroundColor(Color.White).borderRadius(12)

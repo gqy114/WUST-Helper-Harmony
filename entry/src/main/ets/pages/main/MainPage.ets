@@ -16,6 +16,8 @@ import { promptAction } from '@kit.ArkUI';
 import router from '@ohos.router';
 import { HomeBanner, HomeContentApi, HomeNotice } from '../../net/HomeContentApi';
 import { BannerImageLoader } from '../../utils/BannerImageLoader';
+import { CommunityNoticeService } from '../../service/CommunityNoticeService';
+import { display } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { CampusWallApi } from '../../net/CampusWallApi';
@@ -64,11 +66,14 @@ const toolList: CardItem[] = [
   { title: "校园黄页", desc: "号码通讯录", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.ic_yellow_page'), route: "pages/campus/YellowPagesPage" },
   { title: "查电费", desc: "寝室剩余电量", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.electricity_bill'), route: "pages/main/ElectricityPage" },
   { title: "第二课堂", desc: "素质发展学分", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.second_classroom'), route: "pages/main/SecondClassroomPage" },
+  { title: '校园 WiFi', desc: '连接与状态', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_campus_network'), route: 'pages/campus/CampusWifiPage' },
+  { title: '学生评价', desc: '学期教学评价', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_teaching_evaluation'), route: 'pages/campus/TeachingEvaluationPage' },
+  { title: '洗衣机', desc: '按楼栋查询洗衣机', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_laundry'), route: 'pages/campus/LaundryPage' },
   { title: "饮水机", desc: "扫码取水与结算", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.water_dispenser'), route: "pages/main/WaterDispenserPage" }
 ]
 
 /** 新安装默认显示的工具。饮水机仍保留在工具管理中，但不再默认占用首页位置。 */
-const defaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '查电费', '第二课堂'];
+const defaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '查电费', '第二课堂', '校园 WiFi', '学生评价', '洗衣机'];
 const legacyDefaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '饮水机', '查电费'];
 
 //校园墙单独通栏对象
@@ -86,7 +91,8 @@ const campusCommunityList: CardItem[] = [
   { title: '失物招领', desc: '找回丢失物品', bgColor: '#E7F8E9', titleColor: '#27865D', icon: $r('app.media.campus_found'), route: 'pages/campus/CampusLostPage' },
   { title: '竞赛组队', desc: '找队友找队伍', bgColor: '#E4F3FF', titleColor: '#2478B5', icon: $r('app.media.campus_match'), route: 'pages/campus/CampusMatchPage' },
   { title: '求助', desc: '提问并采纳答案', bgColor: '#FFF0D9', titleColor: '#B56A12', icon: $r('app.media.campus_help'), route: 'pages/campus/CampusHelpPage' },
-  { title: '二手书', desc: '闲置书籍买卖', bgColor: '#FFF8D8', titleColor: '#857A25', icon: $r('app.media.second_hand_book'), route: 'pages/campus/SecondHandBookPage' }
+  { title: '二手书', desc: '闲置书籍买卖', bgColor: '#FFF8D8', titleColor: '#857A25', icon: $r('app.media.second_hand_book'), route: 'pages/campus/SecondHandBookPage' },
+  { title: '社团门户', desc: '查找社团和小组', bgColor: '#F0E8FA', titleColor: '#704696', icon: $r('app.media.ic_campus_club_pennant'), route: 'pages/campus/ClubPortalPage' }
 ]
 
 
@@ -109,6 +115,9 @@ struct MainPage {
   @State private failedBannerKeys: string[] = [];
   // 自己抓取解码后的 banner 图：状态码异常但响应体是图片时也能显示。
   @State private bannerPixels: Map<string, image.PixelMap> = new Map();
+  private readonly pendingBannerKeys: Set<string> = new Set();
+  private bannerIndex: number = 0;
+  private bannerCacheGeneration: number = BannerImageLoader.generation();
   private bannerLoading: boolean = false;
   @State private homeNoticeText: string = '公告：欢迎使用武科大助手，随时随地开启校园之旅';
   @State private campusWallUnread: number = 0;
@@ -170,9 +179,10 @@ struct MainPage {
     this.verifyLoginState();
     this.startCommunityBadgeRefresh();
     // 断网恢复后返回首页 / 切回首页时：只对还没拿到图的 banner 重试一次。
-    if (this.homeBanners.length > 0 &&
-      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)))) {
+    if (this.homeBanners.length > 0 && (this.bannerCacheGeneration !== BannerImageLoader.generation() ||
+      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner))))) {
       BannerImageLoader.clearFailures();
+      this.failedBannerKeys = [];
       this.loadBannerPixels();
     }
   }
@@ -234,6 +244,7 @@ struct MainPage {
       const now = Date.now();
       if (now - this.communityPostsPolledAt < 60_000) return;
       this.communityPostsPolledAt = now;
+      CommunityNoticeService.check();
       // 优先请求聚合接口，一次拿齐五个板块 + 通知未读数。
       try {
         // 记录请求发出时的已读代次：请求期间打开板块，旧统计结果必须丢弃。
@@ -464,38 +475,117 @@ struct MainPage {
   }
 
   private bannerPixel(banner: HomeBanner): image.PixelMap | undefined {
-    return this.bannerPixels.get(this.bannerKey(banner));
+    const pixel = this.bannerPixels.get(this.bannerKey(banner));
+    return pixel && BannerImageLoader.owns(pixel) ? pixel : undefined;
   }
 
-  /** 优先用自行解码的图片，没有时退回网络 URL（由 onError 兜底）。 */
-  private bannerSource(banner: HomeBanner): image.PixelMap | string {
-    const pixel = this.bannerPixel(banner);
-    if (pixel) return pixel;
-    return banner.imageUrl;
+  private bannerSource(banner: HomeBanner): image.PixelMap | Resource {
+    return this.bannerPixel(banner) ??
+      BannerImageLoader.peek(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()) ??
+      $r('app.media.default_banner');
   }
 
-  /** 逐张抓取 banner 图片字节并解码，成功后替换 Image 的网络加载。 */
-  private async loadBannerPixels(): Promise<void> {
-    if (this.bannerLoading) return;
-    this.bannerLoading = true;
+  private bannerDecodeWidth(): number {
     try {
-      const banners = this.homeBanners;
-      for (let i = 0; i < banners.length; i++) {
-        const banner = banners[i];
-        const key = this.bannerKey(banner);
-        if (this.bannerPixels.has(key)) continue;
-        const pixel = await BannerImageLoader.load(banner.imageUrl);
-        if (!pixel) continue;
-        const next = new Map<string, image.PixelMap>(this.bannerPixels);
-        next.set(key, pixel);
-        this.bannerPixels = next;
-        // 之前网络加载失败被隐藏的 banner，解码成功后要重新显示。
-        if (this.failedBannerKeys.indexOf(key) >= 0) {
-          this.failedBannerKeys = this.failedBannerKeys.filter((value: string) => value !== key);
-        }
+      const screen = display.getDefaultDisplaySync();
+      return Math.max(1, Math.round(screen.width - 32 * screen.densityPixels));
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  private bannerDecodeHeight(): number {
+    try {
+      return Math.max(1, Math.round(150 * display.getDefaultDisplaySync().densityPixels));
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  private activeBanner(): HomeBanner | undefined {
+    const banners = this.visibleBanners();
+    const index = Math.max(0, Math.min(this.bannerIndex, banners.length - 1));
+    return banners[index];
+  }
+
+  private syncActiveBanner(): void {
+    const banner = this.activeBanner();
+    const keys: string[] = [];
+    if (banner) {
+      keys.push(BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()));
+      const held = this.bannerPixel(banner);
+      const heldKey = held ? BannerImageLoader.keyOf(held) : '';
+      // 窗口变宽后旧尺寸图仍在显示，必须和新尺寸一起保护，不能被其他下载挤掉。
+      if (heldKey.length > 0 && keys.indexOf(heldKey) < 0) keys.push(heldKey);
+    }
+    BannerImageLoader.setActive(keys);
+    this.pruneBannerPixels();
+  }
+
+  private pruneBannerPixels(): void {
+    const width = this.bannerDecodeWidth();
+    const height = this.bannerDecodeHeight();
+    const next = new Map<string, image.PixelMap>();
+    let changed = false;
+    // Swiper 在 onChange 之前就会绘制目标页。保留缓存仍持有的像素给动画使用。
+    for (const banner of this.homeBanners) {
+      const key = this.bannerKey(banner);
+      const pixel = this.bannerPixel(banner) ?? BannerImageLoader.peek(banner.imageUrl, width, height);
+      if (!pixel) continue;
+      next.set(key, pixel);
+      if (this.bannerPixels.get(key) !== pixel) changed = true;
+    }
+    if (changed || next.size !== this.bannerPixels.size) this.bannerPixels = next;
+  }
+
+  private async loadBannerPixels(): Promise<void> {
+    const generation = BannerImageLoader.generation();
+    if (generation !== this.bannerCacheGeneration) {
+      this.bannerCacheGeneration = generation;
+      this.bannerPixels = new Map();
+      this.failedBannerKeys = [];
+      this.pendingBannerKeys.clear();
+    }
+    this.syncActiveBanner();
+    const banner = this.activeBanner();
+    if (!banner) return;
+    const width = this.bannerDecodeWidth();
+    const height = this.bannerDecodeHeight();
+    const displayKey = BannerImageLoader.displayKey(banner.imageUrl, width, height);
+    const held = this.bannerPixel(banner);
+    if (held && BannerImageLoader.keyOf(held) === displayKey) return;
+    // 已缓存时同步挂上像素，Swiper 切换动画第一帧就能显示，不再闪占位。
+    const cached = BannerImageLoader.peek(banner.imageUrl, width, height);
+    if (cached) {
+      const nextCached = new Map<string, image.PixelMap>(this.bannerPixels);
+      nextCached.set(this.bannerKey(banner), cached);
+      this.bannerPixels = nextCached;
+      return;
+    }
+    const key = this.bannerKey(banner);
+    if (this.pendingBannerKeys.has(key)) return;
+    this.pendingBannerKeys.add(key);
+    try {
+      const pixel = await BannerImageLoader.load(banner.imageUrl, width, height);
+      if (generation !== BannerImageLoader.generation()) return;
+      const current = this.activeBanner();
+      if (!current || this.bannerKey(current) !== key) return;
+      this.pruneBannerPixels();
+      if (!this.homeBanners.some((item: HomeBanner) => this.bannerKey(item) === key)) return;
+      if (!pixel) {
+        this.markBannerFailed(banner);
+        if (this.activeBanner()) this.loadBannerPixels();
+        return;
+      }
+      if (!BannerImageLoader.owns(pixel)) return;
+      const next = new Map<string, image.PixelMap>(this.bannerPixels);
+      next.set(key, pixel);
+      this.bannerPixels = next;
+      if (this.failedBannerKeys.indexOf(key) >= 0) {
+        this.failedBannerKeys = this.failedBannerKeys.filter((value: string) => value !== key);
       }
     } finally {
-      this.bannerLoading = false;
+      if (generation === this.bannerCacheGeneration) this.pendingBannerKeys.delete(key);
     }
   }
 
@@ -668,7 +758,7 @@ struct MainPage {
 
         // ── Tab 2：课表 ──
         TabContent() {
-          CoursePage()
+          CoursePage({ active: this.currentTab === TabIndex.COURSE })
         }
         .tabBar(this.TabBarBuilder(TabIndex.COURSE))
 
@@ -796,6 +886,10 @@ struct MainPage {
         }
         .width('100%')
         .height(150)
+        .onChange((index: number) => {
+          this.bannerIndex = index;
+          this.loadBannerPixels();
+        })
         .autoPlay(this.visibleBanners().length > 1)
         .interval(4500)
         .loop(this.visibleBanners().length > 1)
