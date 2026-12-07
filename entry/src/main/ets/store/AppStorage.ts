@@ -813,7 +813,7 @@ export class AppStorage {
     });
   }
 
-  async getWidgetSchedule(formId: string = ''): Promise<WidgetSchedule> {
+  async getWidgetSchedule(formId: string = '', ownOnly: boolean = false): Promise<WidgetSchedule> {
     const epoch = this.sessionEpoch;
     const empty: WidgetSchedule = {
       status: 'switching', account: '', archiveId: '', archives: [], courses: [], termStart: '', semester: ''
@@ -831,7 +831,7 @@ export class AppStorage {
       const current = await this.getCurrentArchiveId();
       const archives = await this.getCourseArchives();
       const saved = formId ? await this.getStr(key, '') : '';
-      let archiveId = saved || current;
+      let archiveId = ownOnly ? 'mine' : saved || current;
       let selected = archives.find(item => item.id === archiveId);
       if (archiveId !== 'mine' && !selected) {
         archiveId = 'mine';

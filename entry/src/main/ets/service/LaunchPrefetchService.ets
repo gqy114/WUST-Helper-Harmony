@@ -1,3 +1,4 @@
+import { CourseReminderService } from './CourseReminderService';
 /**
  * LaunchPrefetchService.ets
  *
@@ -135,6 +136,7 @@ export class LaunchPrefetchService {
     LaunchPrefetchService.prefetchedGraduate = expectedGraduate;
     LaunchPrefetchService.prefetchedSemester = semester;
     LaunchPrefetchService.coursePrefetchedAt = Date.now();
+    CourseReminderService.refreshInBackground();
     console.info(TAG, `prefetched ${list.length} courses`);
 
     // 学期起始日决定当前周次，缓存里没有时顺手补上。
@@ -146,6 +148,7 @@ export class LaunchPrefetchService {
           const month = term.data.month < 10 ? `0${term.data.month}` : `${term.data.month}`;
           const day = term.data.day < 10 ? `0${term.data.day}` : `${term.data.day}`;
           await storage.setTermStartDate(`${term.data.year}-${month}-${day}`);
+          CourseReminderService.refreshInBackground();
         }
       }
     } catch {

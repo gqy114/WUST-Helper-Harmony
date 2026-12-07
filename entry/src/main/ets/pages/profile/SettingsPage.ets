@@ -1,7 +1,10 @@
 import { router, promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
+import { notificationManager } from '@kit.NotificationKit';
 import { AppStorage as PreferencesStorage } from '../../store/AppStorage';
+import { BannerImageLoader } from '../../utils/BannerImageLoader';
+import { COURSE_LEAD_TIMES, CourseReminderService } from '../../service/CourseReminderService';
+import { CommunityNoticeService } from '../../service/CommunityNoticeService';
 
 @Entry
 @Component
@@ -10,7 +13,11 @@ struct SettingsPage {
   @State private atNotify: boolean = true;
   @State private replyNotify: boolean = true;
   @State private useCampusProxy: boolean = false;
-  @State private cacheSize: string = '55.3 MB';
+  @State private cacheSize: string = '0 MB';
+  @State private courseReminder: boolean = false;
+  @State private courseContinuous: boolean = true;
+  @State private courseLead: number = 10;
+  private changingNotification: boolean = false;
 
   aboutToAppear(): void { this.loadSettings(); }
 
@@ -20,6 +27,11 @@ struct SettingsPage {
     this.atNotify = await storage.getSettingBool('atNotify', true);
     this.replyNotify = await storage.getSettingBool('replyNotify', true);
     this.useCampusProxy = await storage.getSettingBool('useCampusProxy', false);
+    this.courseReminder = await storage.getSettingBool('courseReminderEnabled', false);
+    this.courseContinuous = await storage.getSettingBool('courseReminderContinuous', true);
+    const lead = await storage.getSettingNumber('courseReminderLead', 10);
+    this.courseLead = COURSE_LEAD_TIMES.includes(lead) ? lead : 10;
+    this.cacheSize = (BannerImageLoader.cacheBytes() / 1048576).toFixed(1) + ' MB';
   }
 
   private async saveBool(key: string, value: boolean): Promise<void> {
@@ -51,35 +63,65 @@ struct SettingsPage {
     .width('100%').height(56).padding({ left: 16, right: 16 }).backgroundColor('#FFFFFF')
   }
 
-  private clearCache(): void {
+  private async allowNotifications(): Promise<boolean> {
+    if (await notificationManager.isNotificationEnabled()) return true;
+    await notificationManager.requestEnableNotification(getContext(this) as common.UIAbilityContext);
+    return notificationManager.isNotificationEnabled();
+  }
+
+  private async changeNotification(key: string, enabled: boolean): Promise<void> {
+    if (this.changingNotification) return;
+    this.changingNotification = true;
     try {
-      const context = getContext(this) as common.UIAbilityContext;
-      const cacheDir = context.cacheDir;
-      this.deleteCacheEntries(cacheDir);
-      this.cacheSize = '0 MB';
-      promptAction.showToast({ message: '图片缓存已清理', duration: 1500 });
-    } catch (err) {
-      console.error('SettingsPage', `clear cache failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '清理缓存失败，请稍后重试', duration: 1500 });
+      if (enabled && !await this.allowNotifications()) throw new Error('请先允许系统通知');
+      if (key !== 'courseReminderEnabled' && enabled) {
+        await PreferencesStorage.getInstance().setSettingNumber(key + ':since', Date.now());
+      }
+      await this.saveBool(key, enabled);
+      if (key === 'courseReminderEnabled') {
+        this.courseReminder = enabled;
+        const total = await CourseReminderService.refresh();
+        if (enabled && total === 0) promptAction.showToast({ message: '未来 7 天暂无可排程的课程，请确认课表与开学日期' });
+      } else {
+        if (key === 'atNotify') this.atNotify = enabled;
+        else this.replyNotify = enabled;
+        if (enabled) CommunityNoticeService.check();
+      }
+    } catch (error) {
+      if (key === 'courseReminderEnabled' && enabled) {
+        await this.saveBool(key, false).catch(() => {});
+        CourseReminderService.refreshInBackground();
+      }
+      promptAction.showToast({ message: (error as Error).message || '通知设置失败，请检查系统通知权限' });
+    } finally {
+      this.changingNotification = false;
+      await this.loadSettings();
     }
   }
 
-  private deleteCacheEntries(path: string): void {
-    const entries = fileIo.listFileSync(path);
-    for (const entry of entries) {
-      const fullPath = `${path}/${entry}`;
-      try {
-        const stat = fileIo.statSync(fullPath);
-        if (stat.isDirectory()) {
-          this.deleteCacheEntries(fullPath);
-          fileIo.rmdirSync(fullPath);
-        } else {
-          fileIo.unlinkSync(fullPath);
-        }
-      } catch (err) {
-        console.warn('SettingsPage', `skip cache entry ${fullPath}`);
-      }
-    }
+  private async chooseLead(): Promise<void> {
+    try {
+      const picked = await promptAction.showActionMenu({ title: '提前提醒时间', buttons: [
+        { text: '10 分钟', color: '#333333' }, { text: '15 分钟', color: '#333333' },
+        { text: '20 分钟', color: '#333333' }, { text: '30 分钟', color: '#333333' }
+      ] });
+      const minutes = COURSE_LEAD_TIMES[picked.index];
+      if (!minutes) return;
+      await PreferencesStorage.getInstance().setSettingNumber('courseReminderLead', minutes);
+      this.courseLead = minutes;
+      await CourseReminderService.refresh();
+    } catch {}
+  }
+
+  private async clearCache(): Promise<void> {
+    try {
+      const answer = await promptAction.showDialog({ title: '清理图片缓存', message: '清除首页轮播图片缓存？',
+        buttons: [{ text: '取消', color: '#666666' }, { text: '清理', color: '#2778D8' }] });
+      if (answer.index !== 1) return;
+      BannerImageLoader.clearCache();
+      this.cacheSize = '0 MB';
+      promptAction.showToast({ message: '图片缓存已清理', duration: 1500 });
+    } catch {}
   }
 
   build() {
@@ -97,10 +139,19 @@ struct SettingsPage {
           this.navItem('底部导航自定义', () => router.pushUrl({ url: 'pages/profile/BottomNavCustomizePage' }))
           this.switchItem('显示校园猫入口', this.showCampusCat, (value: boolean) => { this.showCampusCat = value; this.saveBool('showCampusCat', value); })
           this.navItem('小组件设置', () => router.pushUrl({ url: 'pages/profile/WidgetSettingsPage' }))
+          this.navItem('重置小组件', () => router.pushUrl({ url: 'pages/profile/WidgetSettingsPage', params: { chooseTheme: true } }))
           this.groupTitle('校园社区')
-          this.switchItem('@我的通知', this.atNotify, (value: boolean) => { this.atNotify = value; this.saveBool('atNotify', value); })
-          this.switchItem('回复我的通知', this.replyNotify, (value: boolean) => { this.replyNotify = value; this.saveBool('replyNotify', value); })
+          this.switchItem('@我的通知', this.atNotify, (value: boolean) => { this.changeNotification('atNotify', value); })
+          this.switchItem('回复我的通知', this.replyNotify, (value: boolean) => { this.changeNotification('replyNotify', value); })
+          Text('在助手前台时，检查新的提及和回复。').fontSize(13).fontColor('#777777').width('100%').padding(16)
           this.groupTitle('课表')
+          this.switchItem('课程实时提醒', this.courseReminder,
+            (value: boolean) => { this.changeNotification('courseReminderEnabled', value); })
+          this.navItem('提前提醒  ·  ' + this.courseLead + ' 分钟', () => { this.chooseLead(); })
+          this.switchItem('上课期间持续显示', this.courseContinuous, (value: boolean) => {
+            this.courseContinuous = value;
+            this.saveBool('courseReminderContinuous', value).then(() => CourseReminderService.refreshInBackground());
+          })
           this.navItem('课表二维码', () => router.pushUrl({ url: 'pages/course/CourseSharePage' }))
           this.navItem('课表档案管理', () => router.pushUrl({ url: 'pages/course/CourseArchivePage' }))
           this.groupTitle('其他')
@@ -110,7 +161,7 @@ struct SettingsPage {
             Text('>').fontSize(18).fontColor('#CCCCCC')
           }.width('100%').height(56).padding({ left: 16, right: 16 }).backgroundColor('#FFFFFF').onClick(() => this.clearCache())
           this.switchItem('使用校园网代理', this.useCampusProxy, (value: boolean) => { this.useCampusProxy = value; this.saveBool('useCampusProxy', value); })
-          Text('当设备没有连接到校园网时，自动使用校园网代理访问来解决一些功能的使用问题。')
+          Text('开启后，受支持的校内服务可通过校园网代理访问。')
             .fontSize(14).fontColor('#AAAAAA').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 24 }).backgroundColor('#F5F5F5')
         }.width('100%')
       }.layoutWeight(1).backgroundColor('#F5F5F5')

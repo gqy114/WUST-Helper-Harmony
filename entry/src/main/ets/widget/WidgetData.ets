@@ -98,6 +98,9 @@ export interface DailyWidgetCourse {
 export interface WeeklyWidgetCourse {
   name: string;
   location: string;
+  teacher?: string;
+  weekRanges?: string;
+  isPhysicalExperiment?: boolean;
   color: string;
   day: number;
   start: number;
@@ -471,6 +474,8 @@ export class WidgetData {
       groupEnd = Math.max(groupEnd, end);
       grid.push({
         name: course.courseName, location: course.location || '',
+        teacher: course.teacher || undefined, weekRanges: course.weekRanges || undefined,
+        isPhysicalExperiment: course.isPhysicalExperiment || undefined,
         color: course.color || getCourseColor(grid.length),
         day: day, start: course.startPeriod, end: end, lane: lane, lanes: laneEnds.length
       });
