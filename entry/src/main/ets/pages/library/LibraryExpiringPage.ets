@@ -1,9 +1,9 @@
 import { router } from '@kit.ArkUI';
-import { AppStorage } from '../../store/AppStorage';
-import { LibraryApi } from '../../net/LibraryApi';
-import { LibraryLoanItem as Loan, daysUntilDue } from '../../model/LibraryLoanModel';
+import { LibraryApi, librarySuccess } from '../../net/LibraryApi';
+import { LibraryLoanItem as Loan } from '../../model/LibraryLoanModel';
 import { LibraryLoanItem } from '../../components/library/LibraryLoanItem';
 import { LibraryEmpty } from '../../components/library/LibraryEmpty';
+import { LibraryLoanActions } from './LibraryLoanActions';
 
 @Entry
 @Component
@@ -12,15 +12,30 @@ struct LibraryExpiringPage {
   @State private loading: boolean = true;
   @State private error: string = '';
 
+  private loanActionPending: boolean = false;
+  private loadGeneration: number = 0;
+
   aboutToAppear(): void { this.load(); }
+  aboutToDisappear(): void { this.loadGeneration++; }
+
+  private async openLoan(loan: Loan): Promise<void> {
+    if (this.loanActionPending) return;
+    this.loanActionPending = true;
+    try {
+      await LibraryLoanActions.open(loan, () => this.load());
+    } finally {
+      this.loanActionPending = false;
+    }
+  }
 
   private async load(): Promise<void> {
+    const generation = ++this.loadGeneration;
     this.loading = true;
     this.error = '';
-    const studentId = await AppStorage.getInstance().getStudentId();
-    const result = await LibraryApi.getLoanList(studentId);
-    if (result.code === 200 || result.code === 0 || result.code === 10000 || result.code === 20000) {
-      this.loans = result.data.filter((loan: Loan) => daysUntilDue(loan.dueDate) >= 0 && daysUntilDue(loan.dueDate) <= 7);
+    const result = await LibraryApi.getExpiringLoans();
+    if (generation !== this.loadGeneration) return;
+    if (librarySuccess(result.code)) {
+      this.loans = result.data;
     } else {
       this.error = result.msg;
     }
@@ -45,7 +60,7 @@ struct LibraryExpiringPage {
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         List({ space: 14 }) {
-          ForEach(this.loans, (loan: Loan) => { ListItem() { LibraryLoanItem({ loan: loan }) } })
+          ForEach(this.loans, (loan: Loan) => { ListItem() { LibraryLoanItem({ loan: loan }).onClick(() => this.openLoan(loan)) } })
         }.width('100%').layoutWeight(1).padding({ left: 18, right: 18, top: 18, bottom: 24 })
       }
     }.width('100%').height('100%').backgroundColor('#F6F6F6')

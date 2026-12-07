@@ -796,6 +796,10 @@ export class AppStorage {
     });
   }
 
+  async getOwnReminderCourses(): Promise<CourseData[]> {
+    return this.enqueueCourseWrite(async () => this.readCurrentCoursesUnlocked('mine'));
+  }
+
   private async readCurrentCoursesUnlocked(archiveId: string = 'mine'): Promise<CourseData[]> {
     if (archiveId.startsWith('shared_')) {
       const archives = await this.getCourseArchives();

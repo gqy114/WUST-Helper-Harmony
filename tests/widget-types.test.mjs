@@ -47,12 +47,13 @@ test('设置页的四个按钮打开对应的系统卡片和默认尺寸', async
 
 test('快捷功能卡片渲染入口并支持点击跳转', async () => {
   const card = await src('entry/src/main/ets/widget/WidgetCard.ets');
-  assert.match(card, /Quick機能|快捷功能/, '缺少快捷功能标题');
-  assert.match(card, /private quickContent\(\)/, '缺少快捷功能布局');
+  const content = await src('entry/src/main/ets/widget/QuickWidgetContent.ets');
+  assert.match(content, /快捷功能/, '缺少快捷功能标题');
+  assert.match(card, /QuickWidgetContent\(\{/, '桌面卡片没有使用快捷功能布局');
   assert.match(card, /this\.mode === 'quick'/, '没有按模式渲染快捷功能');
   for (const route of ['pages/main/ElectricityPage', 'pages/campus/grade/GradePage',
     'pages/campus/CampusWallPage', 'pages/library/LibraryPage', 'pages/campus/TrainingPlanPage']) {
-    assert.ok(card.includes(route), `缺少入口 ${route}`);
+    assert.ok(content.includes(route), `缺少入口 ${route}`);
   }
   assert.match(card, /params: \{ widgetRoute: route \}/, '点击没有携带跳转路由');
 });
@@ -102,11 +103,11 @@ test('快捷入口兼容 want.parameters.params 嵌套参数，旧卡片内部�
 });
 
 test('快捷功能按钮使用与 App 图标一致的蓝色', async () => {
-  const card = await src('entry/src/main/ets/widget/WidgetCard.ets');
+  const card = await src('entry/src/main/ets/widget/QuickWidgetContent.ets');
   assert.match(card, /backgroundColor\(this\.accent\)/, '快捷按钮没有跟随强调色');
   const data = await src('entry/src/main/ets/widget/WidgetData.ets');
   assert.match(data, /toUpperCase\(\) === '#EC5A3C'/, '旧橙红强调色没有迁移');
-  const block = card.slice(card.indexOf('private quickTile'), card.indexOf('private quickContent'));
+  const block = card.slice(card.indexOf('private quickTile'), card.indexOf('build()'));
   assert.match(block, /backgroundColor\(this\.accent\)/, '快捷按钮没有使用统一强调色');
 });
 
@@ -131,8 +132,8 @@ test('桌面卡片直达设置后返回走应用启动页，有上一页时仍�
 });
 
 test('深色模式下快捷按钮仍使用深色文字保证对比度', async () => {
-  const card = await src('entry/src/main/ets/widget/WidgetCard.ets');
-  const block = card.slice(card.indexOf('private quickTile'), card.indexOf('private quickContent'));
+  const card = await src('entry/src/main/ets/widget/QuickWidgetContent.ets');
+  const block = card.slice(card.indexOf('private quickTile'), card.indexOf('build()'));
   assert.match(block, /fontColor\('#123A66'\)/, '快捷按钮文字不是固定深色');
   assert.doesNotMatch(block, /fontColor\(this\.textColor\)/, '深色模式会再次变成白字');
 });

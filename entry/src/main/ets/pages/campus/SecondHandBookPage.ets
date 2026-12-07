@@ -1,5 +1,6 @@
 import router from '@ohos.router';
 import { promptAction } from '@kit.ArkUI';
+import { animateCampusFilter, campusFilterTransition } from '../../components/CampusFilterTransition';
 import { SecondHandBookApi, SecondhandListing } from '../../net/SecondHandBookApi';
 import { AppStorage } from '../../store/AppStorage';
 import { CommunityNavigationStore } from '../../store/CommunityNavigationStore';
@@ -256,12 +257,14 @@ struct SecondHandBookPage {
     this.pendingMajorMode = this.activeMajorMode;
     this.pendingCampus = this.activeCampus;
     this.pendingSort = this.activeSort;
-    animateTo({ duration: 240, curve: Curve.EaseInOut }, () => { this.filterOpen = true; });
+    animateCampusFilter(() => { this.filterOpen = true; });
   }
 
   private closeFilter(): void {
-    this.majorPickerOpen = false;
-    animateTo({ duration: 240, curve: Curve.EaseInOut }, () => { this.filterOpen = false; });
+    animateCampusFilter(() => {
+      this.majorPickerOpen = false;
+      this.filterOpen = false;
+    });
   }
 
   private applyFilter(): void {
@@ -281,7 +284,7 @@ struct SecondHandBookPage {
       this.pendingMajor = this.pendingMajors.join('、');
       if (this.majors.length === 0) this.loadMajors();
       this.majorPickerOriginal = this.pendingMajors.slice();
-      this.majorPickerOpen = true;
+      animateCampusFilter(() => { this.majorPickerOpen = true; });
       return;
     }
     this.pendingMajorMode = mode;
@@ -309,22 +312,36 @@ struct SecondHandBookPage {
       this.pendingMajors = [];
       this.pendingMajor = this.pendingMajorMode;
     }
-    this.majorPickerOpen = false;
+    this.closeMajorPicker();
+  }
+
+  private closeMajorPicker(): void {
+    animateCampusFilter(() => { this.majorPickerOpen = false; });
+  }
+
+  @Builder
+  private filterToolbar() {
+    Row() {
+      Text('‹').fontSize(42).width(48).onClick(() => router.back());
+      Text('二手书').fontSize(28).fontWeight(FontWeight.Bold).margin({ left: 12 });
+      Blank().layoutWeight(1);
+      Image($r('app.media.filter')).width(24).height(24).margin({ right: 18 })
+        .accessibilityText(this.filterOpen ? '收起筛选' : '展开筛选').onClick(() => {
+          if (this.filterOpen) this.closeFilter(); else this.openFilter();
+        });
+      Image($r('app.media.search')).width(25).height(25).margin({ right: 18 }).onClick(() => {
+        if (this.filterOpen) this.closeFilter();
+        this.searching = !this.searching;
+      });
+      Image(this.avatarUrl || $r('app.media.ic_default_avatar')).width(44).height(44).borderRadius(22).objectFit(ImageFit.Cover);
+    }.width('100%').height(76).padding({ left: 14, right: 24 }).backgroundColor('#F5F6F8')
+      .position({ x: 0, y: 0 })
   }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
     Column() {
-      Row() {
-        Text('‹').fontSize(42).width(48).onClick(() => router.back());
-        Text('二手书').fontSize(28).fontWeight(FontWeight.Bold).margin({ left: 12 });
-        Blank().layoutWeight(1);
-        Image($r('app.media.filter')).width(24).height(24).margin({ right: 18 }).onClick(() => {
-          if (this.filterOpen) this.closeFilter(); else this.openFilter();
-        });
-        Image($r('app.media.search')).width(25).height(25).margin({ right: 18 }).onClick(() => { this.searching = !this.searching; });
-        Image(this.avatarUrl || $r('app.media.ic_default_avatar')).width(44).height(44).borderRadius(22).objectFit(ImageFit.Cover);
-      }.width('100%').height(76).padding({ left: 14, right: 24 }).backgroundColor('#F5F6F8');
+      Blank().height(76)
 
       if (this.searching) {
         Row() {
@@ -392,7 +409,7 @@ struct SecondHandBookPage {
                     .onClick(() => {
                       this.majorPickerOriginalMode = this.pendingMajorMode;
                       this.majorPickerOriginal = this.pendingMajors.slice();
-                      this.majorPickerOpen = true;
+                      animateCampusFilter(() => { this.majorPickerOpen = true; });
                       if (this.majors.length === 0) this.loadMajors();
                     });
                 }
@@ -428,10 +445,13 @@ struct SecondHandBookPage {
           }
           .width('92%').height('62%').backgroundColor(Color.White).borderRadius(16)
           .shadow({ radius: 12, color: '#22000000', offsetY: 3 })
+          .transition(campusFilterTransition())
+          .gesture(TapGesture().onAction(() => this.closeFilter()))
         }
         .width('100%').height('100%').padding({ top: 86, bottom: 24 })
         .alignItems(HorizontalAlign.Center)
         .backgroundColor('#66000000')
+        .transition(TransitionEffect.OPACITY)
       }
 
       if (this.filterOpen && this.majorPickerOpen) {
@@ -481,12 +501,15 @@ struct SecondHandBookPage {
               Divider().vertical(true).height(24).color('#EEEEEE');
               Text('确定').fontSize(17).fontWeight(FontWeight.Medium).fontColor('#20C894')
                 .textAlign(TextAlign.Center).layoutWeight(1).height(52)
-                .onClick(() => { this.majorPickerOpen = false; });
+                .onClick(() => this.closeMajorPicker());
             }.width('100%').alignItems(VerticalAlign.Center);
           }.width('88%').height('72%').backgroundColor(Color.White).borderRadius(20)
-            .shadow({ radius: 18, color: '#33000000', offsetY: 6 });
-        }.width('100%').height('100%');
+            .shadow({ radius: 18, color: '#33000000', offsetY: 6 })
+            .transition(campusFilterTransition())
+            .gesture(TapGesture().onAction(() => this.cancelMajorPicker()));
+        }.width('100%').height('100%').transition(TransitionEffect.OPACITY);
       }
+      this.filterToolbar()
     }.width('100%').height('100%');
   }
 }

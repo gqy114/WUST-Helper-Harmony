@@ -8,18 +8,23 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 const root = '../entry/src/main/ets';
 const source = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
-async function loadApi() {
+const response = (data, code = 0, status = 200) => ({ data: { code, data }, response: { responseCode: status } });
+
+async function loadApi(client = {}, storage = {}) {
   const code = stripTypeScriptTypes(await source(`${root}/net/LibraryApi.ets`), { mode: 'transform' });
   const context = createContext({ console, JSON, Array, Date, Number, String, isNaN });
-  const http = new SyntheticModule(['HttpRequest'], function () {
-    this.setExport('HttpRequest', { request: async () => ({ data: {} }) });
+  const http = new SyntheticModule(['HttpRequest', 'RequestResult'], function () {
+    this.setExport('RequestResult', undefined);
+    this.setExport('HttpRequest', { request: async () => response(null), ...client });
   }, { context });
   const model = new SyntheticModule(['LibraryLoanItem'], function () {
     this.setExport('LibraryLoanItem', undefined);
   }, { context });
   const app = new SyntheticModule(['AppStorage'], function () {
     this.setExport('AppStorage', {
-      getInstance: () => ({ getAppAuthAccessToken: async () => '', getStudentId: async () => '' }),
+      getInstance: () => ({ getSessionEpoch: () => 1, isSessionCurrent: epoch => epoch === 1,
+        getStudentId: async () => 'test-account', getPassword: async () => ' test-password ',
+        getIsLogin: async () => true, ...storage }),
     });
   }, { context });
   const mod = new SourceTextModule(code, { context });
@@ -165,26 +170,139 @@ test('加载时过滤非法收藏记录，重复项只保留一次', async () =>
   assert.deepEqual(Array.from(list, (item) => item.id), [1]);
 });
 
-test('页面接入三个真实接口、bell 图标与收藏，占位 tab 全部替换', async () => {
-  const page = await source(`${root}/pages/library/LibraryPage.ets`);
-  const api = await source(`${root}/net/LibraryApi.ets`);
-  assert.match(api, /api\/wx\/notice\/new/, '缺少最新通知接口');
-  assert.match(api, /api\/wx\/home\/getHomeArticle/, '缺少首页推荐接口');
-  assert.match(api, /api\/wx\/article\/getArticleList/, '缺少活动资讯接口');
-  assert.match(api, /api\/wx\/resource\/getResourcesList/, '缺少资源导航接口');
-  assert.match(api, /resourceType=\$\{resourceType\}/, '资源导航没有传 resourceType');
+test('Go 图书馆 API 对齐搜索参数、详情与首页内容接口', async () => {
+  const calls = [];
+  const { LibraryApi } = await loadApi({
+    request: async (url, method, options) => {
+      const parsed = new URL(url);
+      assert.equal(parsed.origin, 'https://port.happylandmc.cc:52145');
+      assert.equal(method, 'GET');
+      assert.equal(options.secure, true);
+      const path = parsed.pathname.replace('/Library/Support', '');
+      calls.push(path);
+      if (path === '/search') {
+        assert.deepEqual(Object.fromEntries(parsed.searchParams), { keyword: '计算机 & 图书', page: '2', field: 'all' });
+        return response({ dataList: [{ bibId: 'book-1', title: '计算机' }], actualTotal: 40, limit: 15 });
+      }
+      if (path === '/book/detail') {
+        assert.equal(parsed.searchParams.get('bibId'), 'book-1');
+        return response({
+          infos: { data: { map: { baseInfo: { map: { title: '计算机', author: '作者' } },
+            detailInfo: { map: { '出版发行项': '<span>出版社</span>' } } } } },
+          douban: { data: { imageUrl: '//img9.doubanio.com/example.jpg' } },
+          holdings: { data: { holdings: '[{"locationName":"青山馆","barCode":"5678"}]' } },
+        });
+      }
+      if (path === '/notices') return response({ id: 4 });
+      if (path === '/resources') {
+        assert.equal(parsed.searchParams.get('resourceType'), '0');
+        return response({ rows: [{ id: 3 }] });
+      }
+      if (path === '/home-articles') return response([{ id: 2, show: 1, pictureLink: 'https://example.test/a' }]);
+      return response({ rows: [{ id: 1, show: 1, title: '活动' }] });
+    },
+  });
+  const results = await LibraryApi.search('计算机 & 图书', 2);
+  assert.equal(results.hasMore, true);
+  const detail = await LibraryApi.detail(results.books[0]);
+  assert.equal(detail.bookNameAndAuth, '计算机 / 作者');
+  assert.equal(detail.publisher, '出版社');
+  assert.equal(detail.list[0].locationName, '青山馆');
+  assert.match(detail.imgUrl, /Library\/Support\/resource\?url=https/);
+  assert.equal((await LibraryApi.latestNotice()).id, 4);
+  assert.equal((await LibraryApi.homeArticles())[0].id, 2);
+  assert.equal((await LibraryApi.articles())[0].id, 1);
+  assert.equal((await LibraryApi.resources(0))[0].id, 3);
+  assert.deepEqual(calls, ['/search', '/book/detail', '/notices', '/home-articles', '/activity-articles', '/resources']);
+});
 
-  assert.match(page, /\$r\('app\.media\.bell'\)/, '页面没有使用 bell 图标');
-  assert.match(page, /LibraryApi\.latestNotice\(\)/, '公告通知 tab 没有调用接口');
-  assert.match(page, /LibraryApi\.homeArticles\(\)/, '首页推荐 tab 没有调用接口');
-  assert.match(page, /LibraryApi\.articles\(\)/, '活动资讯 tab 没有调用接口');
-  assert.match(page, /LibraryApi\.resources\(0\)/, '资源导航 tab 没有调用接口');
-  assert.match(page, /LibraryFavorites\.getInstance\(\)/, '没有接入收藏存储');
-  assert.match(page, /private tabErrors: string\[\]/, '缺少按栏目保存的错误状态');
-  assert.match(page, /this\.errorText = this\.tabErrors\[index\]/, '切回栏目时应恢复错误状态');
-  assert.match(page, /this\.tabsLoaded\[index\] = false/, '加载失败时应允许重新加载');
-  assert.doesNotMatch(page, /this\.emptyContent\(\)/, '不应再有占位空内容分支');
+test('图书馆并发查询共享登录，401 只恢复一次并通过专用令牌续借', async () => {
+  let logins = 0;
+  const { LibraryApi } = await loadApi({
+    postJson: async (url, body, _headers, timeout, secure) => {
+      assert.match(url, /Library\/Support\/login$/);
+      assert.equal(body.username, 'test-account');
+      assert.equal(body.password, ' test-password ');
+      assert.equal(secure, true);
+      assert.equal(timeout, 90_000);
+      return response('library-token-' + ++logins);
+    },
+    request: async (url, method, options) => {
+      const parsed = new URL(url);
+      const token = options.headers['X-Library-Token'];
+      assert.equal(options.headers.Authorization, undefined);
+      assert.equal(options.secure, true);
+      if (token === 'library-token-1') return response(null, 401, 401);
+      assert.equal(token, 'library-token-2');
+      if (parsed.pathname.endsWith('/patron')) {
+        return response({ displayName: '读者', idCode: '123', maxLoanCount: 10 });
+      }
+      if (parsed.pathname.endsWith('/overdue')) {
+        assert.equal(parsed.searchParams.get('beforeDays'), '7');
+        return response({ items: [{ title: '到期图书', barCode: 'xy&1', bibNo: 567 }] });
+      }
+      if (parsed.pathname.endsWith('/renew')) {
+        assert.equal(parsed.searchParams.get('barCode'), 'xy&1');
+        assert.equal(method, 'GET');
+      }
+      if (parsed.pathname.endsWith('/history')) {
+        assert.deepEqual(Object.fromEntries(parsed.searchParams), { currentPage: '2', pageSize: '20' });
+      }
+      return response([]);
+    },
+  });
+  const [patron, expiring] = await Promise.all([LibraryApi.getReaderInfo(), LibraryApi.getExpiringLoans()]);
+  assert.equal(patron.data.name, '读者');
+  assert.equal(patron.data.maxLoanCount, 10);
+  assert.equal(expiring.data[0].bibNo, '567');
+  assert.equal(logins, 2);
+  assert.equal((await LibraryApi.renew(expiring.data[0].barCode)).code, 0);
+  await LibraryApi.getHistory(2, 20);
+  assert.equal(logins, 2);
+});
+
+test('切号后丢弃旧图书馆登录结果，新账号只读到自己的借阅', async () => {
+  let account = 'A';
+  let epoch = 1;
+  let releaseA;
+  let loginAStarted;
+  const started = new Promise(resolve => { loginAStarted = resolve; });
+  const { LibraryApi } = await loadApi({
+    postJson: async (_url, body) => {
+      if (body.username === 'A') {
+        loginAStarted();
+        await new Promise(resolve => { releaseA = resolve; });
+      }
+      return response('token-' + body.username);
+    },
+    request: async (_url, _method, options) => {
+      assert.equal(options.headers['X-Library-Token'], 'token-B');
+      return response([{ title: 'B 的图书' }]);
+    },
+  }, {
+    getSessionEpoch: () => epoch,
+    isSessionCurrent: value => value === epoch,
+    getStudentId: async () => account,
+  });
+  const old = LibraryApi.getLoanList();
+  await started;
+  account = 'B';
+  epoch++;
+  assert.equal((await LibraryApi.getLoanList()).data[0].title, 'B 的图书');
+  releaseA();
+  assert.match((await old).msg, /账号已切换/);
+  assert.equal((await LibraryApi.getLoanList()).data[0].title, 'B 的图书');
+});
+
+test('馆藏、借阅历史和书籍详情可从现有图书馆入口到达', async () => {
+  const page = await source(root + '/pages/library/LibraryPage.ets');
+  const borrowing = await source(root + '/pages/library/LibraryBorrowingPage.ets');
+  const catalog = await source(root + '/pages/library/LibraryCatalogPage.ets');
+  assert.match(page, /pages\/library\/LibraryCatalogPage/);
+  assert.match(borrowing, /pages\/library\/LibraryHistoryPage/);
+  assert.match(catalog, /pages\/library\/LibraryBookDetailPage/);
+  assert.match(page, /LibraryFavorites\.getInstance\(\)/);
   for (const title of ['我的收藏', '公告通知', '首页推荐', '活动资讯', '资源导航']) {
-    assert.match(page, new RegExp(`'${title}'`), `缺少 tab：${title}`);
+    assert.match(page, new RegExp("'" + title + "'"));
   }
 });

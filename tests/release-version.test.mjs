@@ -32,7 +32,13 @@ test('页面版本号从 bundle 读取，不再写死', async () => {
 
 test('AppVersion 读取 bundleManager 的 versionName 并提供缓存', async () => {
   const util = await source(`${root}entry/src/main/ets/utils/AppVersion.ets`);
+  const app = await source(`${root}AppScope/app.json5`);
+  const version = /"versionName":\s*"([^"]+)"/.exec(app);
+  const fallback = /readonly fallback:\s*string\s*=\s*'([^']+)'/.exec(util);
+  assert.ok(version, '缺少安装包版本');
+  assert.ok(fallback, '缺少页面兜底版本');
+  assert.equal(fallback[1], version[1], '页面兜底必须与安装包版本一致');
   assert.match(util, /bundleManager\.getBundleInfoForSelfSync/, '没有读取安装包版本');
   assert.match(util, /info\.versionName/, '没有取 versionName');
-  assert.match(util, /return `v\$\{name \|\| '1\.0\.5'\}`/, '兜底版本号不一致');
+  assert.match(util, /return `v\$\{name \|\| AppVersion\.fallback\}`/, '页面没有使用兜底版本');
 });

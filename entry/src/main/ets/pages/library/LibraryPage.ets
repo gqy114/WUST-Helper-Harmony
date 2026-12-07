@@ -44,7 +44,7 @@ struct LibraryPage {
     { title: '即将超期', description: '查看 7 天内到期图书并续借', icon: $r('app.media.about_to_expire'), route: 'pages/library/LibraryExpiringPage' },
   ];
 
-  aboutToAppear(): void {
+  onPageShow(): void {
     this.refreshFavorites();
   }
 
@@ -124,15 +124,24 @@ struct LibraryPage {
 
   private openEntry(item: LibraryEntry): void {
     if (item.route === 'catalog') {
-      router.pushUrl({ url: 'pages/common/WebPage', params: { title: '馆藏查询', url: 'https://libsys.wust.edu.cn/' } });
+      router.pushUrl({ url: 'pages/library/LibraryCatalogPage' });
       return;
     }
     router.pushUrl({ url: item.route });
   }
 
   private openLink(title: string, url: string): void {
-    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) return;
     router.pushUrl({ url: 'pages/common/WebPage', params: { title: title || '图书馆', url } });
+  }
+
+  private openFavorite(item: LibraryFavorite): void {
+    if (item.kind === 'book') {
+      router.pushUrl({ url: 'pages/library/LibraryBookDetailPage',
+        params: { book: { title: item.title, bibId: item.bibId, bibNo: item.bibNo, isbn: item.isbn } } });
+      return;
+    }
+    this.openLink(item.title, item.link);
   }
 
   private formatDate(value?: string): string {
@@ -285,7 +294,7 @@ struct LibraryPage {
             }
             .width('100%').padding({ left: 22, right: 22, top: 18, bottom: 18 }).backgroundColor(Color.White)
             .border({ width: { bottom: 1 }, color: '#EFEFEF' })
-            .onClick(() => this.openLink(item.title, item.link))
+            .onClick(() => this.openFavorite(item))
           }
         }, (item: LibraryFavorite) => `${item.kind}-${item.id}`)
       }.width('100%').layoutWeight(1).backgroundColor(Color.White)

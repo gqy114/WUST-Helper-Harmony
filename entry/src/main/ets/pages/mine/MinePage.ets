@@ -1,3 +1,4 @@
+import { CourseReminderService } from '../../service/CourseReminderService';
 /**
  * MinePage — 个人中心主页面
  *
@@ -280,6 +281,7 @@ struct MinePage {
     await s.setTokenUpdateTime(0);
     await s.setTokenLastUseTime(0);
     await s.setIsLogin(false);
+    CourseReminderService.refreshInBackground();
     await s.setMessage('');
     await StorageUtil.clearLoginInfo();
   }
