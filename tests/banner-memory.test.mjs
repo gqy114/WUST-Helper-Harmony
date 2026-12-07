@@ -50,10 +50,13 @@ test('同一图片更换解码尺寸时只保护当前尺寸，旧尺寸按上�
     RequestMethod: { GET: 1 }, HttpDataType: { ARRAY_BUFFER: 1 },
   };
   let released = 0;
+  let releaseDecode;
+  let holdDecode = false;
   const sizes = [];
   const image = { createImageSource: () => ({
     getImageInfo: async () => ({ size: { width: 1200, height: 600 } }),
     createPixelMap: async options => {
+      if (holdDecode) await new Promise(resolve => { releaseDecode = resolve; });
       sizes.push([options.desiredSize.width, options.desiredSize.height]);
       return { getPixelBytesNumber: () => 9 * 1024 * 1024, release: () => released++ };
     },
@@ -74,6 +77,25 @@ test('同一图片更换解码尺寸时只保护当前尺寸，旧尺寸按上�
   }
   assert.equal(released, 1);
   assert.deepEqual(sizes, [[600, 300], [600, 300], [600, 300]]);
+
+  loader.setActive([900, 1100, 1200].map(width => loader.displayKey(url, width, 300)));
+  assert.equal(await loader.load(url, 1200, 300), undefined);
+  assert.equal(loader.cacheBytes(), 18 * 1024 * 1024);
+  assert.equal(released, 2, '预算不足时只释放刚解码的图');
+
+  holdDecode = true;
+  const stale = loader.load(url, 1200, 300);
+  while (!releaseDecode) await new Promise(resolve => setImmediate(resolve));
+  loader.clearCache();
+  assert.equal(loader.cacheBytes(), 0);
+  assert.equal(released, 2, '仍在展示的图等待页面释放引用');
+  holdDecode = false;
+  const current = await loader.load(url, 1200, 300);
+  releaseDecode();
+  assert.equal(await stale, undefined);
+  assert.equal(loader.peek(url, 1200, 300), current);
+  assert.equal(loader.cacheBytes(), 9 * 1024 * 1024);
+  assert.equal(released, 3);
 });
 
 test('连续加载十张图片时只保留当前页，缓存不超过 24MiB', async () => {

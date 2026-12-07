@@ -28,6 +28,7 @@ export class BannerImageLoader {
   // 当前轮播展示的 URL 和解码尺寸；淘汰时跳过，避免释放使用中的图片。
   private static activeKeys: string[] = [];
   private static totalBytes: number = 0;
+  private static cacheGeneration: number = 0;
   private static readonly failedAt: Map<string, number> = new Map();
 
   static setActive(keys: string[]): void {
@@ -44,6 +45,22 @@ export class BannerImageLoader {
       if (pair[1].pixelMap === pixelMap) return pair[0];
     }
     return '';
+  }
+
+  static generation(): number { return BannerImageLoader.cacheGeneration; }
+
+  static cacheBytes(): number { return BannerImageLoader.totalBytes; }
+
+  static clearCache(): void {
+    BannerImageLoader.cacheGeneration++;
+    for (const pair of BannerImageLoader.cache) {
+      if (!BannerImageLoader.isActive(pair[0])) pair[1].pixelMap.release();
+    }
+    // 正在展示的图交给页面释放引用，避免清理时使组件持有的 PixelMap 失效。
+    BannerImageLoader.cache.clear();
+    BannerImageLoader.inflight.clear();
+    BannerImageLoader.totalBytes = 0;
+    BannerImageLoader.clearFailures();
   }
 
   static clearFailures(): void {
@@ -73,8 +90,8 @@ export class BannerImageLoader {
     BannerImageLoader.cache.set(key, entry);
   }
 
-  private static evictIfNeeded(): void {
-    while (BannerImageLoader.totalBytes > MAX_CACHE_BYTES) {
+  private static evictIfNeeded(incomingBytes: number = 0): void {
+    while (BannerImageLoader.totalBytes + incomingBytes > MAX_CACHE_BYTES) {
       let victimKey = '';
       let victim: BannerCacheEntry | undefined = undefined;
       for (const pair of BannerImageLoader.cache) {
@@ -167,8 +184,13 @@ export class BannerImageLoader {
     const pending = BannerImageLoader.inflight.get(cacheKey);
     if (pending) return pending;
 
+    const generation = BannerImageLoader.cacheGeneration;
     const task: Promise<image.PixelMap | undefined> = (async (): Promise<image.PixelMap | undefined> => {
       const pixelMap = await BannerImageLoader.fetchPixelMap(key, width, height);
+      if (generation !== BannerImageLoader.cacheGeneration) {
+        if (pixelMap) pixelMap.release();
+        return undefined;
+      }
       if (!pixelMap) {
         BannerImageLoader.markFailed(cacheKey);
         return undefined;
@@ -178,18 +200,22 @@ export class BannerImageLoader {
         pixelMap.release();
         return undefined;
       }
+      BannerImageLoader.evictIfNeeded(bytes);
+      if (BannerImageLoader.totalBytes + bytes > MAX_CACHE_BYTES) {
+        pixelMap.release();
+        return undefined;
+      }
       const entry: BannerCacheEntry = { pixelMap, bytes };
       BannerImageLoader.cache.set(cacheKey, entry);
       BannerImageLoader.totalBytes += bytes;
-      BannerImageLoader.evictIfNeeded();
       BannerImageLoader.failedAt.delete(cacheKey);
-      return BannerImageLoader.cache.has(cacheKey) ? pixelMap : undefined;
+      return pixelMap;
     })();
     BannerImageLoader.inflight.set(cacheKey, task);
     try {
       return await task;
     } finally {
-      BannerImageLoader.inflight.delete(cacheKey);
+      if (BannerImageLoader.inflight.get(cacheKey) === task) BannerImageLoader.inflight.delete(cacheKey);
     }
   }
 }

@@ -112,6 +112,7 @@ struct MainPage {
   @State private bannerPixels: Map<string, image.PixelMap> = new Map();
   private readonly pendingBannerKeys: Set<string> = new Set();
   private bannerIndex: number = 0;
+  private bannerCacheGeneration: number = BannerImageLoader.generation();
   private bannerLoading: boolean = false;
   @State private homeNoticeText: string = '公告：欢迎使用武科大助手，随时随地开启校园之旅';
   @State private campusWallUnread: number = 0;
@@ -173,8 +174,8 @@ struct MainPage {
     this.verifyLoginState();
     this.startCommunityBadgeRefresh();
     // 断网恢复后返回首页 / 切回首页时：只对还没拿到图的 banner 重试一次。
-    if (this.homeBanners.length > 0 &&
-      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)))) {
+    if (this.homeBanners.length > 0 && (this.bannerCacheGeneration !== BannerImageLoader.generation() ||
+      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner))))) {
       BannerImageLoader.clearFailures();
       this.failedBannerKeys = [];
       this.loadBannerPixels();
@@ -530,6 +531,13 @@ struct MainPage {
   }
 
   private async loadBannerPixels(): Promise<void> {
+    const generation = BannerImageLoader.generation();
+    if (generation !== this.bannerCacheGeneration) {
+      this.bannerCacheGeneration = generation;
+      this.bannerPixels = new Map();
+      this.failedBannerKeys = [];
+      this.pendingBannerKeys.clear();
+    }
     this.syncActiveBanner();
     const banner = this.activeBanner();
     if (!banner) return;
@@ -551,6 +559,7 @@ struct MainPage {
     this.pendingBannerKeys.add(key);
     try {
       const pixel = await BannerImageLoader.load(banner.imageUrl, width, height);
+      if (generation !== BannerImageLoader.generation()) return;
       const current = this.activeBanner();
       if (!current || this.bannerKey(current) !== key) return;
       this.pruneBannerPixels();
@@ -568,7 +577,7 @@ struct MainPage {
         this.failedBannerKeys = this.failedBannerKeys.filter((value: string) => value !== key);
       }
     } finally {
-      this.pendingBannerKeys.delete(key);
+      if (generation === this.bannerCacheGeneration) this.pendingBannerKeys.delete(key);
     }
   }
 
