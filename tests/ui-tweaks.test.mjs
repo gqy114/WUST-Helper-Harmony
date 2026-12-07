@@ -107,7 +107,7 @@ test('二手书筛选确认后同时应用专业、校区和排序，取消后�
   const source = await src('pages/campus/SecondHandBookPage.ets');
   const methods = source.slice(source.indexOf('  private campusMatches('), source.indexOf('  private togglePendingMajor('));
   const Page = runInNewContext(stripTypeScriptTypes('class Page {\n' + methods + '\n}; Page;'), {
-    animateTo: (_, task) => task(), Curve: { EaseInOut: 0 },
+    animateCampusFilter: (task) => task(),
   });
   const page = Object.assign(new Page(), {
     activeMajorMode: '全部专业', activeMajors: [], activeCampus: '全部校区', activeSort: '默认排序',

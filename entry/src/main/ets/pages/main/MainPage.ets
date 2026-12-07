@@ -17,6 +17,7 @@ import router from '@ohos.router';
 import { HomeBanner, HomeContentApi, HomeNotice } from '../../net/HomeContentApi';
 import { BannerImageLoader } from '../../utils/BannerImageLoader';
 import { CommunityNoticeService } from '../../service/CommunityNoticeService';
+import { display } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { CampusWallApi } from '../../net/CampusWallApi';
@@ -110,6 +111,8 @@ struct MainPage {
   @State private failedBannerKeys: string[] = [];
   // 自己抓取解码后的 banner 图：状态码异常但响应体是图片时也能显示。
   @State private bannerPixels: Map<string, image.PixelMap> = new Map();
+  private readonly pendingBannerKeys: Set<string> = new Set();
+  private bannerIndex: number = 0;
   private bannerCacheGeneration: number = BannerImageLoader.generation();
   private bannerLoading: boolean = false;
   @State private homeNoticeText: string = '公告：欢迎使用武科大助手，随时随地开启校园之旅';
@@ -171,15 +174,11 @@ struct MainPage {
     this.refreshCatEasterEgg();
     this.verifyLoginState();
     this.startCommunityBadgeRefresh();
-    if (this.bannerCacheGeneration !== BannerImageLoader.generation()) {
-      this.bannerCacheGeneration = BannerImageLoader.generation();
-      this.bannerPixels = new Map();
-      this.failedBannerKeys = [];
-    }
     // 断网恢复后返回首页 / 切回首页时：只对还没拿到图的 banner 重试一次。
-    if (this.homeBanners.length > 0 &&
-      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)))) {
+    if (this.homeBanners.length > 0 && (this.bannerCacheGeneration !== BannerImageLoader.generation() ||
+      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner))))) {
       BannerImageLoader.clearFailures();
+      this.failedBannerKeys = [];
       this.loadBannerPixels();
     }
   }
@@ -470,40 +469,117 @@ struct MainPage {
   }
 
   private bannerPixel(banner: HomeBanner): image.PixelMap | undefined {
-    return this.bannerPixels.get(this.bannerKey(banner));
+    const pixel = this.bannerPixels.get(this.bannerKey(banner));
+    return pixel && BannerImageLoader.owns(pixel) ? pixel : undefined;
   }
 
-  /** 优先用自行解码的图片，没有时退回网络 URL（由 onError 兜底）。 */
-  private bannerSource(banner: HomeBanner): image.PixelMap | string {
-    const pixel = this.bannerPixel(banner);
-    if (pixel) return pixel;
-    return banner.imageUrl;
+  private bannerSource(banner: HomeBanner): image.PixelMap | Resource {
+    return this.bannerPixel(banner) ??
+      BannerImageLoader.peek(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()) ??
+      $r('app.media.default_banner');
   }
 
-  /** 逐张抓取 banner 图片字节并解码，成功后替换 Image 的网络加载。 */
-  private async loadBannerPixels(): Promise<void> {
-    if (this.bannerLoading) return;
-    this.bannerLoading = true;
-    const cacheGeneration = BannerImageLoader.generation();
+  private bannerDecodeWidth(): number {
     try {
-      const banners = this.homeBanners;
-      for (let i = 0; i < banners.length; i++) {
-        const banner = banners[i];
-        const key = this.bannerKey(banner);
-        if (this.bannerPixels.has(key)) continue;
-        const pixel = await BannerImageLoader.load(banner.imageUrl);
-        if (cacheGeneration !== BannerImageLoader.generation()) break;
-        if (!pixel) continue;
-        const next = new Map<string, image.PixelMap>(this.bannerPixels);
-        next.set(key, pixel);
-        this.bannerPixels = next;
-        // 之前网络加载失败被隐藏的 banner，解码成功后要重新显示。
-        if (this.failedBannerKeys.indexOf(key) >= 0) {
-          this.failedBannerKeys = this.failedBannerKeys.filter((value: string) => value !== key);
-        }
+      const screen = display.getDefaultDisplaySync();
+      return Math.max(1, Math.round(screen.width - 32 * screen.densityPixels));
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  private bannerDecodeHeight(): number {
+    try {
+      return Math.max(1, Math.round(150 * display.getDefaultDisplaySync().densityPixels));
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  private activeBanner(): HomeBanner | undefined {
+    const banners = this.visibleBanners();
+    const index = Math.max(0, Math.min(this.bannerIndex, banners.length - 1));
+    return banners[index];
+  }
+
+  private syncActiveBanner(): void {
+    const banner = this.activeBanner();
+    const keys: string[] = [];
+    if (banner) {
+      keys.push(BannerImageLoader.displayKey(banner.imageUrl, this.bannerDecodeWidth(), this.bannerDecodeHeight()));
+      const held = this.bannerPixel(banner);
+      const heldKey = held ? BannerImageLoader.keyOf(held) : '';
+      // 窗口变宽后旧尺寸图仍在显示，必须和新尺寸一起保护，不能被其他下载挤掉。
+      if (heldKey.length > 0 && keys.indexOf(heldKey) < 0) keys.push(heldKey);
+    }
+    BannerImageLoader.setActive(keys);
+    this.pruneBannerPixels();
+  }
+
+  private pruneBannerPixels(): void {
+    const width = this.bannerDecodeWidth();
+    const height = this.bannerDecodeHeight();
+    const next = new Map<string, image.PixelMap>();
+    let changed = false;
+    // Swiper 在 onChange 之前就会绘制目标页。保留缓存仍持有的像素给动画使用。
+    for (const banner of this.homeBanners) {
+      const key = this.bannerKey(banner);
+      const pixel = this.bannerPixel(banner) ?? BannerImageLoader.peek(banner.imageUrl, width, height);
+      if (!pixel) continue;
+      next.set(key, pixel);
+      if (this.bannerPixels.get(key) !== pixel) changed = true;
+    }
+    if (changed || next.size !== this.bannerPixels.size) this.bannerPixels = next;
+  }
+
+  private async loadBannerPixels(): Promise<void> {
+    const generation = BannerImageLoader.generation();
+    if (generation !== this.bannerCacheGeneration) {
+      this.bannerCacheGeneration = generation;
+      this.bannerPixels = new Map();
+      this.failedBannerKeys = [];
+      this.pendingBannerKeys.clear();
+    }
+    this.syncActiveBanner();
+    const banner = this.activeBanner();
+    if (!banner) return;
+    const width = this.bannerDecodeWidth();
+    const height = this.bannerDecodeHeight();
+    const displayKey = BannerImageLoader.displayKey(banner.imageUrl, width, height);
+    const held = this.bannerPixel(banner);
+    if (held && BannerImageLoader.keyOf(held) === displayKey) return;
+    // 已缓存时同步挂上像素，Swiper 切换动画第一帧就能显示，不再闪占位。
+    const cached = BannerImageLoader.peek(banner.imageUrl, width, height);
+    if (cached) {
+      const nextCached = new Map<string, image.PixelMap>(this.bannerPixels);
+      nextCached.set(this.bannerKey(banner), cached);
+      this.bannerPixels = nextCached;
+      return;
+    }
+    const key = this.bannerKey(banner);
+    if (this.pendingBannerKeys.has(key)) return;
+    this.pendingBannerKeys.add(key);
+    try {
+      const pixel = await BannerImageLoader.load(banner.imageUrl, width, height);
+      if (generation !== BannerImageLoader.generation()) return;
+      const current = this.activeBanner();
+      if (!current || this.bannerKey(current) !== key) return;
+      this.pruneBannerPixels();
+      if (!this.homeBanners.some((item: HomeBanner) => this.bannerKey(item) === key)) return;
+      if (!pixel) {
+        this.markBannerFailed(banner);
+        if (this.activeBanner()) this.loadBannerPixels();
+        return;
+      }
+      if (!BannerImageLoader.owns(pixel)) return;
+      const next = new Map<string, image.PixelMap>(this.bannerPixels);
+      next.set(key, pixel);
+      this.bannerPixels = next;
+      if (this.failedBannerKeys.indexOf(key) >= 0) {
+        this.failedBannerKeys = this.failedBannerKeys.filter((value: string) => value !== key);
       }
     } finally {
-      this.bannerLoading = false;
+      if (generation === this.bannerCacheGeneration) this.pendingBannerKeys.delete(key);
     }
   }
 
@@ -804,6 +880,10 @@ struct MainPage {
         }
         .width('100%')
         .height(150)
+        .onChange((index: number) => {
+          this.bannerIndex = index;
+          this.loadBannerPixels();
+        })
         .autoPlay(this.visibleBanners().length > 1)
         .interval(4500)
         .loop(this.visibleBanners().length > 1)
