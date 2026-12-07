@@ -16,6 +16,7 @@ import { promptAction } from '@kit.ArkUI';
 import router from '@ohos.router';
 import { HomeBanner, HomeContentApi, HomeNotice } from '../../net/HomeContentApi';
 import { BannerImageLoader } from '../../utils/BannerImageLoader';
+import { CommunityNoticeService } from '../../service/CommunityNoticeService';
 import { display } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
@@ -243,6 +244,7 @@ struct MainPage {
       const now = Date.now();
       if (now - this.communityPostsPolledAt < 60_000) return;
       this.communityPostsPolledAt = now;
+      CommunityNoticeService.check();
       // 优先请求聚合接口，一次拿齐五个板块 + 通知未读数。
       try {
         // 记录请求发出时的已读代次：请求期间打开板块，旧统计结果必须丢弃。
