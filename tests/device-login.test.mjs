@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createHmac } from 'node:crypto';
 
 const source = (path) => readFile(new URL(`../entry/src/main/ets/net/${path}`, import.meta.url), 'utf8');
 
@@ -29,10 +30,11 @@ test('学校请求转发只允许指定教务域名且不跟随重定向', async
   assert.match(ws, /MAX_BODY_BYTES: number = 10 \* 1024 \* 1024/);
 });
 
-test('本科登录优先设备登录，失败回退旧登录；可用 Cookie 换 App 会话', async () => {
+test('本科手动登录使用设备登录，模拟模式保留旧入口，Cookie 可换 App 会话', async () => {
   const page = await readFile(new URL('../entry/src/main/ets/pages/login/LoginPage.ets', import.meta.url), 'utf8');
-  assert.match(page, /UndergradDeviceLogin\.login\(sid, pwd\)/);
-  assert.match(page, /ApiService\.loginUndergrad\(sid, pwd\)/, '设备登录失败时没有回退');
+  assert.match(page, /UndergradDeviceLogin\.login\(sid, pwd, \{/);
+  assert.match(page, /getUseMock\(\)\) \{\s*resp = await ApiService\.loginUndergrad\(sid, pwd\)/);
+  assert.doesNotMatch(page, /UndergradDeviceLogin\.canFallback/);
   assert.match(page, /saveDeviceAppAuth/, '没有保存设备登录返回的 App 会话');
   const restore = await source('ApiService.ts');
   assert.match(restore, /UndergradDeviceLogin\.complete\(studentId, cookie\)/);
@@ -119,19 +121,28 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
   }
 });
 
-async function loadDeviceLogin(socket, remote = {}, exposeRelay = false) {
+async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
+  decrypt = () => assert.fail('unexpected decrypt'), encrypt = async () => new Uint8Array(16),
+  generateOtp = () => assert.fail('unexpected OTP request'), campusHttp = {},
+  otpStore = { loadSchoolOtp: async () => '', saveSchoolOtp: async () => {} }) {
   const context = createContext({ console, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
-  const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest };', { mode: 'transform' });
+  const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest, LoginSchoolRelay };', { mode: 'transform' });
   const module = new SourceTextModule(code, { context });
   const imports = {
-    '@kit.NetworkKit': { webSocket: { createWebSocket: () => socket }, http: {} },
+    '@kit.NetworkKit': { webSocket: { createWebSocket: () => socket }, http: campusHttp },
     '@kit.ArkTS': { url: { URL } },
     '@kit.RemoteCommunicationKit': { rcp: remote },
     '@kit.BasicServicesKit': { BusinessError: undefined },
+    './SchoolOtp': { generateSchoolOtp: generateOtp },
+    './SchoolOtpEnrollment': { readSchoolOtpEnrollment: async value => {
+      assert.equal(value, 'data:image/png;base64,mock');
+      return 'mock-enrollment-token';
+    } },
+    './SchoolOtpStore': otpStore,
     './DeviceLoginCrypto': {
-      aesGcmDecrypt: () => assert.fail('unexpected decrypt'),
-      aesGcmEncrypt: async () => new Uint8Array(16),
+      aesGcmDecrypt: decrypt,
+      aesGcmEncrypt: encrypt,
       base64Decode: () => new Uint8Array(16),
       base64Encode: () => 'encoded',
       bytesToString: () => assert.fail('unexpected binary frame'),
@@ -148,8 +159,189 @@ async function loadDeviceLogin(socket, remote = {}, exposeRelay = false) {
     }, { context });
   });
   await module.evaluate();
+  if (exposeRelay === 'campus') return module.namespace.LoginSchoolRelay;
   return exposeRelay ? module.namespace.relaySchoolRequest : module.namespace.UndergradDeviceLogin;
 }
+
+test('本科设备登录在同一个加密连接完成短信验证、令牌绑定和结果返回', async () => {
+  const callbacks = new Map();
+  const sent = [];
+  const incoming = [];
+  const steps = [];
+  const saved = [];
+  let connectionHeaders;
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async (_url, options) => { connectionHeaders = options.header; return true; },
+    send: async () => true,
+    close: async () => true,
+  }, {}, false, async () => JSON.stringify(incoming.shift()),
+  async (_key, _nonce, _aad, plaintext) => {
+    sent.push(JSON.parse(plaintext));
+    return new Uint8Array(16);
+  }, async (token, time) => {
+    assert.equal(token, 'mock-enrollment-token');
+    assert.equal(time, 1796444800000);
+    return '654321';
+  }, {}, { loadSchoolOtp: async () => '', saveSchoolOtp: async (...args) => saved.push(args) });
+  const login = device.login(' 123456789012 ', ' test password ', {
+    setCancel: () => {},
+    prompt: async challenge => {
+      steps.push(challenge.op);
+      assert.equal(challenge.token, undefined);
+      return challenge.op === 'options' ? { action: 'send' } : { action: 'sms', code: '123456' };
+    },
+  });
+  const onMessage = callbacks.get('message');
+  await onMessage(undefined, '{"kind":"key","public_key":"mock"}');
+  assert.equal(connectionHeaders['X-Wust-Login-Capabilities'], 'mfa-v2');
+  for (const [id, result] of [
+    [1, { op: 'options', bound: false, phone: '123****4567' }],
+    [2, { op: 'sms', phone: '123****4567' }],
+    [3, { op: 'enroll', otpUrl: 'data:image/png;base64,mock', systemTime: 1796444800000 }],
+    [4, { op: 'save' }],
+    [5, { op: 'save', exportToken: true }],
+  ]) {
+    incoming.push({ kind: 'mfa', id, result });
+    await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+    if (id === 3) assert.deepEqual(saved, [], '学校确认之前不能保存令牌');
+  }
+  incoming.push({ kind: 'result', result: { code: 200, data: { token: 'mock-cookie' } } });
+  await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+  assert.equal((await login).data.token, 'mock-cookie');
+  assert.deepEqual(steps, ['options', 'sms']);
+  assert.deepEqual(saved, [['123456789012', 'mock-enrollment-token']]);
+  assert.deepEqual(sent.shift(), { kind: 'start', username: '123456789012', password: ' test password ' });
+  assert.deepEqual(sent.map(frame => [frame.kind, frame.id, JSON.parse(frame.body_base64)]), [
+    ['response', 1, { action: 'send' }],
+    ['response', 2, { action: 'sms', code: '123456' }],
+    ['response', 3, { action: 'code', code: '654321' }],
+    ['response', 4, { action: 'saved' }],
+    ['response', 5, { action: 'saved', token: 'mock-enrollment-token' }],
+  ]);
+});
+
+test('自动验证先使用当前账号的本机令牌，学校拒绝后可手动验证且不会回传旧令牌', async () => {
+  const callbacks = new Map();
+  const incoming = [];
+  const sent = [];
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async () => true,
+    send: async () => true,
+    close: async () => true,
+  }, {}, false, async () => JSON.stringify(incoming.shift()), async (_key, _nonce, _aad, plaintext) => {
+    sent.push(JSON.parse(plaintext));
+    return new Uint8Array(16);
+  }, async token => {
+    assert.equal(token, 'mock-device-token');
+    return '654321';
+  }, {}, {
+    loadSchoolOtp: async studentId => {
+      assert.equal(studentId, 'test-account');
+      return 'mock-device-token';
+    },
+    saveSchoolOtp: async () => assert.fail('rejected token must not be saved'),
+  });
+  const login = device.login('test-account', 'test-password', {
+    setCancel: () => {},
+    prompt: async challenge => {
+      assert.equal(challenge.manual, true);
+      assert.equal(challenge.message, '动态码未通过');
+      return { action: 'code', code: '123456' };
+    },
+  });
+  const onMessage = callbacks.get('message');
+  await onMessage(undefined, '{"kind":"key","public_key":"mock"}');
+  for (const [id, result] of [
+    [1, { op: 'options', bound: true, token: 'mock-server-token' }],
+    [2, { op: 'options', manual: true, message: '动态码未通过' }],
+    [3, { op: 'save', exportToken: true }],
+  ]) {
+    incoming.push({ kind: 'mfa', id, result });
+    await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+  }
+  incoming.push({ kind: 'result', result: { code: 200 } });
+  await onMessage(undefined, '{"nonce":"mock","data":"mock"}');
+  assert.equal((await login).code, 200);
+  assert.deepEqual(sent.slice(1).map(frame => JSON.parse(frame.body_base64)), [
+    { action: 'code', code: '654321' }, { action: 'code', code: '123456' }, { action: 'saved' }
+  ]);
+});
+
+test('学校安全令牌按 RFC 6238 计算六位动态码，识别北京时间字符串和时间戳', async () => {
+  const context = createContext({ setTimeout: callback => callback() });
+  const code = stripTypeScriptTypes(await source('SchoolOtp.ts'), { mode: 'transform' });
+  const module = new SourceTextModule(code, { context });
+  const packages = {
+    '@kit.ArkTS': { url: { URL } },
+    '@kit.CryptoArchitectureKit': {
+      cryptoFramework: {
+        createSymKeyGenerator: () => ({ convertKey: async blob => blob.data }),
+        createMac: ({ mdName }) => {
+          let hmac;
+          return {
+            init: async key => { hmac = createHmac(mdName, key); },
+            update: async blob => hmac.update(blob.data),
+            doFinal: async () => ({ data: hmac.digest() }),
+          };
+        },
+      },
+    },
+  };
+  await module.link(path => {
+    const bindings = packages[path];
+    return new SyntheticModule(Object.keys(bindings), function () {
+      for (const [key, value] of Object.entries(bindings)) this.setExport(key, value);
+    }, { context });
+  });
+  await module.evaluate();
+  const generate = module.namespace.generateSchoolOtp;
+  const token = 'otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  assert.equal(await generate(token, 1234567890), '005924');
+  assert.equal(await generate(token, '1234567890000'), '005924');
+  assert.equal(await generate(token, '2009-02-14 07:31:30'), '005924');
+  assert.equal(await generate(token, '2009-02-14 07:31:29'), '005924');
+  await assert.rejects(generate(token, 'invalid time'));
+  await assert.rejects(generate(token + '&period=0', 1234567890));
+});
+
+test('教务 CAS 通过安卓同一校园网代理接口保持节点，失败节点按协议排除', async () => {
+  const requests = [];
+  const replies = [[200, 10], [404, 10], [200, 20], [302, 20], [200, 20]];
+  const campusHttp = {
+    RequestMethod: { POST: 'POST' },
+    HttpDataType: { STRING: 'string' },
+    createHttp: () => ({
+      destroy() {},
+      async request(endpoint, options) {
+        assert.equal(endpoint, 'https://port.happylandmc.cc:52145/CampusProxy/Support/request');
+        assert.equal(options.header['X-Wust-Proxy-Json'], 'true');
+        assert.equal(options.maxRedirects, 0);
+        const payload = JSON.parse(options.extraData);
+        assert.equal(payload.require_agent, true);
+        requests.push(payload);
+        const [status_code, agent_id] = replies.shift();
+        return { responseCode: 200, result: JSON.stringify({
+          status_code, agent_id, headers: { 'Set-Cookie': ['a=1', 'b=2'] }, body_base64: ''
+        }) };
+      }
+    })
+  };
+  const Relay = await loadDeviceLogin({}, {}, 'campus', undefined, undefined, undefined, campusHttp);
+  const relay = new Relay();
+  const service = encodeURIComponent('https://bkjx.wust.edu.cn/academic');
+  const auth = await relay.forward({ id: 1, kind: 'request', url: 'https://auth.wust.edu.cn/lyuapServer/login?service=' + service });
+  const academic = await relay.forward({ id: 2, kind: 'request', url: 'https://bkjx.wust.edu.cn/academic' });
+  assert.ok((await relay.forward({ id: 3, kind: 'request', url: 'https://example.com' })).error);
+  assert.equal(auth.status_code, 302);
+  assert.equal(auth.headers['Set-Cookie'].join(';'), 'a=1;b=2');
+  assert.equal(academic.status_code, 200);
+  assert.deepEqual(requests.map(req => [new URL(req.url).pathname, req.agent_id, req.exclude_agents]), [
+    ['/lyuapServer/login', undefined, undefined], ['/authserver/login', 10, undefined],
+    ['/lyuapServer/login', undefined, [10]], ['/authserver/login', 20, [10]], ['/academic', 20, [10]]
+  ]);
+});
 
 test('设备登录只在发送凭据前断开时允许回退', async () => {
   for (const submitted of [false, true]) {
@@ -172,6 +364,31 @@ test('设备登录只在发送凭据前断开时允许回退', async () => {
       device.canFallback(error) === !submitted);
     assert.equal(sent, submitted ? 2 : 0);
   }
+});
+
+test('设备登录正常关闭时仍处理已收到但尚未解密的结果', async () => {
+  const callbacks = new Map();
+  const outcome = { code: 200, message: 'test result' };
+  const decoded = Promise.withResolvers();
+  let sent = 0;
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async () => {
+      await callbacks.get('message')(undefined, '{"kind":"key","public_key":"test"}');
+      const received = callbacks.get('message')(undefined, '{"nonce":"nonce","data":"encrypted"}');
+      callbacks.get('close')(undefined, { code: 1000 });
+      decoded.resolve(JSON.stringify({ kind: 'result', result: outcome }));
+      await received;
+      return true;
+    },
+    send: async () => { sent++; return true; },
+    close: async () => true,
+  }, {}, false, () => decoded.promise);
+
+  const result = await device.login('test-id', 'test-password');
+  assert.equal(result.code, outcome.code);
+  assert.equal(result.message, outcome.message);
+  assert.equal(sent, 2);
 });
 
 test('新接口超时或返回 503 时回退旧 App 登录，切号后不提交保存的密码', async () => {

@@ -183,14 +183,14 @@ test('快捷功能电量显示真实零值，缺少读数时显示占位', async
 });
 
 test('快捷按钮在浅蓝底上使用深色文字保证可读性', async () => {
-  const card = await source('../entry/src/main/ets/widget/WidgetCard.ets');
-  const block = card.slice(card.indexOf('private quickTile'), card.indexOf('private quickContent'));
+  const card = await source('../entry/src/main/ets/widget/QuickWidgetContent.ets');
+  const block = card.slice(card.indexOf('private quickTile'), card.indexOf('build()'));
   assert.match(block, /fontColor\('#123A66'\)/, '快捷按钮文字不是深色');
   assert.doesNotMatch(block, /fontColor\(Color\.White\)/, '快捷按钮仍是白字');
 });
 
 test('房间名和电量数字在浅蓝底上使用深色文字', async () => {
-  const card = await source('../entry/src/main/ets/widget/WidgetCard.ets');
+  const card = await source('../entry/src/main/ets/widget/QuickWidgetContent.ets');
   assert.match(card, /Text\(this\.title\)\.fontSize\(11\)\.fontColor\('#123A66'\)/, '房间名不是深色');
   assert.match(card, /Text\(this\.subtitle\)\.fontSize\(18\)\.fontWeight\(FontWeight\.Medium\)\.fontColor\('#123A66'\)/, '电量数字不是深色');
 });

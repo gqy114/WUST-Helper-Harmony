@@ -20,28 +20,34 @@
  */
 import { CourseData, LABEL_WIDTH, PERIOD_HEIGHT, DAY_LABELS, TIME_SLOTS, CourseTimeSlot, isCourseInWeek } from '../model/CourseModel';
 import { CourseItem } from './CourseItem';
+import { curves } from '@kit.ArkUI';
 
 const PERIOD_ARRAY: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const DAYS_7: number[] = [1, 2, 3, 4, 5, 6, 7];
 const WEEKDAY_NAMES_MONDAY_FIRST: string[] = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const WEEKDAY_NAMES_SUNDAY_FIRST: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const PERIOD_SLOT_HEIGHT: number = PERIOD_HEIGHT * 2 + 5;
+const COURSE_ENTRANCE_DURATION = 260;
+const MAX_ENTRANCE_STAGGER = 420;
 
 interface CourseDisplayGroup {
   key: string;
   displayCourse: CourseData;
   relatedCourses: CourseData[];
   hasAlternateCourse: boolean;
+  entranceDelay: number;
 }
 
 @Component
 export struct CourseCalendar {
   /** 当前周的课程（已过滤） */
-  @Prop courseList: CourseData[] = [];
+  @Prop @Watch('startInitialEntrance') courseList: CourseData[] = [];
   /** 当前周次 */
   @Prop currentWeek: number = 1;
   /** 周次变化时的强制刷新标记。 */
   @Prop refreshKey: number = 0;
+  @Prop @Watch('onEntranceRequested') entranceKey: number = 0;
+  @Prop @Watch('onVisibilityChanged') active: boolean = true;
   /** 当前周 7 天日期，由 CoursePage 计算后传入。 */
   @Prop weekDates: string[] = [];
   /** 左侧月份，由 CoursePage 根据当前周计算。 */
@@ -57,9 +63,55 @@ export struct CourseCalendar {
 
   @State private gridWidth: number = 360;
   @State private columnWidth: number = 50;
+  @State private coursesShown: boolean = false;
+  private initialEntranceStarted: boolean = false;
+  private entranceTimer: number = -1;
+  private readonly entranceCurve = curves.cubicBezierCurve(0.2, 0.76, 0.32, 1.12);
 
   aboutToAppear(): void {
     this.calcColumnWidth();
+    this.startInitialEntrance();
+  }
+
+  aboutToDisappear(): void {
+    this.cancelEntrance();
+  }
+
+  private cancelEntrance(): void {
+    if (this.entranceTimer === -1) return;
+    clearTimeout(this.entranceTimer);
+    this.entranceTimer = -1;
+  }
+
+  private startInitialEntrance(): void {
+    if (!this.active || this.initialEntranceStarted || this.courseList.length === 0) return;
+    this.initialEntranceStarted = true;
+    this.playEntrance();
+  }
+
+  private onVisibilityChanged(): void {
+    if (this.active) {
+      this.startInitialEntrance();
+    } else if (this.initialEntranceStarted) {
+      this.cancelEntrance();
+      this.coursesShown = true;
+    }
+  }
+
+  private onEntranceRequested(): void {
+    if (!this.active || this.courseList.length === 0) return;
+    this.initialEntranceStarted = true;
+    this.playEntrance();
+  }
+
+  private playEntrance(): void {
+    this.cancelEntrance();
+    this.coursesShown = false;
+    // 先提交课程块的初始状态，再触发带错峰延迟的动画。
+    this.entranceTimer = setTimeout(() => {
+      this.entranceTimer = -1;
+      this.coursesShown = true;
+    }, 48);
   }
 
   private calcColumnWidth(): void {
@@ -168,8 +220,17 @@ export struct CourseCalendar {
         displayCourse: displayCourse,
         relatedCourses: hasAlternateCourse ? this.orderRelatedCourses(courses, displayCourse) : [displayCourse],
         hasAlternateCourse: hasAlternateCourse,
+        entranceDelay: 0,
       });
     }
+    const entranceOrder = result.slice().sort((left: CourseDisplayGroup, right: CourseDisplayGroup) =>
+      left.displayCourse.startPeriod - right.displayCourse.startPeriod ||
+      this.getColumnIndex(left.displayCourse.dayOfWeek) - this.getColumnIndex(right.displayCourse.dayOfWeek) ||
+      left.displayCourse.endPeriod - right.displayCourse.endPeriod);
+    const stagger = Math.min(34, MAX_ENTRANCE_STAGGER / Math.max(1, entranceOrder.length - 1));
+    entranceOrder.forEach((group: CourseDisplayGroup, index: number) => {
+      group.entranceDelay = Math.round(index * stagger);
+    });
     return result;
   }
 
@@ -242,6 +303,15 @@ export struct CourseCalendar {
                 },
               })
             }
+              .opacity(this.coursesShown ? 1 : 0)
+              .scale({ x: this.coursesShown ? 1 : 0.85, y: this.coursesShown ? 1 : 0.85 })
+              .translate({ y: this.coursesShown ? 0 : 10 })
+              .animation({
+                duration: this.coursesShown ? COURSE_ENTRANCE_DURATION : 0,
+                delay: this.coursesShown ? group.entranceDelay : 0,
+                curve: this.entranceCurve
+              })
+              .hitTestBehavior(this.coursesShown ? HitTestMode.Default : HitTestMode.None)
               .position({
               x: (typeof LABEL_WIDTH === 'number' ? LABEL_WIDTH : 36) +
                 this.getColumnIndex(group.displayCourse.dayOfWeek) * this.columnWidth + 1,
