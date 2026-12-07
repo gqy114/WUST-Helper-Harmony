@@ -13,7 +13,7 @@ import { AppStorage } from '../../store/AppStorage';
 import { CourseStore } from '../../store/CourseStore';
 import { ApiService } from '../../net/ApiService';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
-import type { SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
+import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
 import { StorageUtil } from '../../utils/StorageUtil';
 import { common } from '@kit.AbilityKit'
@@ -148,6 +148,7 @@ struct LoginPage {
   @State private verifyCode: string = '';
   @State private schoolVerification: SchoolVerificationPrompt | undefined = undefined;
   @State private schoolCode: string = '';
+  private challengeValues: Record<string, string> = {};
   private answerSchoolVerification?: (answer: SchoolVerificationAnswer) => void;
   private cancelDeviceLogin?: () => void;
   private verifyState: string = '';
@@ -419,6 +420,7 @@ struct LoginPage {
     this.clearLoginTimer();
     this.hideLoading();
     this.schoolCode = '';
+    this.challengeValues = {};
     this.schoolVerification = challenge;
     return new Promise<SchoolVerificationAnswer>((resolve) => { this.answerSchoolVerification = resolve; });
   }
@@ -428,6 +430,7 @@ struct LoginPage {
     this.answerSchoolVerification = undefined;
     this.schoolVerification = undefined;
     this.schoolCode = '';
+    this.challengeValues = {};
     resolve?.(answer);
   }
 
@@ -441,6 +444,61 @@ struct LoginPage {
     this.showLoading(action === 'send' ? '正在获取短信验证码…' : '正在验证…');
     this.startLoginTimer();
     this.resolveSchoolVerification(action === 'send' ? { action } : { action, code });
+  }
+
+  private submitSchoolChallenge(challenge: SchoolVerificationPrompt): void {
+    const values: Record<string, string> = {};
+    for (const field of challenge.fields ?? []) {
+      const value = this.challengeValues[field.name] ?? '';
+      if (field.required !== false && value.trim().length === 0) {
+        promptAction.showToast({ message: '请填写' + this.challengeText(field.label, '所需信息') });
+        return;
+      }
+      values[field.name] = value;
+    }
+    this.showLoading('正在验证…');
+    this.startLoginTimer();
+    this.resolveSchoolVerification({ action: 'submit', values });
+  }
+
+  private challengeText(value: string | undefined, fallback: string = ''): string {
+    return typeof value === 'string' ? value.slice(0, 240) : fallback;
+  }
+
+  private challengeImage(value: string | undefined): string {
+    if (typeof value !== 'string' || value.length > 256 * 1024) return '';
+    const encoded = value.replace(/^data:image\/png;base64,/, '');
+    return /^iVBORw0KGgo[A-Za-z0-9+/=\r\n]+$/.test(encoded) ? 'data:image/png;base64,' + encoded : '';
+  }
+
+  @Builder
+  private schoolChallengePanel(challenge: SchoolVerificationPrompt) {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#66000000').onClick(() => {})
+      Scroll() {
+        Column({ space: 12 }) {
+          Text(this.challengeText(challenge.title, '学校安全验证')).fontSize(20).fontWeight(FontWeight.Bold)
+          if (this.challengeText(challenge.subtitle)) Text(this.challengeText(challenge.subtitle)).fontSize(14)
+          if (this.challengeText(challenge.message)) Text(this.challengeText(challenge.message)).fontSize(14)
+          if (this.challengeImage(challenge.image_base64)) {
+            Image(this.challengeImage(challenge.image_base64)).height(104).width('100%').objectFit(ImageFit.Contain)
+          }
+          ForEach(challenge.fields ?? [], (field: SchoolChallengeField) => {
+            Column({ space: 4 }) {
+              if (this.challengeText(field.label)) Text(this.challengeText(field.label)).fontSize(14)
+              TextInput({ placeholder: this.challengeText(field.hint, '请输入') }).maxLength(256)
+                .enableAutoFill(false)
+                .type(field.type === 'number' ? InputType.Number : (field.type === 'password' ? InputType.Password : InputType.Normal))
+                .onChange((value: string) => { this.challengeValues[field.name] = value; })
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }, (field: SchoolChallengeField) => field.name)
+          Button(this.challengeText(challenge.confirm_text, '验证')).width('100%')
+            .backgroundColor(C_THEME).onClick(() => this.submitSchoolChallenge(challenge))
+          Button(this.challengeText(challenge.cancel_text, '取消')).width('100%')
+            .onClick(() => this.cancelDeviceLogin?.())
+        }.width('100%').padding(20)
+      }.width('86%').constraintSize({ maxHeight: '76%' }).backgroundColor(Color.White).borderRadius(14)
+    }.width('100%').height('100%')
   }
 
   private showTwoVerify(state: string, phone: string, sid: string, pwd: string): void {
@@ -885,7 +943,11 @@ private async fetchUserInfo(_sid: string): Promise<void> {
       }
 
       if (this.schoolVerification) {
-        this.schoolVerificationPanel(this.schoolVerification)
+        if (this.schoolVerification.mode === 'form') {
+          this.schoolChallengePanel(this.schoolVerification)
+        } else {
+          this.schoolVerificationPanel(this.schoolVerification)
+        }
       }
 
       if (this.isShowErrorDialog) {
