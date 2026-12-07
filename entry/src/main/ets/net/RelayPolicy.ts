@@ -116,7 +116,7 @@ export class RelayPolicyService {
       }
       const config = JSON.parse(response.result) as ConfigResponse;
       if ((config.code !== 0 && config.code !== '0' && config.code !== 200) || !config.data) {
-        console.warn('RelayPolicy', `config missing policy code=${config.code ?? 'unknown'}`);
+        console.warn('RelayPolicy', 'config response missing policy');
         return RelayPolicyService.policy;
       }
       const policy = await verifyRelayPolicy(config.data);
@@ -129,9 +129,9 @@ export class RelayPolicyService {
         const stored: SignedPolicy = { relayPolicy: config.data.relayPolicy, relayPolicySig: config.data.relayPolicySig };
         await storage.setSettingString(CACHE_KEY, JSON.stringify(stored));
       }
-    } catch (error) {
+    } catch {
       // 配置服务不可用时继续使用未过期的已验签策略或内置域名。
-      console.warn('RelayPolicy', `config fetch failed: ${(error as Error)?.message ?? 'network error'}`);
+      console.warn('RelayPolicy', 'config fetch or cache write failed');
     } finally {
       client.destroy();
     }
