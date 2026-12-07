@@ -12,6 +12,8 @@ export struct WeeklyWidgetGrid {
   @Prop subtitle: string = '';
   @Prop textColor: string = '#111111';
   @Prop subColor: string = '#666666';
+  onCourseTap: (course: WeeklyWidgetCourse) => void = () => {};
+  onOpen: () => void = () => {};
 
   private courseBlocks(): WeeklyWidgetCourse[] {
     if (this.courses.length === 0) return [];
@@ -41,7 +43,7 @@ export struct WeeklyWidgetGrid {
               }.width(`${TIME_COLUMN}%`).alignItems(HorizontalAlign.Start)
             }.width('100%').layoutWeight(1).alignItems(VerticalAlign.Center)
           }, (slot: CourseTimeSlot) => slot.start)
-        }.width('100%').height('100%')
+        }.width('100%').height('100%').onClick(() => this.onOpen())
 
         ForEach(this.courseBlocks(), (course: WeeklyWidgetCourse) => {
           Column() {
@@ -57,7 +59,9 @@ export struct WeeklyWidgetGrid {
             y: `${(course.start - 1) * 100 / PERIOD_COUNT}%`
           })
           .backgroundColor(course.color).borderRadius(4).clip(true)
-        }, (course: WeeklyWidgetCourse) => `${course.day}-${course.start}-${course.end}-${course.lane}-${course.lanes}-${course.name}-${course.location}-${course.color}`)
+          .accessibilityText(course.name + '，查看课程详情')
+          .onClick(() => this.onCourseTap(course))
+        }, (course: WeeklyWidgetCourse) => `${course.day}-${course.start}-${course.end}-${course.lane}-${course.lanes}-${course.name}-${course.location}-${course.color}-${course.teacher}-${course.weekRanges}-${course.isPhysicalExperiment}`)
 
         if (this.courseBlocks().length === 0) {
           Text(this.subtitle).fontSize(12).fontColor(this.subColor).textAlign(TextAlign.Center)
