@@ -22,6 +22,47 @@ const START_TIMEOUT_MS: number = 15000;
 const MAX_BODY_BYTES: number = 10 * 1024 * 1024;
 const TAG: string = 'DeviceLogin';
 
+// Only fixed university routes are emitted. Variable path segments, query, fragment and userinfo may contain secrets.
+const DIAGNOSTIC_PATHS: string[] = [
+  '/', '/authserver/login', '/lyuapServer/login', '/lyuapServer/logout', '/lyuapServer/v1/tickets',
+  '/lyuapServer/cas/login', '/jsxsd/sso.jsp', '/jsxsd/framework/xsMain.jsp',
+  '/jsxsd/framework/main.jsp', '/tryLoginUserInfo', '/portal', '/index', '/index.html',
+  '/controller/v1/public/verify'
+];
+
+function diagnosticTarget(target: url.URL): string {
+  const host = target.hostname;
+  if (!['auth.wust.edu.cn', 'portal.wust.edu.cn', 'bkjx.wust.edu.cn', 'atrust.wust.edu.cn'].includes(host) ||
+      target.username || target.password) return 'other-host';
+  const path = DIAGNOSTIC_PATHS.includes(target.pathname) ? target.pathname : '/[other-path]';
+  return host + path;
+}
+
+function diagnosticResponse(request: url.URL, response: RelayResponse): string {
+  const headers = response.headers ?? {};
+  const names = Object.keys(headers);
+  const locationName = names.find(name => name.toLowerCase() === 'location');
+  let redirect = 'none';
+  if (locationName && headers[locationName]?.length) {
+    try {
+      redirect = diagnosticTarget(new url.URL(headers[locationName][0], request.href));
+    } catch {
+      redirect = 'invalid';
+    }
+  }
+  let cookieCount = 0;
+  for (const key of names) {
+    if (key.toLowerCase() === 'set-cookie') cookieCount += headers[key].length;
+  }
+  return 'redirect=' + redirect + ' setCookies=' + cookieCount +
+    ' bodyEncodedLength=' + (response.body_base64?.length ?? 0);
+}
+
+function diagnosticErrorCode(error: Object): string {
+  const code = (error as BusinessError | undefined)?.code;
+  return Number.isSafeInteger(code) ? String(code) : 'unknown';
+}
+
 export interface DeviceAppUser {
   id?: number;
   studentId?: string;
@@ -254,6 +295,7 @@ async function relaySchoolRequest(request: RelayRequest, policy: RelayPolicy = D
       body_base64: responseBody.byteLength > 0 ? base64Encode(responseBody) : ''
     };
   } catch (error) {
+    console.warn(TAG, 'school relay failed nativeCode=' + diagnosticErrorCode(error as Object));
     if (tooLarge) return { kind: 'response', id, error: '响应体过大' };
     return { kind: 'response', id, error: `手机无法访问学校：${formatNetworkError(error as Object, '网络错误')}` };
   } finally {
@@ -276,7 +318,10 @@ class LoginSchoolRelay {
   async forward(request: RelayRequest): Promise<RelayResponse> {
     const target = request.url ?? '';
     const parsed = this.policy.allowed(target);
-    if (!parsed) return { kind: 'response', id: request.id ?? 0, error: '学校地址不受信任，已拒绝转发' };
+    if (!parsed) {
+      console.warn(TAG, 'relay rejected reason=untrusted-url');
+      return { kind: 'response', id: request.id ?? 0, error: '学校地址不受信任，已拒绝转发' };
+    }
     const legacy = !this.raw;
     const auth = parsed.hostname === 'auth.wust.edu.cn';
     if (legacy && auth && parsed.pathname === '/lyuapServer/login') {
@@ -290,13 +335,12 @@ class LoginSchoolRelay {
     const response = academic
       ? await this.forwardAcademic(request, parsed)
       : await relaySchoolRequest(request, this.policy);
-    const mode = legacy ? 'legacy' : 'raw-v1';
-    const route = academic ? 'campus' : 'device';
-    if (response.error) {
-      console.warn(TAG, `mode=${mode} relay=${route} request failed: ${response.error}`);
-    } else {
-      console.info(TAG, `mode=${mode} relay=${route} status=${response.status_code ?? 0}`);
-    }
+    const method = request.method?.toUpperCase() === 'POST' ? 'POST' :
+      !request.method || request.method.toUpperCase() === 'GET' ? 'GET' : 'other';
+    console.info(TAG, 'mode=' + (legacy ? 'legacy' : 'raw-v1') + ' relay=' + (academic ? 'campus' : 'device') + ' method=' + method +
+      ' target=' + diagnosticTarget(parsed) + ' status=' + (response.status_code ?? 0) +
+      ' ' + diagnosticResponse(parsed, response) + ' failed=' + !!response.error);
+    if (response.error) console.warn(TAG, response.error);
     return response;
   }
 
@@ -486,6 +530,8 @@ export class UndergradDeviceLogin {
           }
           if (payload.kind === 'challenge' && Number.isSafeInteger(payload.id) && payload.result) {
             const prompt = payload.result as SchoolVerificationPrompt;
+            console.info(TAG, 'challenge route=' + (prompt.mode === 'form' ? 'form' :
+              prompt.mode === 'webview' ? 'webview' : 'other') + ' interactive=' + !!interaction);
             const answer: SchoolVerificationAnswer = interaction && supportedForm(prompt)
               ? await interaction.prompt(prompt) : { action: 'cancel' };
             if (settled) return;
@@ -554,9 +600,11 @@ export class UndergradDeviceLogin {
       RelayPolicyService.forLogin().then((policy: RelayPolicy): Promise<boolean> => {
         if (settled) return Promise.resolve(true);
         schoolRelay = new LoginSchoolRelay(policy);
+        const capabilities = schoolRelay.raw
+          ? (interaction ? 'mfa-v2,raw-v1,challenge-v1' : 'mfa-v2,raw-v1') : 'mfa-v2';
+        console.info(TAG, 'login capabilities=' + capabilities + ' interactive=' + !!interaction);
         return socket.connect(DEVICE_LOGIN_WS, { proxy: 'no-proxy', header: {
-          Platform: 'harmony', 'X-Wust-Login-Capabilities': schoolRelay.raw
-            ? (interaction ? 'mfa-v2,raw-v1,challenge-v1' : 'mfa-v2,raw-v1') : 'mfa-v2'
+          Platform: 'harmony', 'X-Wust-Login-Capabilities': capabilities
         } });
       }).then((connected: boolean): void => {
         if (!connected) fail('无法连接登录服务，请检查网络');

@@ -591,3 +591,27 @@ test('交互式登录与设备登录保留密码原值，日志不包含学号�
   await assert.rejects(device.login(...credentials[0]));
   assert.deepEqual(messages, [{ kind: 'start', username: '123456789012', password: ' secret ' }]);
 });
+
+test('设备登录诊断只输出白名单路径，不输出查询、片段和 Cookie', async () => {
+  const logs = [];
+  const remote = {
+    Request: class {},
+    createSession: () => ({
+      fetch: async () => ({
+        statusCode: 302,
+        headers: { Location: ['/unknown/private-token?ticket=secret-query#secret-fragment'],
+          'Set-Cookie': ['session=secret-cookie'] },
+      }),
+      close() {},
+    }),
+  };
+  const Relay = await loadDeviceLogin({}, remote, 'campus', undefined, undefined, undefined,
+    undefined, undefined, true, { info: (_tag, message) => logs.push(message), warn: (_tag, message) => logs.push(message) });
+  const relay = new Relay();
+  const response = await relay.forward({ kind: 'request', method: 'GET',
+    url: 'https://auth.wust.edu.cn/authserver/login?service=secret-service' });
+  assert.equal(response.status_code, 302);
+  assert.ok(logs.join(' ').includes('authserver/login status=302'));
+  assert.ok(logs.join(' ').includes('redirect=auth.wust.edu.cn/[other-path] setCookies=1'));
+  assert.doesNotMatch(logs.join(' '), /secret|private-token/);
+});
