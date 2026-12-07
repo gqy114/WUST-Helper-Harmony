@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { animateCampusFilter, campusFilterTransition } from '../../components/CampusFilterTransition';
 import { CampusNewsApi, NewsArticle, NewsCategory, NewsCollege } from '../../net/CampusNewsApi';
 
 const TAG = 'CampusPage';
@@ -250,8 +251,12 @@ export struct CampusPage {
   }
 
   private async toggleFilter(): Promise<void> {
-    this.filterOpen = !this.filterOpen;
-    if (!this.filterOpen || this.colleges.length > 0 || this.collegesLoading) return;
+    if (this.filterOpen) {
+      this.closeFilter();
+      return;
+    }
+    animateCampusFilter(() => { this.filterOpen = true; });
+    if (this.colleges.length > 0 || this.collegesLoading) return;
     this.collegesLoading = true;
     try {
       this.colleges = await CampusNewsApi.colleges();
@@ -260,6 +265,10 @@ export struct CampusPage {
     } finally {
       this.collegesLoading = false;
     }
+  }
+
+  private closeFilter(): void {
+    animateCampusFilter(() => { this.filterOpen = false; });
   }
 
   private async selectCollege(id: string): Promise<void> {
@@ -284,7 +293,7 @@ export struct CampusPage {
 
   private selectCategory(url: string): void {
     this.categoryUrl = url;
-    this.filterOpen = false;
+    this.closeFilter();
     this.load(true);
   }
 
@@ -375,6 +384,8 @@ export struct CampusPage {
     .justifyContent(FlexAlign.SpaceBetween)
     .backgroundColor(Color.White).borderRadius(12).clip(true).zIndex(10)
     .margin({ top: 76 })
+    .transition(campusFilterTransition())
+    .gesture(TapGesture().onAction(() => this.closeFilter()))
   }
 
   @Builder
@@ -422,7 +433,8 @@ export struct CampusPage {
         Blank()
       }
       this.toolbarButton($r('app.media.refresh'), '刷新校园资讯', () => { this.load(true); })
-      this.toolbarButton($r('app.media.filter'), '筛选校园资讯', () => { this.toggleFilter(); })
+      this.toolbarButton($r('app.media.filter'), this.filterOpen ? '收起筛选' : '筛选校园资讯',
+        () => { this.toggleFilter(); })
       this.toolbarButton($r('app.media.search'), '搜索校园资讯', () => { this.search(); })
       if (this.dashboard) {
         this.toolbarButton($r('app.media.campus_news_list'), '切换为列表', () => { this.dashboard = false; })

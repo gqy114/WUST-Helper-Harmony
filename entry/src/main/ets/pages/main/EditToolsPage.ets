@@ -22,6 +22,9 @@ struct EditToolsPage {
     { title: '校园黄页', desc: '号码通讯录', icon: $r('app.media.ic_yellow_page'), enabled: true },
     { title: '查电费', desc: '寝室剩余电量', icon: $r('app.media.electricity_bill'), enabled: true },
     { title: '第二课堂', desc: '素质发展学分', icon: $r('app.media.second_classroom'), enabled: true },
+    { title: '校园 WiFi', desc: '连接与状态', icon: $r('app.media.home_campus_network'), enabled: true },
+    { title: '学生评价', desc: '学期教学评价', icon: $r('app.media.home_teaching_evaluation'), enabled: true },
+    { title: '洗衣机', desc: '按楼栋查询洗衣机', icon: $r('app.media.home_laundry'), enabled: true },
     { title: '饮水机', desc: '扫码取水与结算', icon: $r('app.media.water_dispenser'), enabled: false }
   ];
 
@@ -148,7 +151,10 @@ struct EditToolsPage {
       '校车时刻': 'pages/campus/SchoolBusPage', '学校校历': 'pages/campus/SchoolCalendarPage',
       '物理实验': 'pages/course/PhysicalExperimentPage', '校园黄页': 'pages/campus/YellowPagesPage',
       '饮水机': 'pages/main/WaterDispenserPage', '查电费': 'pages/main/ElectricityPage',
-      '第二课堂': 'pages/main/SecondClassroomPage'
+      '第二课堂': 'pages/main/SecondClassroomPage',
+      '校园 WiFi': 'pages/campus/CampusWifiPage',
+      '学生评价': 'pages/campus/TeachingEvaluationPage',
+      '洗衣机': 'pages/campus/LaundryPage'
     };
     const target = routes[title];
     if (target !== undefined) router.pushUrl({ url: target });

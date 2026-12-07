@@ -3,10 +3,10 @@ import { bundleManager } from '@kit.AbilityKit';
 /**
  * 应用版本信息。
  *
- * 页面不再写死版本号，统一从 AppScope/app.json5 的 versionName 读取，
- * 发版时只改一处即可，避免“设置里显示 5.x、安装包是 1.0.x”的不一致。
+ * 优先读取安装包版本。发布测试会检查兜底值与 AppScope/app.json5 一致。
  */
 export class AppVersion {
+  private static readonly fallback: string = '1.0.7';
   private static cached: string = '';
 
   static versionName(): string {
@@ -22,9 +22,9 @@ export class AppVersion {
     }
   }
 
-  /** 页面展示用：v1.0.5；读不到时退回 1.0.5。 */
+  /** 页面显示带 v 前缀的版本。 */
   static label(): string {
     const name = AppVersion.versionName();
-    return `v${name || '1.0.5'}`;
+    return `v${name || AppVersion.fallback}`;
   }
 }

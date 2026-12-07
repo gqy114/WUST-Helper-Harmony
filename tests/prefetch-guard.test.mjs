@@ -131,6 +131,9 @@ async function createService(scenario) {
   const model = new SyntheticModule(['CourseData'], function () {
     this.setExport('CourseData', undefined);
   });
+  const reminders = new SyntheticModule(['CourseReminderService'], function () {
+    this.setExport('CourseReminderService', { refreshInBackground() {} });
+  });
 
   const service = new SourceTextModule(transform(await source('../entry/src/main/ets/service/LaunchPrefetchService.ets')));
   await service.link((name) => {
@@ -139,6 +142,7 @@ async function createService(scenario) {
     if (name === '../net/CourseApi') return courseApi;
     if (name === '../net/HomeContentApi') return homeApi;
     if (name === '../model/CourseModel') return model;
+    if (name === './CourseReminderService') return reminders;
     throw new Error(`Unexpected import: ${name}`);
   });
   await service.evaluate();

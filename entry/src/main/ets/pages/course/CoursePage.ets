@@ -1,3 +1,4 @@
+import { CourseReminderService } from '../../service/CourseReminderService';
 /**
  * CoursePage — 课表页面（不含 @Entry，供 MainPage Tabs 嵌入）
  *
@@ -155,6 +156,7 @@ export struct CoursePage {
             const mm = month < 10 ? `0${month}` : `${month}`;
             const dd = day < 10 ? `0${day}` : `${day}`;
             await s.setTermStartDate(`${year}-${mm}-${dd}`);
+            CourseReminderService.refreshInBackground();
             console.info(TAG, `resolveSemesterStart from api: ${year}-${mm}-${dd}`);
           }
         }
@@ -486,6 +488,7 @@ export struct CoursePage {
           if (savedCourses[i].isPhysicalExperiment) list.push(savedCourses[i]);
         }
         await s.setCurrentCourses(list, undefined, 'mine');
+        CourseReminderService.refreshInBackground();
         if (await s.getCurrentArchiveId() !== 'mine') {
           await this.loadCurrentArchiveCourses();
           return false;
@@ -1148,7 +1151,7 @@ export struct CoursePage {
         },
         onConfirm: (campus: string) => {
           this.currentCampus = campus;
-          PreferenceStorage.getInstance().setSettingString('courseCampus', campus);
+          PreferenceStorage.getInstance().setSettingString('courseCampus', campus).then(() => CourseReminderService.refreshInBackground());
           this.showCampusPicker = false;
           promptAction.showToast({ message: `已切换到${campus}`, duration: 1500 });
         }
