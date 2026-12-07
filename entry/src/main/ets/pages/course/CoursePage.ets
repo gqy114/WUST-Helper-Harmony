@@ -1,3 +1,4 @@
+import { CourseReminderService } from '../../service/CourseReminderService';
 /**
  * CoursePage — 课表页面（不含 @Entry，供 MainPage Tabs 嵌入）
  *
@@ -10,6 +11,7 @@ import { CourseApi } from '../../net/CourseApi';
 import { DynamicScheduleApi } from '../../net/DynamicScheduleApi';
 import { CourseStore } from '../../store/CourseStore';
 import { WeekSelector } from '../../components/WeekSelector';
+import { CourseDetailCard } from '../../components/CourseDetailCard';
 import { CourseCalendar } from '../../components/CourseCalendar';
 import { CourseMoreMenu } from '../../components/CourseMoreMenu';
 import { CampusPicker } from '../../components/CampusPicker';
@@ -34,6 +36,7 @@ const mockCourseList: CourseData[] = [
 @Entry
 @Component
 export struct CoursePage {
+  @Prop active: boolean = true;
   @State private loading: boolean = true;
   @State private errorMsg: string = '';
   @State private empty: boolean = false;
@@ -55,10 +58,9 @@ export struct CoursePage {
   @State private weekDates: string[] = [];
   @State private monthLabel: string = '9月';
   @State private refreshKey: number = 0;
+  @State private entranceKey: number = 0;
   @State private selectorHeight: number = 0;
   @State private isRefreshing: boolean = false;
-  @State private refreshRotate: number = 0;
-  private refreshTimer: number = -1;
   private sessionRetryTimer: number = -1;
   private weekSyncTimer: number = -1;
   @State private showMoreMenu: boolean = false;
@@ -155,6 +157,7 @@ export struct CoursePage {
             const mm = month < 10 ? `0${month}` : `${month}`;
             const dd = day < 10 ? `0${day}` : `${day}`;
             await s.setTermStartDate(`${year}-${mm}-${dd}`);
+            CourseReminderService.refreshInBackground();
             console.info(TAG, `resolveSemesterStart from api: ${year}-${mm}-${dd}`);
           }
         }
@@ -315,10 +318,6 @@ export struct CoursePage {
   }
 
   aboutToDisappear(): void {
-    if (this.refreshTimer !== -1) {
-      clearInterval(this.refreshTimer);
-      this.refreshTimer = -1;
-    }
     if (this.sessionRetryTimer !== -1) {
       clearTimeout(this.sessionRetryTimer);
       this.sessionRetryTimer = -1;
@@ -432,20 +431,20 @@ export struct CoursePage {
   }
 
   /** 调用真实 API 获取课表 */
-  private async fetchCourses(retried: boolean = false): Promise<void> {
+  private async fetchCourses(retried: boolean = false): Promise<boolean> {
     try {
       const s = PreferenceStorage.getInstance();
       const accountEpoch = s.getSessionEpoch();
       let dataEpoch = s.getCourseDataEpoch();
       if (await s.getCurrentArchiveId() !== 'mine') {
         await this.loadCurrentArchiveCourses();
-        return;
+        return false;
       }
       const token = await s.getToken();
       if (!token) {
         this.showCachedCourses();
         if (this.store.courses.length === 0) this.errorMsg = '教务系统暂不可用，暂无本地课表';
-        return;
+        return false;
       }
 
       // 若学期为空则从 AppStorage 读取
@@ -454,7 +453,7 @@ export struct CoursePage {
         semester = await s.getSemester();
         if (!semester) {
           semester = this.calcSemesterFallback();
-          if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return;
+          if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return false;
           await s.setSemester(semester);
           dataEpoch++;
         }
@@ -469,7 +468,7 @@ export struct CoursePage {
       if (isGraduate) {
         const sid = await s.getStudentId();
         const pwd = await s.getPassword();
-        if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return;
+        if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return false;
         const gradResult = await CourseApi.getGraduateCourseTable(sid, pwd);
         responseCode = gradResult.code;
         responseMsg = gradResult.msg;
@@ -480,7 +479,7 @@ export struct CoursePage {
           resp = null;
         }
       } else {
-        if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return;
+        if (!s.isSessionCurrent(accountEpoch) || dataEpoch !== s.getCourseDataEpoch()) return false;
         const undergradResult = await CourseApi.getCourseTable(semester, token);
         responseCode = undergradResult.code;
         responseMsg = undergradResult.msg;
@@ -488,19 +487,20 @@ export struct CoursePage {
           ? (undergradResult.data ?? []) : null;
       }
 
-      if (await s.getCurrentArchiveId() !== 'mine' || dataEpoch !== s.getCourseDataEpoch()) return;
+      if (await s.getCurrentArchiveId() !== 'mine' || dataEpoch !== s.getCourseDataEpoch()) return false;
       if (responseCode === 10000 || responseCode === 200 || responseCode === 0) {
         const list: CourseData[] = resp ? resp : [];
         const savedCourses = await s.getCurrentCourses();
         for (let i = 0; i < savedCourses.length; i++) {
           if (savedCourses[i].isPhysicalExperiment) list.push(savedCourses[i]);
         }
-        if (dataEpoch !== s.getCourseDataEpoch()) return;
+        if (dataEpoch !== s.getCourseDataEpoch()) return false;
         await s.setCurrentCourses(list, undefined, 'mine');
-        if (dataEpoch !== s.getCourseDataEpoch()) return;
+        if (dataEpoch !== s.getCourseDataEpoch()) return false;
+        CourseReminderService.refreshInBackground();
         if (await s.getCurrentArchiveId() !== 'mine') {
           await this.loadCurrentArchiveCourses();
-          return;
+          return false;
         }
         this.store.setCourses(list);
         const colored = this.store.courses;
@@ -517,12 +517,12 @@ export struct CoursePage {
         this.filterVisibleCourses();
 
         console.info(TAG, `loaded ${list.length} courses`);
+        return true;
       } else if (responseCode === 401 || responseCode === 403 || responseCode === 10001 || responseCode === 30001) {
         // 研究生的 401 只可能是学校网关/研究生系统拒绝了学号密码，
         // 刷新本科教务 Token 没有任何作用，直接把后端给出的原因展示出来。
         if (!retried && !isGraduate && await TeachingSessionService.ensureSession(true)) {
-          await this.fetchCourses(true);
-          return;
+          return await this.fetchCourses(true);
         }
         this.showCachedCourses();
         if (this.store.courses.length === 0) {
@@ -558,6 +558,7 @@ export struct CoursePage {
         this.errorMsg = '网络请求失败，请检查网络后重试';
       }
     }
+    return false;
   }
 
   private showCachedCourses(): void {
@@ -662,35 +663,35 @@ export struct CoursePage {
     console.info(TAG, `week changed to ${week}`);
   }
 
-  private async refreshSharedArchive(archiveId: string): Promise<void> {
+  private async refreshSharedArchive(archiveId: string): Promise<boolean> {
     const storage = PreferenceStorage.getInstance();
     const accountEpoch = storage.getSessionEpoch();
     const archive = await DynamicScheduleApi.getSharedSchedule(archiveId);
     const archives = await storage.getCourseArchives();
-    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return;
+    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return false;
     const updated = archives.map(item => item.id === archive.id ? archive : item);
     await storage.setCourseArchives(updated, accountEpoch);
-    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return;
+    if (await storage.getCurrentArchiveId() !== archiveId || storage.getSessionEpoch() !== accountEpoch) return false;
     await storage.setCurrentArchiveCourses(archiveId, archive.courses);
     AppStorage.setOrCreate('courseArchives', updated);
-    await this.loadCurrentArchiveCourses();
+    return await this.loadCurrentArchiveCourses();
   }
 
   /** 右上角刷新课表 */
-  private onRefresh(): void {
+  private async onRefresh(): Promise<void> {
     if (this.isRefreshing) {
       return;
     }
     this.isRefreshing = true;
     console.info('CoursePage', 'onRefresh start');
+    const animatedVisibleCourses = !this.loading && this.courseList.length > 0;
+    if (animatedVisibleCourses) {
+      this.entranceKey += 1;
+    }
 
-    this.refreshRotate = 0;
-    animateTo({ duration: 700, curve: Curve.Linear }, () => {
-      this.refreshRotate = 360;
-    });
-
-    setTimeout(async () => {
-      let message = '刷新成功';
+    let message = '刷新成功';
+    try {
+      let refreshed = true;
       if (this.isUseMockData) {
         this.store.setCourses(mockCourseList);
         this.allCourseList = [...mockCourseList];
@@ -700,31 +701,29 @@ export struct CoursePage {
         this.refreshKey = this.refreshKey + 1;
         console.info('CoursePage', 'mock data refreshed');
       } else {
-        try {
-          const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
-          if (archiveId.startsWith('shared_')) {
-            await this.refreshSharedArchive(archiveId);
-          } else if (archiveId === 'mine') {
-            await this.fetchCourses();
-          } else {
-            await this.loadCurrentArchiveCourses();
-          }
-          this.refreshKey = this.refreshKey + 1;
-        } catch (error) {
-          message = (error as Error).message || '刷新共享课表失败，请稍后重试';
+        const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
+        if (archiveId.startsWith('shared_')) {
+          refreshed = await this.refreshSharedArchive(archiveId);
+        } else if (archiveId === 'mine') {
+          refreshed = await this.fetchCourses();
+        } else {
+          refreshed = await this.loadCurrentArchiveCourses();
         }
+        this.refreshKey = this.refreshKey + 1;
       }
-
-      if (this.refreshTimer !== -1) {
-        clearInterval(this.refreshTimer);
-        this.refreshTimer = -1;
+      if (!refreshed) {
+        message = this.errorMsg || '刷新未完成，请稍后重试';
       }
-      this.refreshRotate = 0;
+      // 如果没有可用课表，等到首批课程真正加载出来再播放。
+      if (refreshed && !animatedVisibleCourses) {
+        this.entranceKey += 1;
+      }
+    } catch (error) {
+      message = (error as Error).message || '课表刷新失败，请稍后重试';
+    } finally {
       this.isRefreshing = false;
-
-      promptAction.showToast({ message, duration: 1500 });
-
-    }, 800);
+    }
+    promptAction.showToast({ message, duration: 1500 });
   }
 
   /** 课程点击弹详情 */
@@ -735,45 +734,6 @@ export struct CoursePage {
     animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
       this.showCourseDialog = true;
     });
-  }
-
-  @Builder
-  private courseDetailCard(course: CourseData) {
-    Stack({ alignContent: Alignment.Start }) {
-      Image(this.courseBackground(course))
-        .width('100%').height('100%')
-        .objectFit(ImageFit.Cover)
-        .borderRadius(14).opacity(0.96)
-      Column() {
-        Text(isCourseInWeek(course, this.currentWeek) ? '本周' : '非本周')
-          .fontSize(18).fontWeight(FontWeight.Bold).fontColor('#17324D')
-          .margin({ bottom: 22 })
-        Text(course.courseName)
-          .fontSize(26).fontWeight(FontWeight.Bold).fontColor('#17324D')
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: 18 })
-        Text(course.location)
-          .fontSize(20).fontWeight(FontWeight.Medium).fontColor('#17324D')
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: 18 })
-        Text(course.teacher)
-          .fontSize(20).fontWeight(FontWeight.Medium).fontColor('#17324D')
-          .margin({ bottom: 18 })
-        Text(`教学班 ${course.dayOfWeek} · 第${course.startPeriod}-${course.endPeriod}节`)
-          .fontSize(18).fontColor('#17324D').maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: 18 })
-        Text(`第${course.weekRanges}周`).fontSize(18).fontColor('#17324D')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .width('60%')
-      .padding({ left: 20, right: 16, top: 24, bottom: 24 })
-      .margin({ left: 18 })
-      .backgroundColor('#CCFFFFFF')
-      .borderRadius(16)
-    }
-    .width('76%').height('100%').borderRadius(14).clip(true)
-    .backgroundColor('#FFFFFF').onClick(() => {})
   }
 
   @Builder
@@ -791,7 +751,8 @@ export struct CoursePage {
       Swiper() {
         ForEach(this.detailCourseList, (detailCourse: CourseData) => {
           Row() {
-            this.courseDetailCard(detailCourse)
+            CourseDetailCard({ course: detailCourse, inWeek: isCourseInWeek(detailCourse, this.currentWeek) })
+              .width('76%')
           }
           .width('100%').height('100%')
           .justifyContent(FlexAlign.Center)
@@ -920,16 +881,6 @@ export struct CoursePage {
       : `${now.getFullYear() - 1}-${now.getFullYear()}-2`;
   }
 
-  private courseBackground(course: CourseData): Resource {
-    if (!isCourseInWeek(course, this.currentWeek)) return $r('app.media.not_this_week_course');
-    const courseName = course.courseName || '';
-    if (course.isPhysicalExperiment === true || courseName.includes('物理实验') || /^实验\d+-\d+/.test(courseName)) {
-      return $r('app.media.physics_experiment');
-    }
-    if (courseName.includes('体育')) return $r('app.media.pe_course');
-    return $r('app.media.normal_course');
-  }
-
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       if (this.scheduleSettings.bgImage) {
@@ -993,15 +944,18 @@ export struct CoursePage {
               this.startScan();
             })
 
-          Image($r('app.media.refresh'))
-            .width(22)
-            .height(22)
-            .fillColor('#333333')
-            .margin({ right: 8 })
-            .rotate({ angle: this.refreshRotate })
-            .onClick(() => {
-              this.onRefresh();
-            })
+          Stack() {
+            if (this.isRefreshing) {
+              LoadingProgress().width(22).height(22).color('#1EC98D')
+            } else {
+              Image($r('app.media.refresh')).width(22).height(22).fillColor('#333333')
+            }
+          }
+          .width(22)
+          .height(22)
+          .margin({ right: 8 })
+          .accessibilityText(this.isRefreshing ? '正在刷新课表' : '刷新课表')
+          .onClick(() => { this.onRefresh(); })
 
           Image($r('app.media.more_vert'))
             .width(22)
@@ -1097,6 +1051,8 @@ export struct CoursePage {
         CourseCalendar({
           currentWeek: this.currentWeek,
           refreshKey: this.refreshKey,
+          entranceKey: this.entranceKey,
+          active: this.active,
           onCourseClick: (course: CourseData, relatedCourses: CourseData[]) => this.onCourseTap(course, relatedCourses),
           courseList: this.courseList,
           weekDates: this.weekDates,
@@ -1156,7 +1112,7 @@ export struct CoursePage {
         },
         onConfirm: (campus: string) => {
           this.currentCampus = campus;
-          PreferenceStorage.getInstance().setSettingString('courseCampus', campus);
+          PreferenceStorage.getInstance().setSettingString('courseCampus', campus).then(() => CourseReminderService.refreshInBackground());
           this.showCampusPicker = false;
           promptAction.showToast({ message: `已切换到${campus}`, duration: 1500 });
         }

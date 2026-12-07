@@ -34,6 +34,7 @@ function createPage() {
     },
   };
   const Page = runInNewContext(code, { AppStorage: { getInstance: () => storage }, CampusWallApi: api,
+    CommunityNoticeService: { check() {} },
     console, TAG: 'test' });
   const page = Object.assign(new Page(), {
     communityBadgeTimer: 1, communityBadgeAccount: '', communityCheckedAt: new Map(),

@@ -1,3 +1,4 @@
+import { CourseReminderService } from '../../service/CourseReminderService';
 /**
  * MinePage — 个人中心主页面
  *
@@ -287,6 +288,7 @@ struct MinePage {
     });
     if (!cleared) throw new Error('登录状态已变更，请重试');
     CourseStore.getInstance().setCourses([]);
+    CourseReminderService.refreshInBackground();
     await StorageUtil.clearLoginInfo();
   }
 

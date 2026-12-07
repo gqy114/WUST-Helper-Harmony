@@ -22,8 +22,9 @@ test('设备登录使用新后端、RSA-OAEP 和 AES-256-GCM', async () => {
 
 test('学校请求转发只允许指定教务域名且不跟随重定向', async () => {
   const ws = await source('UndergradDeviceLogin.ts');
+  const policy = await source('RelayPolicy.ts');
   for (const host of ['auth.wust.edu.cn', 'portal.wust.edu.cn', 'bkjx.wust.edu.cn']) {
-    assert.match(ws, new RegExp(host.replace(/\./g, '\\.')));
+    assert.match(policy, new RegExp(host.replace(/\./g, '\\.')));
   }
   assert.match(ws, /autoRedirect: false/);
   assert.match(ws, /Accept-Encoding'\] = 'identity'/);
@@ -124,11 +125,22 @@ test('Cookie 失效时走新设备登录，切号后不读取密码', async () =
 async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
   decrypt = () => assert.fail('unexpected decrypt'), encrypt = async () => new Uint8Array(16),
   generateOtp = () => assert.fail('unexpected OTP request'), campusHttp = {},
-  otpStore = { loadSchoolOtp: async () => '', saveSchoolOtp: async () => {} }) {
+  otpStore = { loadSchoolOtp: async () => '', saveSchoolOtp: async () => {} }, raw = false) {
   const context = createContext({ console, setTimeout, clearTimeout });
   const sourceCode = await source('UndergradDeviceLogin.ts');
   const code = stripTypeScriptTypes(sourceCode + '\nexport { relaySchoolRequest, LoginSchoolRelay };', { mode: 'transform' });
   const module = new SourceTextModule(code, { context });
+  const policy = {
+    supportsRaw: () => raw,
+    campus: host => host === 'bkjx.wust.edu.cn',
+    allowed: value => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
+          ['auth.wust.edu.cn','portal.wust.edu.cn','bkjx.wust.edu.cn'].includes(parsed.hostname) ? parsed : undefined;
+      } catch { return undefined; }
+    },
+  };
   const imports = {
     '@kit.NetworkKit': { webSocket: { createWebSocket: () => socket }, http: campusHttp },
     '@kit.ArkTS': { url: { URL } },
@@ -140,6 +152,7 @@ async function loadDeviceLogin(socket, remote = {}, exposeRelay = false,
       return 'mock-enrollment-token';
     } },
     './SchoolOtpStore': otpStore,
+    './RelayPolicy': { DEFAULT_RELAY_POLICY: policy, RelayPolicy: undefined, RelayPolicyService: { forLogin: async () => policy } },
     './DeviceLoginCrypto': {
       aesGcmDecrypt: decrypt,
       aesGcmEncrypt: encrypt,
@@ -364,6 +377,48 @@ test('设备登录只在发送凭据前断开时允许回退', async () => {
       device.canFallback(error) === !submitted);
     assert.equal(sent, submitted ? 2 : 0);
   }
+});
+
+test('新版登录协商原生挑战，转发手动填写内容并拒绝网页脚本模式', async () => {
+  const callbacks = new Map();
+  const received = [];
+  const sent = [];
+  let capability;
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async (_endpoint, options) => {
+      capability = options.header['X-Wust-Login-Capabilities'];
+      return true;
+    },
+    send: async () => true,
+    close: async () => true,
+  }, {}, false, async () => JSON.stringify(received.shift()), async (_key, _nonce, _aad, payload) => {
+    sent.push(JSON.parse(payload));
+    return new Uint8Array(16);
+  }, undefined, {}, undefined, true);
+  let prompts = 0;
+  const login = device.login('test-account', 'test-password', {
+    setCancel: () => {},
+    prompt: async prompt => {
+      prompts++;
+      assert.equal(prompt.fields[0].name, 'code');
+      return { action: 'submit', values: { code: '012345' } };
+    },
+  });
+  const message = callbacks.get('message');
+  await message(undefined, '{"kind":"key","public_key":"mock"}');
+  assert.equal(capability, 'mfa-v2,raw-v1,challenge-v1');
+  received.push({ kind: 'challenge', id: 1, result: { mode: 'form', fields: [{ name: 'code', type: 'number' }] } });
+  await message(undefined, '{"nonce":"mock","data":"mock"}');
+  received.push({ kind: 'challenge', id: 2, result: { mode: 'webview' } });
+  await message(undefined, '{"nonce":"mock","data":"mock"}');
+  received.push({ kind: 'result', result: { code: 200 } });
+  await message(undefined, '{"nonce":"mock","data":"mock"}');
+  assert.equal((await login).code, 200);
+  assert.equal(prompts, 1);
+  assert.deepEqual(sent.slice(1).map(entry => JSON.parse(entry.body_base64)), [
+    { action: 'submit', values: { code: '012345' } }, { action: 'cancel' },
+  ]);
 });
 
 test('设备登录正常关闭时仍处理已收到但尚未解密的结果', async () => {

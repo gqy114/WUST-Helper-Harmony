@@ -52,6 +52,9 @@
         "name": "ohos.permission.GET_NETWORK_INFO"
       },
       {
+        "name": "ohos.permission.PUBLISH_AGENT_REMINDER"
+      },
+      {
         "name": "ohos.permission.READ_CALENDAR",
         "reason": "$string:permission_read_calendar_reason",
         "usedScene": {

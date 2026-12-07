@@ -18,6 +18,7 @@ import { CountdownApi, CountdownItem } from '../../net/CountdownApi';
 import { WeeklyWidgetCarousel } from '../../widget/WeeklyWidgetCarousel';
 import { DailyWidgetCarousel } from '../../widget/DailyWidgetCarousel';
 import { CountdownWidgetCarousel } from '../../widget/CountdownWidgetCarousel';
+import { QuickWidgetContent } from '../../widget/QuickWidgetContent';
 import {
   WidgetCountdownItem,
   WidgetData,
@@ -25,6 +26,7 @@ import {
   WidgetSnapshot,
   WIDGET_MODE_COUNTDOWN,
   WIDGET_MODE_DAILY,
+  WIDGET_MODE_QUICK,
   WIDGET_MODE_WEEKLY,
   WIDGET_THEME_DARK,
   WIDGET_THEME_LIGHT,
@@ -33,8 +35,8 @@ import {
 } from '../../widget/WidgetData';
 
 const TAG = 'WidgetSettingsPage';
-const WIDGET_TABS: string[] = ['倒计时', '每日课表', '每周课表'];
-const TAB_MODES: string[] = [WIDGET_MODE_COUNTDOWN, WIDGET_MODE_DAILY, WIDGET_MODE_WEEKLY];
+const WIDGET_TABS: string[] = ['倒计时', '每日课表', '每周课表', '快捷功能'];
+const TAB_MODES: string[] = [WIDGET_MODE_COUNTDOWN, WIDGET_MODE_DAILY, WIDGET_MODE_WEEKLY, WIDGET_MODE_QUICK];
 const THEME_LABELS: string[] = ['跟随系统', '简洁白', '主题黑'];
 const THEME_VALUES: string[] = [WIDGET_THEME_SYSTEM, WIDGET_THEME_LIGHT, WIDGET_THEME_DARK];
 const BUNDLE_NAME = 'wust.linghang.wusthelper';
@@ -85,7 +87,7 @@ struct WidgetSettingsPage {
       AppStorage.delete('addCountdownOnLaunch');
       this.addOpen = true;
     }
-    this.loadSettings();
+    this.loadSettings().then(() => { if (params?.chooseTheme) this.pickTheme(); });
     this.refreshPublishedCount();
   }
 
@@ -216,8 +218,9 @@ struct WidgetSettingsPage {
     this.busy = true;
     const storage = PreferencesStorage.getInstance();
     try {
-      this.snapshot = await WidgetData.build(storage, this.systemDark(),
-        TAB_MODES[this.selectedTab] || 'countdown');
+      const previewMode = TAB_MODES[this.selectedTab];
+      await this.refreshPreview(storage, previewMode);
+      const defaultMode = previewMode === WIDGET_MODE_QUICK ? await WidgetPrefs.getMode(storage) : previewMode;
       const infos: formInfo.RunningFormInfo[] = await formProvider.getPublishedRunningFormInfos();
       this.publishedCount = infos.length;
       if (infos.length === 0) {
@@ -232,7 +235,7 @@ struct WidgetSettingsPage {
           // 每个桌面卡片按自己的类型刷新：不能统一用预览的 snapshot，否则周课表和倒计时会刷成同一种。
           const formMode = (await storage.getSettingString(
             `widgetFormMode_${infos[i].formId}`, '')).trim();
-          const mode = formMode.length > 0 ? formMode : TAB_MODES[this.selectedTab] || 'countdown';
+          const mode = formMode.length > 0 ? formMode : defaultMode;
           const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
           const data = formBindingData.createFormBindingData(snapshot);
           await formProvider.updateForm(infos[i].formId, data);
@@ -254,9 +257,20 @@ struct WidgetSettingsPage {
     }
   }
 
+  private async refreshPreview(storage: PreferencesStorage, mode: string): Promise<void> {
+    const snapshot = await WidgetData.build(storage, this.systemDark(), mode);
+    if (TAB_MODES[this.selectedTab] === mode) this.snapshot = snapshot;
+  }
+
   private async selectTab(index: number): Promise<void> {
     this.selectedTab = index;
-    await WidgetPrefs.setMode(PreferencesStorage.getInstance(), TAB_MODES[index]);
+    const storage = PreferencesStorage.getInstance();
+    const mode = TAB_MODES[index];
+    if (mode === WIDGET_MODE_QUICK) {
+      await this.refreshPreview(storage, mode);
+      return;
+    }
+    await WidgetPrefs.setMode(storage, mode);
     await this.refreshWidgets(false);
   }
 
@@ -554,6 +568,14 @@ struct WidgetSettingsPage {
             textColor: this.themeColors()[1],
             subColor: this.themeColors()[2]
           }).layoutWeight(1)
+        } else if (TAB_MODES[this.selectedTab] === WIDGET_MODE_QUICK) {
+          QuickWidgetContent({
+            title: this.snapshot && this.snapshot.mode === WIDGET_MODE_QUICK ? this.snapshot.title : '电量',
+            subtitle: this.snapshot && this.snapshot.mode === WIDGET_MODE_QUICK ? this.snapshot.subtitle : '—',
+            accent: this.accent,
+            textColor: this.themeColors()[1],
+            onSettings: () => { this.helpOpen = true; }
+          })
         } else {
           CountdownWidgetCarousel({
             slides: this.snapshot?.countdownSlides ?? '',
@@ -592,9 +614,9 @@ struct WidgetSettingsPage {
         Row() {
           ForEach(WIDGET_TABS, (tab: string, index: number) => {
             Column() {
-              Text(tab).fontSize(17).fontWeight(FontWeight.Bold)
+              Text(tab).fontSize(16).minFontSize(12).maxLines(1).fontWeight(FontWeight.Bold)
                 .fontColor(this.selectedTab === index ? '#20C997' : '#111111')
-                .height(52).textAlign(TextAlign.Center)
+                .width('100%').height(52).textAlign(TextAlign.Center)
               Divider().strokeWidth(3).color(this.selectedTab === index ? '#20C997' : '#FFFFFF')
             }.layoutWeight(1).onClick(() => { this.selectTab(index); })
           })

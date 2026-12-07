@@ -1,17 +1,87 @@
-/**
- * LibraryApi — 图书馆网络接口
- *
- * 对应安卓 NewApiHelper → RequestCenter.getWithoutToken(LIBRARY_CURRENT_LOANS_V2)
- * 接口：WustApi.LIBRARY_CURRENT_LOANS_V2
- *
- * 文件路径：entry/src/main/ets/net/LibraryApi.ets
- */
-import { HttpRequest } from './HttpRequest';
+import { HttpRequest, RequestResult } from './HttpRequest';
 import { LibraryLoanItem } from '../model/LibraryLoanModel';
+import { AppStorage } from '../store/AppStorage';
 
-/** 当前借阅列表 —— 对应 WustApi.LIBRARY_CURRENT_LOANS_V2 */
-const CURRENT_LOANS_URL = 'https://smarttool.wust.edu.cn:3001/api/wx/huiwen/patron/loans';
-const READER_INFO_URL = 'https://smarttool.wust.edu.cn:3001/api/wx/huiwen/patron/info';
+const BASE = 'https://port.happylandmc.cc:52145/Library/Support';
+const ACCOUNT_CHANGED = '账号已切换，请重新打开图书馆';
+const READ_TIMEOUT_MS = 90_000;
+
+interface Envelope<T> {
+  code?: number | string;
+  msg?: string;
+  message?: string;
+  data?: T;
+}
+
+export interface LibraryResult<T> {
+  code: number;
+  msg: string;
+  data: T;
+}
+
+interface LibraryAccount { epoch: number; sid: string; }
+interface LibrarySession { account: LibraryAccount; token: string; }
+interface PendingLogin { account: LibraryAccount; promise: Promise<string>; }
+interface LoanPage { items?: LoanApiRaw[]; }
+interface LibraryRows<T> { rows?: T[]; }
+interface CatalogPage { dataList?: LibraryBook[]; actualTotal?: number; limit?: number; }
+interface SearchTerm { _1?: string; keyword?: string; word?: string; text?: string; title?: string; searchWord?: string; }
+interface Cover { imageUrl?: string; imgUrl?: string; url?: string; }
+interface BookFields {
+  title?: string;
+  author?: string;
+  isbn?: string;
+  publisher?: string;
+}
+interface BookFieldMap extends BookFields { map?: BookFields; }
+interface BookDetailMap { map?: Record<string, string>; }
+interface BookInfos { map?: BookInfos; baseInfo?: BookFieldMap; detailInfo?: BookDetailMap; }
+interface BookHoldings { holdings?: string | LibraryHolding[]; }
+interface DetailRoot {
+  infos?: Envelope<BookInfos>;
+  douban?: Envelope<Cover>;
+  holdings?: Envelope<BookHoldings>;
+}
+interface DetailPayload extends DetailRoot { detail?: DetailRoot; searchMatch?: LibraryBook; }
+
+export interface LibraryBook {
+  bibId?: string | number;
+  bibNo?: string | number;
+  detailUrl?: string;
+  title?: string;
+  author?: string;
+  publisher?: string;
+  isbn?: string;
+  callno?: string;
+  imgUrl?: string;
+  thumb?: string;
+  abstract?: string;
+  holdings?: string | LibraryHolding[];
+  allNum?: number;
+  itemCount?: number;
+  remainNum?: number;
+  circCount?: number;
+}
+
+export interface LibraryBookDetail {
+  bookNameAndAuth?: string;
+  bibId?: string;
+  title?: string;
+  publisher?: string;
+  isbn?: string;
+  introduction?: string;
+  imgUrl?: string;
+  list?: LibraryHolding[];
+}
+export interface LibraryHolding {
+  callNo?: string;
+  barCode?: string;
+  location?: string;
+  locationName?: string;
+  shelfMark?: string;
+  status?: string;
+}
+export interface LibrarySearchPage { books: LibraryBook[]; hasMore: boolean; }
 
 export interface LibraryReaderInfo {
   name?: string;
@@ -29,16 +99,15 @@ export interface LibraryReaderInfo {
   expireDate?: string;
 }
 
-interface ReaderApiWrapper {
-  code?: number;
-  msg?: string;
-  data?: LibraryReaderInfo;
-}
-
-export interface LibraryReaderResult {
-  code: number;
-  msg: string;
-  data: LibraryReaderInfo;
+interface PatronRaw extends LibraryReaderInfo {
+  displayName?: string;
+  idCode?: string;
+  userGroupDesc?: string;
+  userStatusDesc?: string;
+  idStatusDesc?: string;
+  maxLoanCount?: number;
+  soonToExpireLoanCount?: number;
+  idExpireDate?: string;
 }
 
 /** API 原始返回条目字段名一致 */
@@ -50,164 +119,10 @@ interface LoanApiRaw {
   locaCodeDesc?: string;
   callNo?: string;
   barCode?: string;
-  bibNo?: string;
+  bibNo?: string | number;
   isbn?: string;
   publisher?: string;
 }
-
-interface GeneratedTypeLiteralInterface_1 {
-  items?: LoanApiRaw[];
-}
-
-interface LoanApiWrapper {
-  code?: number;
-  msg?: string;
-  data?: LoanApiRaw[] | GeneratedTypeLiteralInterface_1;
-}
-
-function normalize(raw: LoanApiRaw): LibraryLoanItem {
-  return {
-    title: raw.title ?? '',
-    author: raw.author ?? '',
-    loanDate: raw.loanDate ?? '',
-    dueDate: raw.dueDate ?? '',
-    returnPlace: raw.locaCodeDesc ?? '',
-    callNumber: raw.callNo ?? '',
-    barCode: raw.barCode ?? '',
-    bibNo: raw.bibNo ?? '',
-    isbn: raw.isbn ?? '',
-    publisher: raw.publisher ?? '',
-  };
-}
-
-interface GeneratedTypeLiteralInterface_2 {
-  code: number;
-  msg: string;
-  data: LibraryLoanItem[];
-}
-
-export class LibraryApi {
-  /**
-   * 获取当前在借图书列表
-   * @param token 图书馆 Bearer Token（来自 SharePreferenceLab.getLibraryToken）
-   */
-  static async getLoanList(token: string): Promise<GeneratedTypeLiteralInterface_2> {
-    try {
-      const result = await HttpRequest.request<LoanApiWrapper>(
-        CURRENT_LOANS_URL, 'GET',
-        {
-          headers: {
-            Authorization: token ? `Bearer ${token}` : '',
-            Platform: 'android',
-          },
-        },
-      );
-      const resp = result.data;
-
-      if (resp && (resp.code === 200 || resp.code === 0 || resp.code === 10000 || resp.code === 20000)) {
-        let rawList: LoanApiRaw[] = [];
-        if (resp.data instanceof Array) {
-          rawList = resp.data;
-        } else if (resp.data?.items instanceof Array) {
-          rawList = resp.data.items;
-        }
-        const list: LibraryLoanItem[] = rawList.map((r: LoanApiRaw) => normalize(r));
-        return { code: resp.code ?? 0, msg: resp.msg ?? 'ok', data: list };
-      }
-
-      if (resp?.code === 401 || resp?.code === 403) {
-        return { code: resp.code, msg: '图书馆登录已过期，请重新登录', data: [] };
-      }
-
-      return { code: resp?.code ?? -1, msg: resp?.msg ?? '请求失败', data: [] };
-    } catch {
-      console.warn('LibraryApi', 'getLoanList error');
-      return { code: -1, msg: '网络请求失败', data: [] };
-    }
-  }
-
-  static async getReaderInfo(token: string): Promise<LibraryReaderResult> {
-    try {
-      const result = await HttpRequest.request<ReaderApiWrapper>(READER_INFO_URL, 'GET', {
-        headers: { Authorization: token ? `Bearer ${token}` : '', Platform: 'android' },
-      });
-      const resp = result.data;
-      if (resp && (resp.code === 200 || resp.code === 0 || resp.code === 10000 || resp.code === 20000)) {
-        return { code: resp.code ?? 0, msg: resp.msg ?? 'ok', data: resp.data ?? {} };
-      }
-      return { code: resp?.code ?? -1, msg: resp?.msg ?? '读者信息获取失败', data: {} };
-    } catch {
-      console.warn('LibraryApi', 'getReaderInfo error');
-      return { code: -1, msg: '网络请求失败', data: {} };
-    }
-  }
-
-  /** 最新通知：对应安卓 LIBRARY_NOTICE_V2，无需登录。 */
-  static async latestNotice(): Promise<LibraryNotice | null> {
-    try {
-      const result = await HttpRequest.request<NoticeWrapper>(NOTICE_URL, 'GET', { headers: { Platform: 'android' } });
-      const resp = result.data;
-      if (resp && (resp.code === 200 || resp.code === 0) && resp.data && (resp.data.id || 0) > 0) {
-        return resp.data;
-      }
-      return null;
-    } catch {
-      console.warn('LibraryApi', 'latestNotice error');
-      return null;
-    }
-  }
-
-  /** 首页推荐图片：对应安卓 LIBRARY_HOME_ARTICLES_V2。 */
-  static async homeArticles(): Promise<LibraryHomeArticle[]> {
-    try {
-      const result = await HttpRequest.request<HomeArticleWrapper>(HOME_ARTICLE_URL, 'GET', { headers: { Platform: 'android' } });
-      const resp = result.data;
-      if (resp && (resp.code === 200 || resp.code === 0) && Array.isArray(resp.data)) {
-        return visibleHomeArticles(resp.data);
-      }
-      return [];
-    } catch {
-      console.warn('LibraryApi', 'homeArticles error');
-      return [];
-    }
-  }
-
-  /** 活动/通知/讲座列表：对应安卓 LIBRARY_ACTIVITY_ARTICLES_V2。 */
-  static async articles(): Promise<LibraryArticle[]> {
-    try {
-      const result = await HttpRequest.request<ArticleListWrapper>(ARTICLE_LIST_URL, 'GET', { headers: { Platform: 'android' } });
-      const resp = result.data;
-      if (resp && (resp.code === 200 || resp.code === 0) && resp.data && Array.isArray(resp.data.rows)) {
-        return visibleArticles(resp.data.rows);
-      }
-      return [];
-    } catch {
-      console.warn('LibraryApi', 'articles error');
-      return [];
-    }
-  }
-
-  /** 资源导航：对应安卓 LIBRARY_RESOURCES_V2，resourceType 1..4，0 为全部。 */
-  static async resources(resourceType: number): Promise<LibraryResource[]> {
-    try {
-      const url = `${RESOURCE_LIST_URL}?resourceType=${resourceType}`;
-      const result = await HttpRequest.request<ResourceWrapper>(url, 'GET', { headers: { Platform: 'android' } });
-      const resp = result.data;
-      if (resp && (resp.code === 200 || resp.code === 0) && resp.data && Array.isArray(resp.data.rows)) {
-        return resp.data.rows;
-      }
-      return [];
-    } catch {
-      console.warn('LibraryApi', 'resources error');
-      return [];
-    }
-  }
-}
-
-const NOTICE_URL = 'https://smarttool.wust.edu.cn:3001/api/wx/notice/new';
-const HOME_ARTICLE_URL = 'https://smarttool.wust.edu.cn:3001/api/wx/home/getHomeArticle';
-const ARTICLE_LIST_URL = 'https://smarttool.wust.edu.cn:3001/api/wx/article/getArticleList';
-const RESOURCE_LIST_URL = 'https://smarttool.wust.edu.cn:3001/api/wx/resource/getResourcesList';
 
 export interface LibraryNotice {
   id?: number;
@@ -246,12 +161,277 @@ export interface LibraryResource {
   serviceStatus?: number;
 }
 
-interface NoticeWrapper { code?: number; msg?: string; data?: LibraryNotice; }
-interface HomeArticleWrapper { code?: number; msg?: string; data?: LibraryHomeArticle[]; }
-interface ArticleListWrapper { code?: number; msg?: string; data?: LibraryArticlePage; }
-interface LibraryArticlePage { count?: number; rows?: LibraryArticle[]; }
-interface ResourceWrapper { code?: number; msg?: string; data?: LibraryResourcePage; }
-interface LibraryResourcePage { count?: number; rows?: LibraryResource[]; }
+
+export function librarySuccess(code: number): boolean {
+  return code === 200 || code === 0 || code === 10000 || code === 11000;
+}
+
+export function libraryBibId(book: LibraryBook): string {
+  const id = String(book.bibId ?? book.detailUrl ?? '').trim();
+  if (/^https?:\/\//i.test(id)) return id.match(/\/bibs\/([^/?#]+)/)?.[1] || '';
+  return id;
+}
+
+export function libraryCoverUrl(raw: string): string {
+  const value = raw.trim().replace(/^\/\//, 'https://');
+  const match = value.match(/^https?:\/\/([a-z0-9.-]+)(?::\d+)?(?:[/?#]|$)/i);
+  if (!match) return '';
+  const host = match[1].toLowerCase();
+  if (['libsys.wust.edu.cn', 'smarttool.wust.edu.cn', 'www.lib.wust.edu.cn', 'lib.wust.edu.cn',
+    'library.wust.edu.cn', 'opac.lib.wust.edu.cn'].includes(host) || /^img\d+\.doubanio\.com$/.test(host)) {
+    const query = new Map<string, string>([['url', value]]);
+    return urlFor('/resource', query);
+  }
+  return /^https:\/\/[^/?#]+[/?]/i.test(value) ? value : '';
+}
+
+export function libraryHoldings(value?: string | LibraryHolding[]): LibraryHolding[] {
+  try {
+    const rows = typeof value === 'string' ? JSON.parse(value) as LibraryHolding[] : value;
+    return Array.isArray(rows) ? rows.filter(row => !!row) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function libraryPlainText(value: string): string {
+  return value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim();
+}
+
+function normalizeDetail(payload: DetailPayload, query: LibraryBook): LibraryBookDetail {
+  const root = payload.detail ?? payload;
+  const match = payload.searchMatch ?? query;
+  const info = root.infos?.data?.map ?? root.infos?.data;
+  const base = info?.baseInfo?.map ?? info?.baseInfo;
+  const fields = info?.detailInfo?.map ?? info?.detailInfo as Record<string, string> | undefined;
+  const title = libraryPlainText(base?.title || match.title || query.title || '');
+  const author = libraryPlainText(base?.author || match.author || query.author || '');
+  return {
+    bibId: libraryBibId(match) || libraryBibId(query),
+    title,
+    bookNameAndAuth: libraryPlainText(fields?.['题名/责任者'] || [title, author].filter(value => !!value).join(' / ')),
+    publisher: libraryPlainText(fields?.['出版发行项'] || base?.publisher || match.publisher || query.publisher || ''),
+    isbn: libraryPlainText(fields?.['ISBN及定价'] || fields?.['ISBN'] || base?.isbn || match.isbn || query.isbn || ''),
+    introduction: libraryPlainText(fields?.['提要文摘附注'] || match.abstract || query.abstract || ''),
+    imgUrl: libraryCoverUrl(root.douban?.data?.imageUrl || match.imgUrl || match.thumb || ''),
+    list: libraryHoldings(root.holdings?.data?.holdings ?? match.holdings ?? query.holdings),
+  };
+}
+
+function urlFor(path: string, query: Map<string, string> = new Map()): string {
+  const params = Array.from(query.entries()).filter(pair => pair[1].length > 0)
+    .map(pair => encodeURIComponent(pair[0]) + '=' + encodeURIComponent(pair[1]));
+  return BASE + path + (params.length ? '?' + params.join('&') : '');
+}
+
+function resultCode<T>(response: RequestResult<Envelope<T>>): number {
+  const status = response.response.responseCode;
+  if (status < 200 || status >= 300) return status;
+  const code = response.data?.code;
+  return code === undefined || code === '' ? -1 : Number(code);
+}
+
+function resultMessage<T>(response: RequestResult<Envelope<T>>, fallback: string): string {
+  return response.data?.msg || response.data?.message || fallback;
+}
+
+function normalizeLoan(raw: LoanApiRaw): LibraryLoanItem {
+  return {
+    title: raw.title ?? '', author: raw.author ?? '', loanDate: raw.loanDate ?? '', dueDate: raw.dueDate ?? '',
+    returnPlace: raw.locaCodeDesc ?? '', callNumber: raw.callNo ?? '', barCode: raw.barCode ?? '',
+    bibNo: String(raw.bibNo ?? ''), isbn: raw.isbn ?? '', publisher: raw.publisher ?? '',
+  };
+}
+
+export class LibraryApi {
+  private static session: LibrarySession | undefined;
+  private static pendingLogin: PendingLogin | undefined;
+
+  private static sameAccount(a: LibraryAccount, b: LibraryAccount): boolean {
+    return a.epoch === b.epoch && a.sid === b.sid;
+  }
+
+  private static requireCurrent(account: LibraryAccount): void {
+    if (!AppStorage.getInstance().isSessionCurrent(account.epoch)) throw new Error(ACCOUNT_CHANGED);
+  }
+
+  private static async login(account: LibraryAccount): Promise<string> {
+    const storage = AppStorage.getInstance();
+    const password = await storage.getPassword();
+    LibraryApi.requireCurrent(account);
+    if (!password) throw new Error('未保存主账号密码，请先使用账号密码登录武科大助手');
+    const response = await HttpRequest.postJson<Envelope<string>>(BASE + '/login',
+      { username: account.sid, password }, {}, READ_TIMEOUT_MS, true);
+    LibraryApi.requireCurrent(account);
+    const token = response.data?.data;
+    if (!librarySuccess(resultCode(response)) || typeof token !== 'string' || !token.trim()) {
+      throw new Error(resultMessage(response, '图书馆登录失败，请稍后重试'));
+    }
+    LibraryApi.session = { account, token };
+    return token;
+  }
+
+  private static async tokenFor(account: LibraryAccount): Promise<string> {
+    const session = LibraryApi.session;
+    if (session && LibraryApi.sameAccount(account, session.account)) return session.token;
+    LibraryApi.session = undefined;
+    const pending = LibraryApi.pendingLogin;
+    if (pending && LibraryApi.sameAccount(account, pending.account)) return pending.promise;
+    const promise = LibraryApi.login(account);
+    LibraryApi.pendingLogin = { account, promise };
+    try {
+      return await promise;
+    } finally {
+      if (LibraryApi.pendingLogin?.promise === promise) LibraryApi.pendingLogin = undefined;
+    }
+  }
+
+  private static async send<T>(path: string, query: Map<string, string>, token: string = ''):
+    Promise<RequestResult<Envelope<T>>> {
+    const headers: Record<string, string> = token ? { 'X-Library-Token': token } : {};
+    return HttpRequest.request<Envelope<T>>(urlFor(path, query), 'GET',
+      { headers, readTimeoutMs: READ_TIMEOUT_MS, secure: true });
+  }
+
+  private static async privateData<T>(path: string, query: Map<string, string>, empty: T):
+    Promise<LibraryResult<T>> {
+    try {
+      const storage = AppStorage.getInstance();
+      const epoch = storage.getSessionEpoch();
+      const sid = (await storage.getStudentId()).trim();
+      const loggedIn = await storage.getIsLogin();
+      const account: LibraryAccount = { epoch, sid };
+      LibraryApi.requireCurrent(account);
+      if (!sid || !loggedIn) return { code: 401, msg: '请先登录武科大助手', data: empty };
+      let token = await LibraryApi.tokenFor(account);
+      LibraryApi.requireCurrent(account);
+      let response = await LibraryApi.send<T>(path, query, token);
+      LibraryApi.requireCurrent(account);
+      if (resultCode(response) === 401) {
+        const session = LibraryApi.session;
+        if (session && LibraryApi.sameAccount(account, session.account) && session.token === token) {
+          LibraryApi.session = undefined;
+        }
+        token = await LibraryApi.tokenFor(account);
+        LibraryApi.requireCurrent(account);
+        response = await LibraryApi.send<T>(path, query, token);
+        LibraryApi.requireCurrent(account);
+      }
+      const code = resultCode(response);
+      return { code, msg: resultMessage(response, librarySuccess(code) ? '' : '图书馆请求失败'),
+        data: librarySuccess(code) ? response.data?.data ?? empty : empty };
+    } catch (error) {
+      return { code: -1, msg: (error as Error).message || '图书馆连接失败，请稍后重试', data: empty };
+    }
+  }
+
+  private static async publicData<T>(path: string, query: Map<string, string>, empty: T): Promise<T> {
+    const response = await LibraryApi.send<T>(path, query);
+    if (!librarySuccess(resultCode(response))) throw new Error(resultMessage(response, '图书馆请求失败'));
+    return response.data?.data ?? empty;
+  }
+
+  private static async loans(path: string, query: Map<string, string> = new Map()): Promise<LibraryResult<LibraryLoanItem[]>> {
+    const result = await LibraryApi.privateData<LoanApiRaw[] | LoanPage>(path, query, []);
+    const rows = Array.isArray(result.data) ? result.data : result.data.items ?? [];
+    return { code: result.code, msg: result.msg, data: rows.map(normalizeLoan) };
+  }
+
+  static getLoanList(): Promise<LibraryResult<LibraryLoanItem[]>> {
+    return LibraryApi.loans('/loans');
+  }
+
+  static getExpiringLoans(): Promise<LibraryResult<LibraryLoanItem[]>> {
+    const query = new Map<string, string>([['beforeDays', '7']]);
+    return LibraryApi.loans('/overdue', query);
+  }
+
+  static getHistory(page: number, pageSize: number): Promise<LibraryResult<LibraryLoanItem[]>> {
+    const query = new Map<string, string>([['currentPage', String(page)], ['pageSize', String(pageSize)]]);
+    return LibraryApi.loans('/history', query);
+  }
+
+  static renew(barCode: string): Promise<LibraryResult<string>> {
+    const query = new Map<string, string>([['barCode', barCode]]);
+    return LibraryApi.privateData<string>('/renew', query, '');
+  }
+
+  static async getReaderInfo(): Promise<LibraryResult<LibraryReaderInfo>> {
+    const result = await LibraryApi.privateData<PatronRaw>('/patron', new Map<string, string>(), {});
+    const raw = result.data;
+    const info: LibraryReaderInfo = {
+      name: raw.displayName || raw.name || raw.patronName, cardNo: raw.idCode || raw.cardNo || raw.readerCode,
+      type: raw.userGroupDesc || raw.type || raw.readerType, status: raw.userStatusDesc || raw.status || raw.idStatusDesc,
+      currentLoanCount: raw.currentLoanCount ?? raw.loanCount, maxLoanCount: raw.maxLoanCount ?? raw.loanLimit,
+      expireDate: raw.expireDate || raw.expiryDate || raw.idExpireDate,
+    };
+    return { code: result.code, msg: result.msg, data: info };
+  }
+
+  static async latestNotice(): Promise<LibraryNotice | null> {
+    const item = await LibraryApi.publicData<LibraryNotice>('/notices', new Map<string, string>(), {});
+    return (item.id || 0) > 0 ? item : null;
+  }
+
+  static async homeArticles(): Promise<LibraryHomeArticle[]> {
+    return visibleHomeArticles(await LibraryApi.publicData<LibraryHomeArticle[]>('/home-articles', new Map<string, string>(), []));
+  }
+
+  static async articles(): Promise<LibraryArticle[]> {
+    return visibleArticles((await LibraryApi.publicData<LibraryRows<LibraryArticle>>('/activity-articles', new Map<string, string>(), {})).rows ?? []);
+  }
+
+  static async resources(resourceType: number): Promise<LibraryResource[]> {
+    const query = new Map<string, string>([['resourceType', String(resourceType)]]);
+    return (await LibraryApi.publicData<LibraryRows<LibraryResource>>('/resources', query, {})).rows ?? [];
+  }
+
+  static async search(keyword: string, page: number): Promise<LibrarySearchPage> {
+    const query = new Map<string, string>([['keyword', keyword], ['page', String(page)], ['field', 'all']]);
+    const response = await LibraryApi.publicData<CatalogPage | LibraryBook[]>('/search', query, []);
+    const books = Array.isArray(response) ? response : response.dataList ?? [];
+    return { books, hasMore: !Array.isArray(response) && books.length > 0 &&
+      (response.limit ?? 15) * page < (response.actualTotal ?? books.length) };
+  }
+
+  static async hotBooks(): Promise<LibraryBook[]> {
+    const query = new Map<string, string>([['count', '10']]);
+    const response = await LibraryApi.publicData<CatalogPage | LibraryBook[]>('/hot-books', query, []);
+    return Array.isArray(response) ? response : response.dataList ?? [];
+  }
+
+  static async topSearch(): Promise<string[]> {
+    const query = new Map<string, string>([['count', '10']]);
+    const terms = await LibraryApi.publicData<SearchTerm[]>('/top-search', query, []);
+    return terms.map(term => term.keyword || term._1 || term.word || term.text || term.title || term.searchWord || '')
+      .filter(term => term.length > 0);
+  }
+
+  static async cover(isbn: string): Promise<string> {
+    const query = new Map<string, string>([['isbn', isbn]]);
+    const data = await LibraryApi.publicData<Cover>('/cover', query, {});
+    return libraryCoverUrl(data.imageUrl || data.imgUrl || data.url || '');
+  }
+
+  static async detail(book: LibraryBook): Promise<LibraryBookDetail> {
+    const bibId = libraryBibId(book);
+    const isbn = book.isbn || '';
+    const query = new Map<string, string>([['isbn', isbn]]);
+    let path = '/book/detail';
+    if (bibId) {
+      query.set('bibId', bibId);
+    } else {
+      path = '/book/borrowed-detail';
+      query.set('bibNo', String(book.bibNo ?? ''));
+      query.set('title', book.title || '');
+      query.set('author', book.author || '');
+      query.set('callNo', book.callno || '');
+      query.set('publisher', book.publisher || '');
+    }
+    const payload = await LibraryApi.publicData<DetailPayload>(path, query, {});
+    return normalizeDetail(payload, book);
+  }
+}
 
 /** 首页推荐只展示 show=1 的条目（后端还有 show=0 的隐藏项）。 */
 export function visibleHomeArticles(items: LibraryHomeArticle[]): LibraryHomeArticle[] {
