@@ -69,7 +69,7 @@ async function createService(scenario) {
 
   const storage = new SyntheticModule(['AppStorage'], function () {
     const instance = {
-      getSessionEpoch: () => epoch,
+      getCourseDataEpoch: () => epoch,
       getCourseCacheMarker: () => marker,
       getStudentId: async () => (switched ? 'new-sid' : 'old-sid'),
       getCourseAsHome: async () => true,
@@ -178,7 +178,7 @@ test('预取状态绑定账号、身份和学期', async () => {
   assert.match(code, /static coursePrefetchedRecently\(sid: string, graduate: boolean, semester: string\)/);
   assert.match(code, /prefetchedSid === sid/);
   assert.match(code, /prefetchedSemester === semester/);
-  assert.match(code, /getSessionEpoch\(\) !== epoch/);
+  assert.match(code, /getCourseDataEpoch\(\) !== epoch/);
   // 回滚必须走「条件清空」，判断和清空在同一个写入队列任务里完成。
   assert.match(code, /resetCourseCacheIfMarker\(writeMarker\)/);
 });

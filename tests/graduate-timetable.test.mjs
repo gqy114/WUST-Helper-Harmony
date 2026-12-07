@@ -182,7 +182,7 @@ test('旧档案在首个账号启动/登录时完成认领，不等打开档案�
   const storage = await source(`${root}/ets/store/AppStorage.ts`);
   assert.match(storage, /private async claimLegacyArchives\(\): Promise<void>/);
   // init：升级后第一次启动就认领
-  assert.match(storage, /this\.kvStore = await preferences\.getPreferences\(context, STORE_NAME\);\s*\n\s*\/\/[^\n]*\n\s*await this\.claimLegacyArchives\(\);/);
+  assert.match(storage, /async init\([\s\S]*?await this\.credentialMigration;[\s\S]*?await this\.claimLegacyArchives\(\);/);
   // 登录：升级后没重启就登录的情况
   assert.match(storage, /await this\.putStr\('studentId', v\);\s*\n\s*(?:this\.cachedStudentId = [^\n]*;\s*\n\s*)?\/\/[^\n]*\n\s*await this\.claimLegacyArchives\(\);/);
 });

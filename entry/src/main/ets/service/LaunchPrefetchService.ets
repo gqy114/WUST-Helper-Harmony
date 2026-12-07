@@ -78,7 +78,7 @@ export class LaunchPrefetchService {
   /** 预算课表：写进本地存档，课表页 mount 后立刻有数据。 */
   private static async prefetchCourse(storage: AppStorage): Promise<void> {
     // 先同步记下版本号，再读账号/学期：期间任何切号或切学期都会让它对不上。
-    const epoch = storage.getSessionEpoch();
+    const epoch = storage.getCourseDataEpoch();
     const expectedSid = await storage.getStudentId();
     if (!expectedSid || await storage.getCurrentArchiveId() !== 'mine') return;
     const expectedGraduate = await storage.getIsGraduate();
@@ -111,7 +111,7 @@ export class LaunchPrefetchService {
     if (list.length === 0 || await storage.getCurrentArchiveId() !== 'mine') return;
 
     // 写入前用内存版本号做一次同步校验：账号或学期在这期间被切换过就丢弃结果。
-    if (storage.getSessionEpoch() !== epoch) {
+    if (storage.getCourseDataEpoch() !== epoch) {
       console.info(TAG, 'account/semester changed during prefetch, discard result');
       return;
     }
@@ -121,7 +121,7 @@ export class LaunchPrefetchService {
     // 写入过程本身也可能是异步的：写完再核对一次，若期间切号/切学期就把刚写的数据撤掉。
     // 判断「是否仍是我的写入」必须和清空一起放进写入队列，否则旧任务的清空会排在
     // 新课表写入之后执行，把新学期的课表清空。
-    if (storage.getSessionEpoch() !== epoch) {
+    if (storage.getCourseDataEpoch() !== epoch) {
       const rolledBack = await storage.resetCourseCacheIfMarker(writeMarker);
       console.info(TAG, rolledBack ? 'switched during write, rollback prefetched courses'
         : 'newer course write detected, skip rollback');

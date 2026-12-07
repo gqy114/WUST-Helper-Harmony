@@ -17,7 +17,6 @@ import type { HomeNotice } from '../../net/HomeContentApi';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
 import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
-import { StorageUtil } from '../../utils/StorageUtil';
 import { common } from '@kit.AbilityKit'
 import { router } from '@kit.ArkUI';
 
@@ -181,7 +180,6 @@ struct LoginPage {
     this.isPageAlive = true;
     try {
       AppStorage.getInstance().init(getContext(this) as common.UIAbilityContext);
-      StorageUtil.init(getContext(this) as common.Context);
     } catch {
       console.warn(TAG, 'AppStorage init failed');
     }
@@ -258,9 +256,7 @@ struct LoginPage {
     try {
       const s = AppStorage.getInstance();
       const sid = await s.getStudentId();
-      const pwd = await s.getPassword();
       if (sid?.trim()) this.studentId = sid;
-      this.password = pwd || '';
     } catch {
       console.warn(TAG, 'restore error');
     }
@@ -423,7 +419,6 @@ struct LoginPage {
               await s.setPassword(pwd);
               await s.setIsLogin(true);
               if (deviceData?.appAuth) await this.saveDeviceAppAuth(deviceData.appAuth, sid);
-              await StorageUtil.saveLoginInfo(tdata.token, sid, sid);
               console.info(TAG, 'login token saved');
             }
           }
@@ -711,7 +706,6 @@ struct LoginPage {
     await s.setPassword(pwd);
     await s.setSelectSemester(this.semesterStr);
     await s.setSemester(this.semesterStr);
-    await StorageUtil.saveLoginInfo(token, sid, sid);
     const w = (await s.getWeek()) > 0 ? await s.getWeek() : 1;
     await s.setDate(this.formatToday());
     await s.setWeek(w);

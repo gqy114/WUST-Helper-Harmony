@@ -551,6 +551,47 @@ test('旧版教务代理失败时保留业务错误码，且不会重复提交 P
   assert.equal(result.error, '校园网代理返回业务码 502');
 });
 
+test('交互式登录与设备登录保留密码原值，日志不包含学号或密码', async () => {
+  const url = new URL('../entry/src/main/ets/pages/login/LoginPage.ets', import.meta.url);
+  const page = await readFile(url, 'utf8');
+  const method = page.match(/  private onLoginClick\(\): void \{[\s\S]*?\r?\n  \}/)?.[0];
+  assert.ok(method);
+  const logs = [];
+  const context = createContext({ TAG: 'LoginPage', console: { info: (...args) => logs.push(args.join(' ')) } });
+  const module = new SourceTextModule(stripTypeScriptTypes('export class Page { ' + method + ' }', {
+    mode: 'transform',
+  }), { context });
+  await module.link(() => {});
+  await module.evaluate();
+  const form = new module.namespace.Page();
+  const credentials = [];
+  Object.assign(form, { studentId: ' 123456789012 ', password: ' secret ', doLogin: (...args) => credentials.push(args) });
+  form.onLoginClick();
+  assert.deepEqual(credentials, [['123456789012', ' secret ']]);
+  assert.doesNotMatch(logs.join(' '), /123456789012|secret/);
+
+  const callbacks = new Map();
+  let sent = 0;
+  const messages = [];
+  const device = await loadDeviceLogin({
+    on: (name, callback) => callbacks.set(name, callback),
+    connect: async () => {
+      await callbacks.get('message')(undefined, '{"kind":"key","public_key":"test"}');
+      return true;
+    },
+    send: async () => {
+      if (++sent === 2) callbacks.get('close')();
+      return true;
+    },
+    close: async () => true,
+  }, {}, false, undefined, async (_key, _nonce, _aad, plaintext) => {
+    messages.push(JSON.parse(plaintext));
+    return new Uint8Array(16);
+  });
+  await assert.rejects(device.login(...credentials[0]));
+  assert.deepEqual(messages, [{ kind: 'start', username: '123456789012', password: ' secret ' }]);
+});
+
 test('设备登录诊断只输出白名单路径，不输出查询、片段和 Cookie', async () => {
   const logs = [];
   const remote = {
