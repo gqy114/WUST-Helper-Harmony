@@ -31,6 +31,23 @@ interface BannerDto {
 interface NoticeResponse { code?: number; message?: string; data?: NoticeDto[]; }
 interface BannerResponse { code?: number; message?: string; data?: BannerDto[]; }
 
+/** Plain text only: do not execute HTML or load remote content on the sign-in screen. */
+export function loginNoticeText(value: string): string {
+  return value.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<br\s*\/?>|<\/(?:p|div|li|h[1-6])\s*>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(?:nbsp|amp|lt|gt|quot|apos|#39);/gi, (entity: string) => {
+      switch (entity.toLowerCase()) {
+        case '&nbsp;': return ' ';
+        case '&amp;': return '&';
+        case '&lt;': return '<';
+        case '&gt;': return '>';
+        case '&quot;': return '"';
+        default: return "'";
+      }
+    }).replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export class HomeContentApi {
   /** 启动页预取后，第一屏直接复用；60 秒内不重复请求。 */
   private static bannersCache: HomeBanner[] | null = null;
@@ -38,6 +55,24 @@ export class HomeContentApi {
   private static noticesCache: HomeNotice[] | null = null;
   private static noticesFetchedAt: number = 0;
   private static readonly CACHE_TTL_MS: number = 60_000;
+
+  static async preLoginNotices(): Promise<HomeNotice[]> {
+    const response = await HttpRequest.request<NoticeResponse>(
+      'https://port.happylandmc.cc:52145/operationLog/list/preLoginButAndroid', 'GET',
+      { headers: { Accept: 'application/json' }, readTimeoutMs: 5000, secure: true });
+    if (response.response.responseCode !== 200 || !response.data ||
+      (response.data.code !== 200 && response.data.code !== 0) || !Array.isArray(response.data.data)) return [];
+    const notices: HomeNotice[] = [];
+    for (const item of response.data.data.slice(0, 20)) {
+      if (!item) continue;
+      const title = typeof item.title === 'string' ? loginNoticeText(item.title.slice(0, 1024)) : '';
+      const content = typeof item.content === 'string' ? loginNoticeText(item.content.slice(0, 32768)) : '';
+      if (title || content) {
+        notices.push({ id: item.newsid ?? 0, title: title || '登录公告', content, updateTime: item.updateTime ?? '' });
+      }
+    }
+    return notices;
+  }
 
   private static fullImageUrl(url: string): string {
     if (!url) return url;
