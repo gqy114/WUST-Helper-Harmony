@@ -4,7 +4,7 @@
  * 迁移来源：AndroidWustHelper HomeworkActivity.startPlatformImportQueue
  * 负责：按平台顺序执行导入器、合并快照、处理登录失效与错误提示。
  */
-import { HomeworkSnapshot, PlatformSyncState, findPlatform, mergePlatformSnapshot } from '../model/HomeworkModels';
+import { HomeworkSnapshot, PlatformSyncState, findPlatform, findPlatformState } from '../model/HomeworkModels';
 import { HomeworkAccount, HomeworkStore } from './HomeworkStore';
 import { HomeworkAuthExpired, ImportResult, ProgressListener } from './homework/ImportTypes';
 import { ChaoxingImporter } from './homework/ChaoxingImporter';
@@ -42,7 +42,6 @@ export class HomeworkSyncer {
     const expired: string[] = [];
     const failures: string[] = [];
     let lastState: PlatformSyncState | null = null;
-    let lastSingleResult: ImportResult | null = null;
 
     for (let i = 0; i < platformIds.length; i++) {
       if (!store.isCurrent(account)) break;
@@ -58,16 +57,13 @@ export class HomeworkSyncer {
           onProgress(text);
         });
         if (!store.isCurrent(account)) break;
-        outcome.snapshot = mergePlatformSnapshot(await store.loadSnapshot(account), platformId,
-          result.state, result.courses, result.items);
-        await store.saveSnapshot(account, outcome.snapshot);
+        outcome.snapshot = await store.mergeImport(account, platformId, result.state, result.courses, result.items);
         succeeded.push(spec.name);
-        lastState = result.state;
-        lastSingleResult = result;
+        lastState = findPlatformState(outcome.snapshot, platformId);
       } catch (err) {
         if (err instanceof HomeworkAuthExpired) {
           expired.push(spec.name);
-          await store.saveCookies(account, platformId, {});
+          outcome.snapshot = await store.markPlatformExpired(account, platformId);
           if (!outcome.reloginPlatformId && platformIds.length === 1) {
             outcome.reloginPlatformId = platformId;
           }
@@ -85,7 +81,7 @@ export class HomeworkSyncer {
     }
 
     if (succeeded.length > 0) {
-      if (platformIds.length === 1 && lastSingleResult !== null && lastState !== null) {
+      if (platformIds.length === 1 && lastState !== null) {
         outcome.message = `已更新 ${lastState.courseCount} 门课，${lastState.workCount} 份作业、${lastState.examCount} 场考试`;
       } else {
         let message = `已更新 ${succeeded.join('、')}`;

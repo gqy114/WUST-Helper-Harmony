@@ -283,23 +283,19 @@ export function normalizeSnapshot(input: HomeworkSnapshot | null): HomeworkSnaps
   out.schema = input.schema && input.schema > 0 ? input.schema : HOMEWORK_SCHEMA_VERSION;
   out.updatedAt = Math.max(0, Number(input.updatedAt) || 0);
 
-  const platformSeen: string[] = [];
+  const states = new Map<string, PlatformSyncState>();
   const platforms = input.platforms || [];
   for (let i = 0; i < platforms.length; i++) {
     const raw = platforms[i];
     if (!raw) continue;
     const platformId = safe(raw.platformId);
-    if (!platformId || platformSeen.indexOf(platformId) >= 0) continue;
-    platformSeen.push(platformId);
+    if (!platformId || states.has(platformId)) continue;
     const state = new PlatformSyncState();
     state.platformId = platformId;
     state.connected = raw.connected === true;
     state.lastSyncAt = Math.max(0, Number(raw.lastSyncAt) || 0);
-    state.courseCount = Math.max(0, Number(raw.courseCount) || 0);
-    state.workCount = Math.max(0, Number(raw.workCount) || 0);
-    state.examCount = Math.max(0, Number(raw.examCount) || 0);
-    state.pendingCount = Math.max(0, Number(raw.pendingCount) || 0);
     out.platforms.push(state);
+    states.set(platformId, state);
   }
 
   const courseSeen: string[] = [];
@@ -321,6 +317,8 @@ export function normalizeSnapshot(input: HomeworkSnapshot | null): HomeworkSnaps
     if (courseSeen.indexOf(key) >= 0) continue;
     courseSeen.push(key);
     out.courses.push(course);
+    const state = states.get(course.platformId);
+    if (state) state.courseCount++;
   }
 
   const itemSeen: string[] = [];
@@ -350,6 +348,12 @@ export function normalizeSnapshot(input: HomeworkSnapshot | null): HomeworkSnaps
     if (itemSeen.indexOf(key) >= 0) continue;
     itemSeen.push(key);
     out.items.push(task);
+    const state = states.get(task.platformId);
+    if (state) {
+      if (isExamTask(task)) state.examCount++;
+      else state.workCount++;
+      if (!task.completed) state.pendingCount++;
+    }
   }
   return out;
 }

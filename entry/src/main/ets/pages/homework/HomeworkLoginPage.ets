@@ -10,6 +10,8 @@
 import router from '@ohos.router';
 import webview from '@ohos.web.webview';
 import { promptAction } from '@kit.ArkUI';
+import { url } from '@kit.ArkTS';
+import { HomeworkHttp } from '../../net/HomeworkHttp';
 import { HomeworkAccount, HomeworkStore } from '../../service/HomeworkStore';
 import { PlatformSpec, findPlatform } from '../../model/HomeworkModels';
 
@@ -17,6 +19,8 @@ const TAG = 'HomeworkLoginPage';
 
 interface LoginParams {
   platformId: string;
+  detailUrl?: string;
+  title?: string;
 }
 
 @Entry
@@ -32,6 +36,7 @@ struct HomeworkLoginPage {
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private loginUrl: string = '';
+  private detailUrl: string = '';
   private spec: PlatformSpec | null = null;
   private loadTimer: number = -1;
   private active: boolean = false;
@@ -46,7 +51,14 @@ struct HomeworkLoginPage {
       this.loading = false;
       return;
     }
-    this.title = `登录${this.spec.name}`;
+    this.detailUrl = params?.detailUrl ?? '';
+    if (this.detailUrl && !HomeworkHttp.isPlatformUrl(this.detailUrl, this.platformId === 'pta'
+      ? 'pintia.cn' : 'chaoxing.com')) {
+      this.errorText = '无法打开此学习平台地址';
+      this.loading = false;
+      return;
+    }
+    this.title = this.detailUrl ? params?.title || '作业详情' : `登录${this.spec.name}`;
     this.loginUrl = this.spec.loginUrl;
     this.loadAccount();
   }
@@ -114,6 +126,34 @@ struct HomeworkLoginPage {
     return out;
   }
 
+  private async openDetail(): Promise<void> {
+    const account = this.account;
+    const spec = this.spec;
+    if (!account || !spec || !this.detailUrl) return;
+    const store = HomeworkStore.getInstance();
+    try {
+      const cookies = await store.loadCookies(account, spec.id);
+      if (!this.active || !store.isCurrent(account)) return;
+      if (!store.hasRequiredCookies(spec.requiredCookies, cookies)) {
+        this.errorText = '平台登录已失效，请返回作业安排重新登录';
+        this.hideLoading();
+        return;
+      }
+      const origin = new url.URL(this.detailUrl).origin + '/';
+      for (const name of spec.requiredCookies) {
+        if (!this.active || !store.isCurrent(account)) return;
+        const value = cookies[name];
+        if (/[\x00-\x20\x7f;,]/.test(value)) throw new Error('平台登录凭据格式异常');
+        await webview.WebCookieManager.configCookie(origin, `${name}=${value}; Path=/; Secure; HttpOnly`, true, true);
+      }
+      if (this.active && store.isCurrent(account)) this.controller.loadUrl(this.detailUrl);
+    } catch {
+      if (!this.active) return;
+      this.errorText = '无法打开作业详情，请重新登录平台后重试';
+      this.hideLoading();
+    }
+  }
+
   private async submit(): Promise<void> {
     const spec = this.spec;
     const account = this.account;
@@ -152,7 +192,7 @@ struct HomeworkLoginPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.submitting) {
           LoadingProgress().width(24).height(24).color(Color.White)
-        } else if (this.account && !this.errorText) {
+        } else if (this.account && !this.errorText && !this.detailUrl) {
           Text('完成').fontSize(17).fontWeight(FontWeight.Medium).fontColor(Color.White)
             .padding({ left: 14, right: 14, top: 6, bottom: 6 })
             .borderRadius(14).backgroundColor('#33FFFFFF')
@@ -160,23 +200,27 @@ struct HomeworkLoginPage {
         }
       }.width('100%').height(88).padding({ left: 22, right: 18 }).backgroundColor('#20C894')
 
-      Row() {
-        Text('登录完成后点右上角「完成」，只保存本平台所需的登录凭据。')
-          .fontSize(13).fontColor('#5F6267').layoutWeight(1).maxLines(2)
-      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor('#FFF7E6')
+      if (!this.detailUrl) {
+        Row() {
+          Text('登录完成后点右上角「完成」，只保存本平台所需的登录凭据。')
+            .fontSize(13).fontColor('#5F6267').layoutWeight(1).maxLines(2)
+        }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor('#FFF7E6')
+      }
 
       Stack() {
         if (this.account) {
-          Web({ src: this.loginUrl, controller: this.controller, incognitoMode: true })
+          Web({ src: this.detailUrl ? 'about:blank' : this.loginUrl, controller: this.controller, incognitoMode: true })
+            .onControllerAttached(() => { if (this.detailUrl) this.openDetail(); })
             .javaScriptAccess(true)
             .domStorageAccess(true)
             .databaseAccess(true)
             .multiWindowAccess(false)
-            .onPageBegin(() => {
+            .onPageBegin((event) => {
+              if (this.detailUrl && event?.url === 'about:blank') return;
               this.errorText = '';
               this.hideLoading();
             })
-            .onPageEnd(() => { this.hideLoading(); })
+            .onPageEnd((event) => { if (!this.detailUrl || event?.url !== 'about:blank') this.hideLoading(); })
             .onErrorReceive((event) => {
               if (!event?.request?.isMainFrame()) return;
               this.errorText = '登录页加载失败，请检查网络后重试';
@@ -188,7 +232,10 @@ struct HomeworkLoginPage {
           Column({ space: 12 }) {
             Text(this.errorText).fontSize(16).fontColor('#5F6267')
             if (this.account) {
-              Button('重试').onClick(() => this.controller.loadUrl(this.loginUrl))
+              Button('重试').onClick(() => {
+                if (this.detailUrl) this.openDetail();
+                else this.controller.loadUrl(this.loginUrl);
+              })
             }
           }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(Color.White)
         }

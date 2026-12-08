@@ -203,14 +203,17 @@ export class PtaImporter {
         throw new Error(response.code === 429 ? 'PTA访问太频繁，请稍候再试' : `获取PTA题目集失败(${response.code})`);
       }
       const root = parseJsonObject(response.body);
-      if (!root) break;
       const problemSets = optArray(root, 'problemSets');
-      if (!problemSets || problemSets.length === 0) break;
+      if (!problemSets) throw new Error('PTA 返回的题目集格式无法识别');
+      const total = optInt(root, 'total', 0);
+      if (problemSets.length === 0) {
+        if (total > out.length) throw new Error('PTA 题目集分页未完整返回');
+        return out;
+      }
+      const previousCount = out.length;
 
       const examIdMap = optObj(root, 'examIdByProblemSetId');
       const groupsMap = optObj(root, 'userGroupsByProblemSetId');
-      const total = optInt(root, 'total', 0);
-
       for (let i = 0; i < problemSets.length; i++) {
         const ps = asJson(problemSets[i]);
         if (!ps) continue;
@@ -251,9 +254,10 @@ export class PtaImporter {
         out.push(candidate);
       }
 
-      if (problemSets.length < PAGE_SIZE || (total > 0 && (page + 1) * PAGE_SIZE >= total)) break;
+      if (out.length === previousCount) throw new Error('PTA 返回了重复或无效的题目集页面');
+      if (total > 0 ? out.length >= total : problemSets.length < PAGE_SIZE) return out;
     }
-    return out;
+    throw new Error('PTA 题目集超过本次同步的分页上限');
   }
 
   private static async resolveProblemSetTask(session: HomeworkHttp, candidate: ProblemSetCandidate,

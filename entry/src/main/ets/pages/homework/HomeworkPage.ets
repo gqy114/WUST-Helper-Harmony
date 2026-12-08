@@ -155,8 +155,8 @@ struct HomeworkPage {
       if (!hasSnapshotContent(snapshot) && this.isUseMockData) snapshot = buildMockSnapshot();
       this.snapshot = normalizeSnapshot(snapshot);
       this.rebuildRows();
-      const pending = this.account ? this.store.takePendingSync(this.account) : '';
-      if (pending) await this.syncPlatforms([pending]);
+      const pending = this.account ? this.store.takePendingSync(this.account) : [];
+      if (pending.length > 0) await this.syncPlatforms(pending);
     } catch {
       if (sequence === this.showSequence) promptAction.showToast({ message: '读取作业记录失败，请稍后重试' });
     } finally {
@@ -443,9 +443,10 @@ struct HomeworkPage {
       promptAction.showToast({ message: '该条目没有可打开的平台链接', duration: 1800 });
       return;
     }
+    if (!this.activeAccount()) return;
     router.pushUrl({
-      url: 'pages/common/WebPage',
-      params: { title: task.title, url: task.detailUrl }
+      url: 'pages/homework/HomeworkLoginPage',
+      params: { platformId: task.platformId, detailUrl: task.detailUrl, title: task.title }
     });
   }
 
@@ -477,16 +478,16 @@ struct HomeworkPage {
   }
 
   private async syncPlatforms(platformIds: string[]): Promise<void> {
-    if (this.syncing) {
-      promptAction.showToast({ message: '正在更新中，请稍候', duration: 1500 });
-      return;
-    }
     if (platformIds.length === 0) {
       this.chooserVisible = true;
       return;
     }
     const account = this.activeAccount();
     if (!account) return;
+    if (this.syncing) {
+      platformIds.forEach((id: string): void => this.store.queueSync(account, id));
+      return;
+    }
     this.syncing = true;
     this.syncText = '正在准备同步...';
     try {
@@ -502,6 +503,10 @@ struct HomeworkPage {
       if (this.store.isCurrent(account)) promptAction.showToast({ message: '同步失败，请稍后重试' });
     } finally {
       this.syncing = false;
+      if (this.store.isCurrent(account)) {
+        const queued = this.store.takePendingSync(account);
+        if (queued.length > 0) await this.syncPlatforms(queued);
+      }
     }
   }
 

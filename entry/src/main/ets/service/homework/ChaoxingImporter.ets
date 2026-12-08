@@ -6,7 +6,8 @@
  * 流程：登录 Cookie → 在学/已结束课程（含文件夹递归）→ 课程页换取 workEnc/examEnc
  *       → 分页拉取作业与考试列表（含已完成）。
  */
-import { CourseItem, TaskItem, KIND_WORK, KIND_EXAM, PLATFORM_CHAOXING, computeDeadlineMs } from '../../model/HomeworkModels';
+import { url } from '@kit.ArkTS';
+import { CourseItem, TaskItem, taskUniqueKey, KIND_WORK, KIND_EXAM, PLATFORM_CHAOXING, computeDeadlineMs } from '../../model/HomeworkModels';
 import { HomeworkHttp, HomeworkResponse } from '../../net/HomeworkHttp';
 import { ImportResult, HomeworkAuthExpired, ProgressListener, buildResult } from './ImportTypes';
 import { HtmlNode, parseHtml } from '../../utils/HtmlDom';
@@ -224,26 +225,27 @@ export class ChaoxingImporter {
     ChaoxingImporter.assertAuthorized(first);
     const firstDoc = parseHtml(first.body);
 
-    const items = ChaoxingImporter.parseWorkListDocument(firstDoc, course, anchorNowMs);
+    const items = ChaoxingImporter.parseWorkListDocument(firstDoc, course, baseUrl, anchorNowMs);
     const paging = ChaoxingImporter.extractPagingInfo(first.body);
     if (paging.totalPages > 1) {
       const listEnc = ChaoxingImporter.nonEmpty(ChaoxingImporter.valueById(firstDoc, 'enc'), workEnc);
       const topicId = ChaoxingImporter.valueById(firstDoc, 'topicId');
-      const maxPages = Math.min(paging.totalPages, MAX_PAGES_PER_LIST);
+      if (paging.totalPages > MAX_PAGES_PER_LIST) throw new Error('学习通任务超过本次同步的分页上限');
+      const maxPages = paging.totalPages;
       for (let page = 2; page <= maxPages; page++) {
         const pageUrl = `https://mooc1.chaoxing.com/mooc-ans/mooc2/work/list?courseId=${course.courseId}` +
           `&classId=${course.clazzId}&cpi=${cpi}&enc=${listEnc}&status=0&${paging.paramName}=${page}` +
           (topicId ? `&topicId=${topicId}` : '');
         const next = await session.get(pageUrl, baseUrl);
         ChaoxingImporter.assertAuthorized(next);
-        const nextItems = ChaoxingImporter.parseWorkListDocument(parseHtml(next.body), course, anchorNowMs);
-        for (let i = 0; i < nextItems.length; i++) items.push(nextItems[i]);
+        const nextItems = ChaoxingImporter.parseWorkListDocument(parseHtml(next.body), course, pageUrl, anchorNowMs);
+        ChaoxingImporter.appendPage(items, nextItems);
       }
     }
     return items;
   }
 
-  private static parseWorkListDocument(doc: HtmlNode, course: CourseItem, anchorNowMs: number): TaskItem[] {
+  private static parseWorkListDocument(doc: HtmlNode, course: CourseItem, listUrl: string, anchorNowMs: number): TaskItem[] {
     const lis = doc.select('.bottomList ul li');
     const result: TaskItem[] = [];
     for (let i = 0; i < lis.length; i++) {
@@ -262,7 +264,14 @@ export class ChaoxingImporter {
 
       const timeNode = li.selectFirst('.time');
       const timeText = timeNode ? timeNode.text().trim() : '';
-      const detailUrl = li.attr('data').trim();
+      const href = li.attr('data').trim();
+      let detailUrl = '';
+      if (href) {
+        try {
+          const target = new url.URL(href, listUrl).href;
+          if (HomeworkHttp.isPlatformUrl(target, 'chaoxing.com')) detailUrl = target;
+        } catch {}
+      }
 
       let workId = ChaoxingImporter.extractQueryParam(detailUrl, 'workId');
       const answerId = ChaoxingImporter.extractQueryParam(detailUrl, 'answerId');
@@ -302,7 +311,8 @@ export class ChaoxingImporter {
     const items = ChaoxingImporter.parseExamListDocument(firstDoc, course, cpi, baseUrl, anchorNowMs);
     const paging = ChaoxingImporter.extractPagingInfo(first.body);
     if (paging.totalPages > 1) {
-      const maxPages = Math.min(paging.totalPages, MAX_PAGES_PER_LIST);
+      if (paging.totalPages > MAX_PAGES_PER_LIST) throw new Error('学习通任务超过本次同步的分页上限');
+      const maxPages = paging.totalPages;
       for (let page = 2; page <= maxPages; page++) {
         const pageUrl = `https://mooc1.chaoxing.com/exam-ans/mooc2/exam/exam-list?courseid=${course.courseId}` +
           `&clazzid=${course.clazzId}&cpi=${cpi}&enc=${examEnc}&status=0&openc=${openc}` +
@@ -311,7 +321,7 @@ export class ChaoxingImporter {
         ChaoxingImporter.assertAuthorized(next);
         const nextItems = ChaoxingImporter.parseExamListDocument(parseHtml(next.body), course, cpi,
           baseUrl, anchorNowMs);
-        for (let i = 0; i < nextItems.length; i++) items.push(nextItems[i]);
+        ChaoxingImporter.appendPage(items, nextItems);
       }
     }
     return items;
@@ -376,6 +386,18 @@ export class ChaoxingImporter {
       result.push(task);
     }
     return result;
+  }
+
+  private static appendPage(items: TaskItem[], page: TaskItem[]): void {
+    const known = new Set(items.map((item: TaskItem): string => taskUniqueKey(item)));
+    const newItems = page.filter((item: TaskItem): boolean => {
+      const key = taskUniqueKey(item);
+      if (known.has(key)) return false;
+      known.add(key);
+      return true;
+    });
+    if (newItems.length === 0) throw new Error('学习通返回了重复或空的任务页面');
+    newItems.forEach((item: TaskItem): void => { items.push(item); });
   }
 
   private static extractPagingInfo(html: string): PagingInfo {
