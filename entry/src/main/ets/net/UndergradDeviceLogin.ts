@@ -21,6 +21,7 @@ const INTERACTIVE_TIMEOUT_MS: number = 600000;
 const START_TIMEOUT_MS: number = 15000;
 const MAX_BODY_BYTES: number = 10 * 1024 * 1024;
 const TAG: string = 'DeviceLogin';
+const DEVICE_NETWORK_FAILURE = '手机无法访问学校：';
 
 // Only fixed university routes are emitted. Variable path segments, query, fragment and userinfo may contain secrets.
 const DIAGNOSTIC_PATHS: string[] = [
@@ -297,7 +298,7 @@ async function relaySchoolRequest(request: RelayRequest, policy: RelayPolicy = D
   } catch (error) {
     console.warn(TAG, 'school relay failed nativeCode=' + diagnosticErrorCode(error as Object));
     if (tooLarge) return { kind: 'response', id, error: '响应体过大' };
-    return { kind: 'response', id, error: `手机无法访问学校：${formatNetworkError(error as Object, '网络错误')}` };
+    return { kind: 'response', id, error: `${DEVICE_NETWORK_FAILURE}${formatNetworkError(error as Object, '网络错误')}` };
   } finally {
     client.close();
   }
@@ -311,7 +312,8 @@ class LoginSchoolRelay {
 
   readonly raw: boolean;
 
-  constructor(private readonly policy: RelayPolicy = DEFAULT_RELAY_POLICY) {
+  constructor(private readonly policy: RelayPolicy = DEFAULT_RELAY_POLICY,
+    private readonly allowCampusFallback: boolean = false) {
     this.raw = policy.supportsRaw();
   }
 
@@ -332,19 +334,27 @@ class LoginSchoolRelay {
     }
     // raw-v1 的校园网代理回退由后端发起，手机收到后直接请求学校。
     const academic = legacy && (this.policy.campus(parsed.hostname) || (auth && this.academicExchange));
-    const response = academic
+    let response = academic
       ? await this.forwardAcademic(request, parsed)
       : await relaySchoolRequest(request, this.policy);
     const method = request.method?.toUpperCase() === 'POST' ? 'POST' :
       !request.method || request.method.toUpperCase() === 'GET' ? 'GET' : 'other';
-    console.info(TAG, 'mode=' + (legacy ? 'legacy' : 'raw-v1') + ' relay=' + (academic ? 'campus' : 'device') + ' method=' + method +
+    let route = academic ? 'campus' : 'device';
+    // 不重放认证请求或一次性票据，只为教务读请求提供可选的代理回退。
+    if (this.raw && this.allowCampusFallback && method === 'GET' && parsed.hostname === 'bkjx.wust.edu.cn' &&
+      this.policy.campus(parsed.hostname) && !parsed.searchParams.has('ticket') &&
+      parsed.pathname !== '/jsxsd/sso.jsp' && response.error?.startsWith(DEVICE_NETWORK_FAILURE)) {
+      response = await this.forwardAcademic(request, parsed, true);
+      route = 'device-to-campus';
+    }
+    console.info(TAG, 'mode=' + (legacy ? 'legacy' : 'raw-v1') + ' relay=' + route + ' method=' + method +
       ' target=' + diagnosticTarget(parsed) + ' status=' + (response.status_code ?? 0) +
       ' ' + diagnosticResponse(parsed, response) + ' failed=' + !!response.error);
     if (response.error) console.warn(TAG, response.error);
     return response;
   }
 
-  private async forwardAcademic(request: RelayRequest, target: url.URL): Promise<RelayResponse> {
+  private async forwardAcademic(request: RelayRequest, target: url.URL, fallback: boolean = false): Promise<RelayResponse> {
     const id = request.id ?? 0;
     const method = (request.method ?? 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'POST') return { kind: 'response', id, error: '不支持的请求方法' };
@@ -354,7 +364,8 @@ class LoginSchoolRelay {
     const client = http.createHttp();
     let lastError = '校园网代理暂不可用，请稍后重试';
     try {
-      for (let attempt = 0; attempt < 4; attempt++) {
+      const attempts = fallback ? 1 : 4;
+      for (let attempt = 0; attempt < attempts; attempt++) {
         const payload: CampusRequest = {
           method, url: target.href, require_agent: true, agent_id: this.academicAgent,
           exclude_agents: this.excludedAgents.length ? this.excludedAgents : undefined,
@@ -364,7 +375,7 @@ class LoginSchoolRelay {
           method: http.RequestMethod.POST,
           header: { 'Content-Type': 'application/json', 'X-Wust-Proxy-Json': 'true', Platform: 'harmony' },
           extraData: JSON.stringify(payload), expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 15000, readTimeout: 35000,
+          connectTimeout: fallback ? 4000 : 15000, readTimeout: fallback ? 6000 : 35000,
           usingProxy: false, maxRedirects: 0, maxLimit: 15 * 1024 * 1024
         });
         if (result.responseCode !== 200 || typeof result.result !== 'string') {
@@ -428,7 +439,8 @@ export class UndergradDeviceLogin {
     return error instanceof DeviceLoginUnavailableError;
   }
 
-  static async login(studentId: string, password: string, interaction?: DeviceLoginInteraction): Promise<DeviceLoginOutcome> {
+  static async login(studentId: string, password: string, interaction?: DeviceLoginInteraction,
+    allowCampusFallback: boolean = false): Promise<DeviceLoginOutcome> {
     const username = studentId.trim();
     const socket = webSocket.createWebSocket();
     let schoolRelay = new LoginSchoolRelay();
@@ -599,7 +611,7 @@ export class UndergradDeviceLogin {
 
       RelayPolicyService.forLogin().then((policy: RelayPolicy): Promise<boolean> => {
         if (settled) return Promise.resolve(true);
-        schoolRelay = new LoginSchoolRelay(policy);
+        schoolRelay = new LoginSchoolRelay(policy, allowCampusFallback);
         const capabilities = schoolRelay.raw
           ? (interaction ? 'mfa-v2,raw-v1,challenge-v1' : 'mfa-v2,raw-v1') : 'mfa-v2';
         console.info(TAG, 'login capabilities=' + capabilities + ' interactive=' + !!interaction);

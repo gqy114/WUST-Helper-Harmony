@@ -615,3 +615,47 @@ test('设备登录诊断只输出白名单路径，不输出查询、片段和 C
   assert.ok(logs.join(' ').includes('redirect=auth.wust.edu.cn/[other-path] setCookies=1'));
   assert.doesNotMatch(logs.join(' '), /secret|private-token/);
 });
+
+test('手动开启校园网代理只为教务读取的网络错误回退，认证和一次性票据不重放', async () => {
+  const calls = [];
+  const proxy = {
+    RequestMethod: { POST: 'POST' }, HttpDataType: { STRING: 'string' },
+    createHttp: () => ({
+      destroy() {},
+      async request(_, options) {
+        const payload = JSON.parse(options.extraData);
+        calls.push([payload.method, new URL(payload.url).pathname]);
+        return { responseCode: 200, result: JSON.stringify({ status_code: 200, agent_id: 1 }) };
+      },
+    }),
+  };
+  let connected = false;
+  const direct = {
+    Request: class {},
+    createSession: () => ({
+      close() {},
+      async fetch() {
+        if (!connected) throw { code: 1007900028 };
+        return { statusCode: 302, headers: { location: ['/authserver/login'] } };
+      },
+    }),
+  };
+  const Relay = await loadDeviceLogin({}, direct, 'campus', undefined, undefined, undefined, proxy, undefined, true);
+  const route = 'https://bkjx.wust.edu.cn/jsxsd/framework/xsMain.jsp';
+  assert.ok((await new Relay().forward({ url: route })).error);
+  assert.equal(calls.length, 0);
+
+  const optedIn = new Relay(undefined, true);
+  assert.equal((await optedIn.forward({ url: route })).status_code, 200);
+  for (const request of [
+    { url: route, method: 'POST' },
+    { url: route + '?ticket=ST-fixture' },
+    { url: 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp' },
+    { url: 'https://auth.wust.edu.cn/authserver/login' },
+  ]) {
+    assert.ok((await optedIn.forward(request)).error);
+  }
+  connected = true;
+  assert.equal((await optedIn.forward({ url: route })).status_code, 302);
+  assert.deepEqual(calls, [['GET', '/jsxsd/framework/xsMain.jsp']]);
+});

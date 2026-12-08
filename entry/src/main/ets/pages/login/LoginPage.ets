@@ -149,6 +149,9 @@ struct LoginPage {
   @State private verifyCode: string = '';
   @State private schoolVerification: SchoolVerificationPrompt | undefined = undefined;
   @State private schoolCode: string = '';
+  @State private useCampusProxy: boolean = false;
+  @State private campusProxyReady: boolean = false;
+  @State private savingCampusProxy: boolean = false;
   private challengeValues: Record<string, string> = {};
   @State private loginNotices: HomeNotice[] = [];
   @State private noticeOpen: boolean = false;
@@ -190,6 +193,31 @@ struct LoginPage {
     this.initDialogs();
     this.restoreCredentials();
     this.loadLoginNotices();
+    this.loadCampusProxyPreference();
+  }
+
+  private async loadCampusProxyPreference(): Promise<void> {
+    try {
+      const enabled = await AppStorage.getInstance().getSettingBool('useCampusProxy', false);
+      if (this.isPageAlive && !this.savingCampusProxy) this.useCampusProxy = enabled;
+    } catch {
+      console.warn(TAG, 'campus proxy preference unavailable');
+    } finally {
+      this.campusProxyReady = true;
+    }
+  }
+
+  private async changeCampusProxyPreference(enabled: boolean): Promise<void> {
+    if (!this.campusProxyReady || this.savingCampusProxy || this.isLoggingIn) return;
+    this.savingCampusProxy = true;
+    try {
+      await AppStorage.getInstance().setSettingBool('useCampusProxy', enabled);
+      this.useCampusProxy = enabled;
+    } catch {
+      promptAction.showToast({ message: '校园网代理设置保存失败，请重试' });
+    } finally {
+      this.savingCampusProxy = false;
+    }
   }
 
   onBackPress(): boolean {
@@ -311,7 +339,7 @@ struct LoginPage {
   // ══════════ 执行登录 ══════════
 
   private async doLogin(sid: string, pwd: string): Promise<void> {
-    if (this.isLoggingIn || this.verifying) return;
+    if (this.isLoggingIn || this.verifying || this.savingCampusProxy) return;
     this.isLoggingIn = true;
     const attempt = ++this.loginAttempt;
     const isGraduate = this.isGraduate;
@@ -332,10 +360,12 @@ struct LoginPage {
       } else {
         // 新版校外验证需要设备登录连接贯穿整个认证流程。
         try {
+          const allowCampusFallback = await AppStorage.getInstance().getSettingBool('useCampusProxy', false);
+          if (!this.isPageAlive || attempt !== this.loginAttempt) return;
           const outcome = await UndergradDeviceLogin.login(sid, pwd, {
             prompt: (challenge: SchoolVerificationPrompt) => this.requestSchoolVerification(challenge),
             setCancel: (cancel: () => void) => { this.cancelDeviceLogin = cancel; }
-          });
+          }, allowCampusFallback);
           if (outcome.code === 499) {
             this.clearLoginTimer();
             this.hideLoading();
@@ -439,6 +469,12 @@ struct LoginPage {
         this.isLoggingIn = false;
         if (deviceDialog) {
           this.showErrorDialog(resp.msg ?? '需要完成学校认证', deviceDialog);
+        } else if (!isGraduate && resp?.msg === '校外验证后未返回门户票据') {
+          this.showErrorDialog('校外验证后未能进入门户',
+            '学校未返回继续登录所需的门户票据，本次登录会话已结束。请先在学校统一认证网页确认能否登录；如果网页能登录，请反馈失败时间和这条提示。');
+        } else if (!isGraduate && resp?.code === 502 && resp.msg === '教务系统登录失败') {
+          this.showErrorDialog('未能连接本科教务',
+            '学校认证后未能建立教务会话。请先确认学校教务网页是否可用，或连接校园网及学校提供的校外访问服务后重试。');
         } else {
           this.handleLoginFail(sid, resp?.msg ?? '登录失败', resp?.code === 400 || resp?.code === 401 || resp?.code === 403);
         }
@@ -973,6 +1009,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
           // ── 登录按钮 ──
           Button('登录').fontSize(17).fontColor(Color.White).backgroundColor(C_THEME)
             .width('90%').height(48).borderRadius(10).margin({ top: 30 })
+            .enabled(!this.savingCampusProxy)
             .onClick(() => this.onLoginClick())
 
           // ── 底部链接 ──
@@ -986,7 +1023,19 @@ private async fetchUserInfo(_sid: string): Promise<void> {
               .onClick(() => { RouterUtil.push('pages/login/PasswordRecoveryPage'); })
             Text('登录遇到问题？').fontSize(14).fontColor(C_LINK).margin({ right: 30 })
               .onClick(() => { RouterUtil.push('pages/common/WebPage', { title: '帮助', url: URL_HELP }); })
-          }.width('100%').margin({ top: 13 }).padding({ bottom: 60 })
+          }.width('100%').margin({ top: 13 })
+
+          Row() {
+            Text('校园网代理').fontSize(14).fontColor('#555555').layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.useCampusProxy })
+              .selectedColor(C_THEME)
+              .accessibilityText('校园网代理')
+              .enabled(this.campusProxyReady && !this.savingCampusProxy)
+              .onChange((enabled: boolean) => this.changeCampusProxyPreference(enabled))
+          }.width('90%').height(44).margin({ top: 8 }).padding({ left: 12, right: 12 })
+          Text('用于受支持的教务访问，校外验证仍按学校提示完成。')
+            .fontSize(12).fontColor('#666666').textAlign(TextAlign.Start)
+            .width('90%').padding({ left: 12, right: 12, bottom: 34 })
         }.width('100%')
       }.width('100%').height('100%')
 
