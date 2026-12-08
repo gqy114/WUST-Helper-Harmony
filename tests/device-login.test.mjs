@@ -659,3 +659,31 @@ test('手动开启校园网代理只为教务读取的网络错误回退，认�
   assert.equal((await optedIn.forward({ url: route })).status_code, 302);
   assert.deepEqual(calls, [['GET', '/jsxsd/framework/xsMain.jsp']]);
 });
+
+test('后台续期沿用登录页的校园网代理开关', async () => {
+  const page = await readFile(new URL('../entry/src/main/ets/pages/login/LoginPage.ets', import.meta.url), 'utf8');
+  assert.match(page, /const previous = this\.useCampusProxy;/, '开关保存失败时没有保存旧值');
+  assert.match(page, /this\.useCampusProxy = previous;/, '开关保存失败时没有回滚 UI');
+  assert.match(page, /campus proxy preference unavailable, using direct connection/,
+    '设置读取失败时没有回退直连');
+
+  const calls = [];
+  const storage = {
+    getSessionEpoch: () => 1,
+    isSessionCurrent: epoch => epoch === 1,
+    getStudentId: async () => 'A',
+    getIsGraduate: async () => false,
+    getUseMock: async () => false,
+    getSettingBool: async (key, fallback) => key === 'useCampusProxy' ? true : fallback,
+    getPassword: async () => 'pwd-A',
+    setTeachingSessionIfCurrent: async () => true,
+  };
+  const api = await loadApi({
+    login: async (...args) => {
+      calls.push(args);
+      return { code: 200, data: { token: 'new-cookie' } };
+    },
+  }, storage);
+  assert.equal(await api.refreshUndergradToken(storage, 'A', 'pwd-A', 1), true);
+  assert.equal(calls[0][3], true, '后台续期没有把 useCampusProxy 传给设备登录');
+});

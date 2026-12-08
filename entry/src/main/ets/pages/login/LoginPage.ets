@@ -209,11 +209,14 @@ struct LoginPage {
 
   private async changeCampusProxyPreference(enabled: boolean): Promise<void> {
     if (!this.campusProxyReady || this.savingCampusProxy || this.isLoggingIn) return;
+    const previous = this.useCampusProxy;
     this.savingCampusProxy = true;
+    // 先乐观更新开关，保存失败时回滚，避免开关显示与持久化状态不一致。
+    this.useCampusProxy = enabled;
     try {
       await AppStorage.getInstance().setSettingBool('useCampusProxy', enabled);
-      this.useCampusProxy = enabled;
     } catch {
+      this.useCampusProxy = previous;
       promptAction.showToast({ message: '校园网代理设置保存失败，请重试' });
     } finally {
       this.savingCampusProxy = false;
@@ -360,7 +363,12 @@ struct LoginPage {
       } else {
         // 新版校外验证需要设备登录连接贯穿整个认证流程。
         try {
-          const allowCampusFallback = await AppStorage.getInstance().getSettingBool('useCampusProxy', false);
+          let allowCampusFallback = false;
+          try {
+            allowCampusFallback = await AppStorage.getInstance().getSettingBool('useCampusProxy', false);
+          } catch {
+            console.warn(TAG, 'campus proxy preference unavailable, using direct connection');
+          }
           if (!this.isPageAlive || attempt !== this.loginAttempt) return;
           const outcome = await UndergradDeviceLogin.login(sid, pwd, {
             prompt: (challenge: SchoolVerificationPrompt) => this.requestSchoolVerification(challenge),
@@ -469,10 +477,10 @@ struct LoginPage {
         this.isLoggingIn = false;
         if (deviceDialog) {
           this.showErrorDialog(resp.msg ?? '需要完成学校认证', deviceDialog);
-        } else if (!isGraduate && resp?.msg === '校外验证后未返回门户票据') {
+        } else if (!isGraduate && (resp?.msg ?? '').indexOf('校外验证后未返回门户票据') >= 0) {
           this.showErrorDialog('校外验证后未能进入门户',
             '学校未返回继续登录所需的门户票据，本次登录会话已结束。请先在学校统一认证网页确认能否登录；如果网页能登录，请反馈失败时间和这条提示。');
-        } else if (!isGraduate && resp?.code === 502 && resp.msg === '教务系统登录失败') {
+        } else if (!isGraduate && String(resp?.code) === '502' && (resp?.msg ?? '').indexOf('教务系统登录失败') >= 0) {
           this.showErrorDialog('未能连接本科教务',
             '学校认证后未能建立教务会话。请先确认学校教务网页是否可用，或连接校园网及学校提供的校外访问服务后重试。');
         } else {
@@ -1030,7 +1038,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
             Toggle({ type: ToggleType.Switch, isOn: this.useCampusProxy })
               .selectedColor(C_THEME)
               .accessibilityText('校园网代理')
-              .enabled(this.campusProxyReady && !this.savingCampusProxy)
+              .enabled(this.campusProxyReady && !this.savingCampusProxy && !this.isLoggingIn)
               .onChange((enabled: boolean) => this.changeCampusProxyPreference(enabled))
           }.width('90%').height(44).margin({ top: 8 }).padding({ left: 12, right: 12 })
           Text('用于受支持的教务访问，校外验证仍按学校提示完成。')

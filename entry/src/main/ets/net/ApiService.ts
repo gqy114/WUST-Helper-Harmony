@@ -296,6 +296,15 @@ export class ApiService {
     }
   }
 
+  /** 登录页与后台续期共用同一个校园网代理开关；读取失败时保持直连。 */
+  private static async campusProxyEnabled(storage: AppStorage): Promise<boolean> {
+    try {
+      return await storage.getSettingBool('useCampusProxy', false);
+    } catch {
+      return false;
+    }
+  }
+
   private static async restoreAppAuth(storage: AppStorage, sessionEpoch: number): Promise<void> {
     const studentId = (await storage.getStudentId()).trim();
     const isGraduate = await storage.getIsGraduate();
@@ -329,7 +338,9 @@ export class ApiService {
       const password = await storage.getPassword();
       if (!password || !storage.isSessionCurrent(sessionEpoch)) return;
       try {
-        const outcome = await UndergradDeviceLogin.login(studentId, password);
+        const allowCampusFallback = await ApiService.campusProxyEnabled(storage);
+        if (!storage.isSessionCurrent(sessionEpoch)) return;
+        const outcome = await UndergradDeviceLogin.login(studentId, password, undefined, allowCampusFallback);
         if (outcome.code !== 200 || !outcome.data?.appAuth?.accessToken?.trim()) return;
         if (outcome.data.token?.trim()) {
           const saved = await storage.setTeachingSessionIfCurrent(sessionEpoch, studentId,
@@ -382,7 +393,9 @@ export class ApiService {
       try {
         if (!await storage.getUseMock()) {
           if (!storage.isSessionCurrent(epoch)) return false;
-          const outcome = await UndergradDeviceLogin.login(studentId, password);
+          const allowCampusFallback = await ApiService.campusProxyEnabled(storage);
+          if (!storage.isSessionCurrent(epoch)) return false;
+          const outcome = await UndergradDeviceLogin.login(studentId, password, undefined, allowCampusFallback);
           if (outcome.code === 200 && outcome.data?.token?.trim()) {
             return await storage.setTeachingSessionIfCurrent(epoch, studentId, outcome.data.token, outcome.message);
           }
