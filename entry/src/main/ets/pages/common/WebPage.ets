@@ -85,7 +85,7 @@ struct WebPage {
     }
   }
 
-  private openInBrowser(): void {
+  private async openInBrowser(): Promise<void> {
     if (!this.pageUrl) return;
     try {
       const context = getContext(this) as common.UIAbilityContext;
@@ -94,7 +94,8 @@ struct WebPage {
         entities: ['entity.system.browsable'],
         uri: this.pageUrl
       };
-      context.startAbility(want);
+      // startAbility 返回 Promise，不 await 的话 reject 不会进 catch，这里的日志等于没有。
+      await context.startAbility(want);
     } catch (error) {
       console.warn(TAG, `open in browser failed: ${JSON.stringify(error)}`);
     }
