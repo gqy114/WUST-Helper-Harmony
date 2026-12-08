@@ -9,9 +9,9 @@
  */
 import router from '@ohos.router';
 import { promptAction } from '@kit.ArkUI';
-import { HomeworkStore, buildMockSnapshot } from '../../service/HomeworkStore';
+import { HomeworkAccount, HomeworkStore, buildMockSnapshot } from '../../service/HomeworkStore';
+import { HomeworkHttp } from '../../net/HomeworkHttp';
 import { HomeworkSyncer } from '../../service/HomeworkSyncer';
-import { AppStorage } from '../../store/AppStorage';
 import {
   HomeworkSnapshot, TaskItem, PlatformSyncState, PlatformSpec,
   HOMEWORK_PLATFORMS, KIND_EXAM,
@@ -118,18 +118,20 @@ struct HomeworkPage {
   @State private confirmPlatformId: string = '';
 
   private store: HomeworkStore = HomeworkStore.getInstance();
+  private account: HomeworkAccount | null = null;
+  private showSequence: number = 0;
   private tickTimer: number = -1;
   /** 已经自动展开过的课程，避免用户手动收起后又被重新展开。 */
   private autoExpanded: string[] = [];
 
   aboutToAppear(): void {
-    this.loadLocal();
     this.tickTimer = setInterval(() => {
       this.nowMs = Date.now();
     }, 30000);
   }
 
   aboutToDisappear(): void {
+    this.showSequence++;
     if (this.tickTimer !== -1) {
       clearInterval(this.tickTimer);
       this.tickTimer = -1;
@@ -138,29 +140,35 @@ struct HomeworkPage {
 
   onPageShow(): void {
     this.nowMs = Date.now();
-    this.consumePendingLogin();
-  }
-
-  /** 登录页保存 Cookie 后写入待同步平台，返回本页时自动开始导入。 */
-  private async consumePendingLogin(): Promise<void> {
-    const storage = AppStorage.getInstance();
-    const platformId = await storage.getSettingString('homeworkPendingSync', '');
-    if (!platformId) return;
-    await storage.setSettingString('homeworkPendingSync', '');
-    await this.loadLocal();
-    await this.syncPlatforms([platformId]);
+    this.loadLocal();
   }
 
   private async loadLocal(): Promise<void> {
+    const sequence = ++this.showSequence;
     this.loading = true;
-    let snapshot = await this.store.loadSnapshot();
-    if (!hasSnapshotContent(snapshot) && this.isUseMockData) {
-      snapshot = buildMockSnapshot();
+    try {
+      const account = await this.store.currentAccount();
+      let snapshot = account ? await this.store.loadSnapshot(account) : new HomeworkSnapshot();
+      if (sequence !== this.showSequence) return;
+      this.account = account && this.store.isCurrent(account) ? account : null;
+      if (!this.account) snapshot = new HomeworkSnapshot();
+      if (!hasSnapshotContent(snapshot) && this.isUseMockData) snapshot = buildMockSnapshot();
+      this.snapshot = normalizeSnapshot(snapshot);
+      this.rebuildRows();
+      const pending = this.account ? this.store.takePendingSync(this.account) : '';
+      if (pending) await this.syncPlatforms([pending]);
+    } catch {
+      if (sequence === this.showSequence) promptAction.showToast({ message: '读取作业记录失败，请稍后重试' });
+    } finally {
+      if (sequence === this.showSequence) this.loading = false;
     }
-    this.snapshot = normalizeSnapshot(snapshot);
-    this.rebuildRows();
-    this.loading = false;
-    console.info(TAG, `snapshot items=${this.snapshot.items.length} rows=${this.rows.length}`);
+  }
+
+  private activeAccount(): HomeworkAccount | null {
+    const account = this.account;
+    if (account && this.store.isCurrent(account)) return account;
+    promptAction.showToast({ message: '请先登录武科大助手' });
+    return null;
   }
 
   // ═══════════════════════════════ 筛选与行构建 ═══════════════════════════════
@@ -429,7 +437,9 @@ struct HomeworkPage {
 
   private openTaskLink(task: TaskItem): void {
     this.detailVisible = false;
-    if (!task.detailUrl) {
+    const spec = findPlatform(task.platformId);
+    if (!spec?.supported || !HomeworkHttp.isPlatformUrl(task.detailUrl, task.platformId === 'pta'
+      ? 'pintia.cn' : 'chaoxing.com')) {
       promptAction.showToast({ message: '该条目没有可打开的平台链接', duration: 1800 });
       return;
     }
@@ -457,6 +467,7 @@ struct HomeworkPage {
       promptAction.showToast({ message: `${spec.name}开发中...`, duration: 1500 });
       return;
     }
+    if (!this.activeAccount()) return;
     this.menuVisible = false;
     this.chooserVisible = false;
     router.pushUrl({
@@ -474,20 +485,23 @@ struct HomeworkPage {
       this.chooserVisible = true;
       return;
     }
+    const account = this.activeAccount();
+    if (!account) return;
     this.syncing = true;
     this.syncText = '正在准备同步...';
-    const result = await HomeworkSyncer.sync(this.snapshot, platformIds,
-      (text: string) => {
-        this.syncText = text;
+    try {
+      const result = await HomeworkSyncer.sync(account, platformIds, (text: string) => {
+        if (this.store.isCurrent(account)) this.syncText = text;
       });
-    this.snapshot = result.snapshot;
-    this.syncing = false;
-    this.rebuildRows();
-    if (result.message) {
-      promptAction.showToast({ message: result.message, duration: 2400 });
-    }
-    if (result.reloginPlatformId) {
-      await this.launchPlatformLogin(result.reloginPlatformId);
+      if (!this.store.isCurrent(account)) return;
+      this.snapshot = result.snapshot;
+      this.rebuildRows();
+      if (result.message) promptAction.showToast({ message: result.message, duration: 2400 });
+      if (result.reloginPlatformId) this.launchPlatformLogin(result.reloginPlatformId);
+    } catch {
+      if (this.store.isCurrent(account)) promptAction.showToast({ message: '同步失败，请稍后重试' });
+    } finally {
+      this.syncing = false;
     }
   }
 
@@ -496,12 +510,18 @@ struct HomeworkPage {
       promptAction.showToast({ message: '正在更新中，请稍候', duration: 1500 });
       return;
     }
+    const account = this.activeAccount();
+    if (!account) return;
     const ready: string[] = [];
     const connectedWithoutAuth: string[] = [];
     for (let i = 0; i < HOMEWORK_PLATFORMS.length; i++) {
       const spec = HOMEWORK_PLATFORMS[i];
       if (!spec.supported) continue;
-      const cookies = await this.store.loadCookies(spec.id);
+      const cookies = await this.store.loadCookies(account, spec.id).catch(() => {
+        promptAction.showToast({ message: '读取平台登录凭据失败，请重新登录该平台' });
+        return {} as Record<string, string>;
+      });
+      if (!this.store.isCurrent(account)) return;
       if (this.store.hasRequiredCookies(spec.requiredCookies, cookies)) {
         ready.push(spec.id);
       } else {
@@ -521,11 +541,19 @@ struct HomeworkPage {
   private async confirmClear(): Promise<void> {
     const platformId = this.confirmPlatformId;
     this.confirmVisible = false;
-    this.snapshot = await this.store.clearPlatform(platformId);
-    this.autoExpanded = [];
-    this.expandedKeys = [];
-    this.rebuildRows();
-    promptAction.showToast({ message: `已清除${this.platformName(platformId)}作业安排数据`, duration: 1800 });
+    const account = this.activeAccount();
+    if (!account || this.syncing) return;
+    try {
+      const snapshot = await this.store.clearPlatform(account, platformId);
+      if (!this.store.isCurrent(account)) return;
+      this.snapshot = snapshot;
+      this.autoExpanded = [];
+      this.expandedKeys = [];
+      this.rebuildRows();
+      promptAction.showToast({ message: `已清除${this.platformName(platformId)}作业安排数据`, duration: 1800 });
+    } catch {
+      promptAction.showToast({ message: '清除失败，请重试' });
+    }
   }
 
   // ═══════════════════════════════ 视图 ═══════════════════════════════
@@ -558,13 +586,18 @@ struct HomeworkPage {
       return;
     }
     const state = this.platformState(spec.id);
-    this.store.loadCookies(spec.id).then((cookies) => {
+    const account = this.activeAccount();
+    if (!account) return;
+    this.store.loadCookies(account, spec.id).then((cookies) => {
+      if (!this.store.isCurrent(account)) return;
       const hasCookies = this.store.hasRequiredCookies(spec.requiredCookies, cookies);
       if ((!state || !state.connected) && !hasCookies) {
         this.launchPlatformLogin(spec.id);
       } else {
         this.openPlatformMenu(spec.id);
       }
+    }).catch(() => {
+      if (this.store.isCurrent(account)) this.launchPlatformLogin(spec.id);
     });
   }
 

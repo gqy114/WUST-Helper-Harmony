@@ -8,6 +8,7 @@
  * 不经过武科大助手后端，因此不能复用 HttpRequest 的后端节点改写。
  */
 import { http } from '@kit.NetworkKit';
+import { url } from '@kit.ArkTS';
 import { MOBILE_USER_AGENT } from '../service/homework/ImportTypes';
 
 export interface HomeworkResponse {
@@ -39,12 +40,14 @@ export class HomeworkHttp {
     return parts.join('; ');
   }
 
-  cookieSnapshot(): Record<string, string> {
-    const out: Record<string, string> = {};
-    this.cookies.forEach((value: string, key: string) => {
-      out[key] = value;
-    });
-    return out;
+  static isPlatformUrl(target: string, rootDomain: string): boolean {
+    try {
+      const parsed = new url.URL(target);
+      return parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
+        (parsed.hostname === rootDomain || parsed.hostname.endsWith('.' + rootDomain));
+    } catch {
+      return false;
+    }
   }
 
   async get(url: string, referer: string = '',
@@ -67,8 +70,25 @@ export class HomeworkHttp {
     return this.request(url, 'POST', referer, jsonBody, 'application/json', extraHeaders);
   }
 
-  private async request(url: string, method: string, referer: string, body: string,
+  private async request(target: string, method: string, referer: string, body: string,
     contentType: string = '', extraHeaders?: Record<string, string>): Promise<HomeworkResponse> {
+    for (let hop = 0; hop <= 5; hop++) {
+      if (!HomeworkHttp.isPlatformUrl(target, this.rootDomain)) throw new Error('学习平台地址无效');
+      const response = await this.requestOnce(target, method, referer, body, contentType, extraHeaders);
+      const location = response.headers['location'];
+      if (!location || ![301, 302, 303, 307, 308].includes(response.code)) return response;
+      if (response.code === 303 || ((response.code === 301 || response.code === 302) && method === 'POST')) {
+        method = 'GET';
+        body = '';
+        contentType = '';
+      }
+      target = new url.URL(location, target).href;
+    }
+    throw new Error('学习平台跳转次数过多');
+  }
+
+  private async requestOnce(target: string, method: string, referer: string, body: string,
+    contentType: string, extraHeaders?: Record<string, string>): Promise<HomeworkResponse> {
     const header: Record<string, string> = {
       'User-Agent': MOBILE_USER_AGENT,
       'Accept-Language': 'zh-CN,zh;q=0.9'
@@ -87,14 +107,17 @@ export class HomeworkHttp {
 
     const client = http.createHttp();
     try {
-      const response = await client.request(url, {
+      const response = await client.request(target, {
         method: method === 'POST' ? http.RequestMethod.POST : http.RequestMethod.GET,
         header: header,
         extraData: body ? body : undefined,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 20000,
         readTimeout: 25000,
-        usingCache: false
+        usingCache: false,
+        usingProxy: false,
+        maxRedirects: 0,
+        maxLimit: 8 * 1024 * 1024
       });
       const headers = HomeworkHttp.flattenHeaders(response.header);
       this.absorbCookies(headers['set-cookie']);

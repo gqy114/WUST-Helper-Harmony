@@ -10,12 +10,10 @@
 import router from '@ohos.router';
 import webview from '@ohos.web.webview';
 import { promptAction } from '@kit.ArkUI';
-import { HomeworkStore } from '../../service/HomeworkStore';
-import { AppStorage } from '../../store/AppStorage';
+import { HomeworkAccount, HomeworkStore } from '../../service/HomeworkStore';
 import { PlatformSpec, findPlatform } from '../../model/HomeworkModels';
 
 const TAG = 'HomeworkLoginPage';
-const PENDING_SYNC_KEY = 'homeworkPendingSync';
 
 interface LoginParams {
   platformId: string;
@@ -25,7 +23,8 @@ interface LoginParams {
 @Component
 struct HomeworkLoginPage {
   @State private title: string = '登录';
-  @State private platformId: string = '';
+  private platformId: string = '';
+  @State private account: HomeworkAccount | null = null;
   @State private loading: boolean = true;
   @State private progress: number = 0;
   @State private errorText: string = '';
@@ -35,23 +34,44 @@ struct HomeworkLoginPage {
   private loginUrl: string = '';
   private spec: PlatformSpec | null = null;
   private loadTimer: number = -1;
+  private active: boolean = false;
 
   aboutToAppear(): void {
+    this.active = true;
     const params = router.getParams() as LoginParams;
     this.platformId = params && params.platformId ? params.platformId : '';
     this.spec = findPlatform(this.platformId);
-    if (!this.spec) {
+    if (!this.spec?.supported) {
       this.errorText = '未知的学习平台';
       this.loading = false;
       return;
     }
     this.title = `登录${this.spec.name}`;
     this.loginUrl = this.spec.loginUrl;
+    this.loadAccount();
+  }
+
+  private async loadAccount(): Promise<void> {
+    try {
+      const account = await HomeworkStore.getInstance().currentAccount();
+      if (!this.active) return;
+      if (!account) {
+        this.errorText = '请先登录武科大助手';
+        this.hideLoading();
+        return;
+      }
+      this.account = account;
+    } catch {
+      this.errorText = '暂时无法读取账号状态，请返回后重试';
+      this.hideLoading();
+      return;
+    }
     // 页面首帧可能迟迟不结束（平台首页较重），超时后先让 Web 区域可见。
     this.loadTimer = setTimeout(() => { this.loading = false; }, 10000);
   }
 
   aboutToDisappear(): void {
+    this.active = false;
     if (this.loadTimer !== -1) {
       clearTimeout(this.loadTimer);
       this.loadTimer = -1;
@@ -75,7 +95,7 @@ struct HomeworkLoginPage {
       if (index <= 0) continue;
       const name = pair.substring(0, index).trim();
       const value = pair.substring(index + 1).trim();
-      if (name && value) out[name] = value;
+      if (value && this.spec?.requiredCookies.includes(name) && !out[name]) out[name] = value;
     }
   }
 
@@ -84,39 +104,42 @@ struct HomeworkLoginPage {
     if (!this.spec) return out;
     for (let i = 0; i < this.spec.cookieDomains.length; i++) {
       const domain = this.spec.cookieDomains[i];
-      const urls: string[] = [`https://${domain}/`, `https://www.${domain}/`];
-      for (let j = 0; j < urls.length; j++) {
-        try {
-          const raw = await webview.WebCookieManager.fetchCookie(urls[j], false);
-          this.parseCookieString(raw, out);
-        } catch (err) {
-          console.warn(TAG, `fetchCookie ${urls[j]} failed: ${err}`);
-        }
+      try {
+        const raw = await webview.WebCookieManager.fetchCookie(`https://${domain}/`, true);
+        this.parseCookieString(raw, out);
+      } catch {
+        console.warn(TAG, 'platform cookie unavailable');
       }
     }
     return out;
   }
 
   private async submit(): Promise<void> {
-    if (this.submitting || !this.spec) return;
-    this.submitting = true;
-    const cookies = await this.collectCookies();
-    const missing: string[] = [];
-    for (let i = 0; i < this.spec.requiredCookies.length; i++) {
-      const name = this.spec.requiredCookies[i];
-      if (!cookies[name]) missing.push(name);
-    }
-    if (missing.length > 0) {
-      this.submitting = false;
-      promptAction.showToast({ message: '登录状态还未完成确认，请重新登录试试', duration: 2200 });
+    const spec = this.spec;
+    const account = this.account;
+    const store = HomeworkStore.getInstance();
+    if (!spec || !account || this.submitting) return;
+    if (!store.isCurrent(account)) {
+      promptAction.showToast({ message: '账号已切换，请重新打开平台登录页' });
       return;
     }
-    const store = HomeworkStore.getInstance();
-    await store.saveCookies(this.platformId, cookies);
-    await AppStorage.getInstance().setSettingString(PENDING_SYNC_KEY, this.platformId);
-    this.submitting = false;
-    promptAction.showToast({ message: `${this.spec.name}登录成功，正在同步作业`, duration: 1500 });
-    router.back();
+    this.submitting = true;
+    try {
+      const cookies = await this.collectCookies();
+      if (!this.active || !store.isCurrent(account)) return;
+      if (!store.hasRequiredCookies(spec.requiredCookies, cookies)) {
+        promptAction.showToast({ message: '请先完成平台登录，再点击完成', duration: 2200 });
+        return;
+      }
+      await store.saveCookies(account, spec.id, cookies);
+      if (!this.active || !store.isCurrent(account)) return;
+      store.queueSync(account, spec.id);
+      router.back();
+    } catch {
+      if (this.active) promptAction.showToast({ message: '保存平台登录状态失败，请重试' });
+    } finally {
+      this.submitting = false;
+    }
   }
 
   build() {
@@ -129,7 +152,7 @@ struct HomeworkLoginPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.submitting) {
           LoadingProgress().width(24).height(24).color(Color.White)
-        } else {
+        } else if (this.account && !this.errorText) {
           Text('完成').fontSize(17).fontWeight(FontWeight.Medium).fontColor(Color.White)
             .padding({ left: 14, right: 14, top: 6, bottom: 6 })
             .borderRadius(14).backgroundColor('#33FFFFFF')
@@ -143,22 +166,31 @@ struct HomeworkLoginPage {
       }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor('#FFF7E6')
 
       Stack() {
-        if (this.errorText) {
-          Column() {
-            Text(this.errorText).fontSize(16).fontColor('#5F6267')
-          }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-        } else {
-          Web({ src: this.loginUrl, controller: this.controller })
+        if (this.account) {
+          Web({ src: this.loginUrl, controller: this.controller, incognitoMode: true })
             .javaScriptAccess(true)
             .domStorageAccess(true)
             .databaseAccess(true)
             .multiWindowAccess(false)
-            .onPageBegin(() => { this.hideLoading(); })
+            .onPageBegin(() => {
+              this.errorText = '';
+              this.hideLoading();
+            })
             .onPageEnd(() => { this.hideLoading(); })
-            .onErrorReceive(() => {
+            .onErrorReceive((event) => {
+              if (!event?.request?.isMainFrame()) return;
               this.errorText = '登录页加载失败，请检查网络后重试';
+              this.hideLoading();
             })
             .width('100%').height('100%')
+        }
+        if (this.errorText) {
+          Column({ space: 12 }) {
+            Text(this.errorText).fontSize(16).fontColor('#5F6267')
+            if (this.account) {
+              Button('重试').onClick(() => this.controller.loadUrl(this.loginUrl))
+            }
+          }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(Color.White)
         }
         if (this.loading && !this.errorText) {
           Column() {

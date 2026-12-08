@@ -5,7 +5,7 @@
  * 负责：按平台顺序执行导入器、合并快照、处理登录失效与错误提示。
  */
 import { HomeworkSnapshot, PlatformSyncState, findPlatform, mergePlatformSnapshot } from '../model/HomeworkModels';
-import { HomeworkStore } from './HomeworkStore';
+import { HomeworkAccount, HomeworkStore } from './HomeworkStore';
 import { HomeworkAuthExpired, ImportResult, ProgressListener } from './homework/ImportTypes';
 import { ChaoxingImporter } from './homework/ChaoxingImporter';
 import { PtaImporter } from './homework/PtaImporter';
@@ -32,11 +32,11 @@ export class HomeworkSyncer {
     throw new Error('暂不支持该平台');
   }
 
-  static async sync(current: HomeworkSnapshot, platformIds: string[],
+  static async sync(account: HomeworkAccount, platformIds: string[],
     onProgress: ProgressListener): Promise<SyncOutcome> {
     const store = HomeworkStore.getInstance();
     const outcome = new SyncOutcome();
-    outcome.snapshot = current;
+    outcome.snapshot = await store.loadSnapshot(account);
 
     const succeeded: string[] = [];
     const expired: string[] = [];
@@ -45,25 +45,29 @@ export class HomeworkSyncer {
     let lastSingleResult: ImportResult | null = null;
 
     for (let i = 0; i < platformIds.length; i++) {
+      if (!store.isCurrent(account)) break;
       const platformId = platformIds[i];
       const spec = findPlatform(platformId);
       if (!spec) continue;
-      const cookies = await store.loadCookies(platformId);
-      onProgress(`正在获取${spec.name}课程...`);
       try {
+        const cookies = await store.loadCookies(account, platformId);
+        if (!store.isCurrent(account)) break;
+        if (!store.hasRequiredCookies(spec.requiredCookies, cookies)) throw new HomeworkAuthExpired('请重新登录');
+        onProgress(`正在获取${spec.name}课程...`);
         const result = await HomeworkSyncer.importPlatform(platformId, cookies, (text: string) => {
           onProgress(text);
         });
-        outcome.snapshot = mergePlatformSnapshot(outcome.snapshot, platformId,
+        if (!store.isCurrent(account)) break;
+        outcome.snapshot = mergePlatformSnapshot(await store.loadSnapshot(account), platformId,
           result.state, result.courses, result.items);
-        await store.saveSnapshot(outcome.snapshot);
+        await store.saveSnapshot(account, outcome.snapshot);
         succeeded.push(spec.name);
         lastState = result.state;
         lastSingleResult = result;
       } catch (err) {
         if (err instanceof HomeworkAuthExpired) {
           expired.push(spec.name);
-          await store.saveCookies(platformId, {});
+          await store.saveCookies(account, platformId, {});
           if (!outcome.reloginPlatformId && platformIds.length === 1) {
             outcome.reloginPlatformId = platformId;
           }
@@ -71,7 +75,7 @@ export class HomeworkSyncer {
           const message = err instanceof Error ? err.message : '请检查网络后重试';
           failures.push(`${spec.name}：${message}`);
         }
-        console.warn(TAG, `sync ${platformId} failed: ${err}`);
+        console.warn(TAG, `sync ${platformId} failed`);
       }
     }
 

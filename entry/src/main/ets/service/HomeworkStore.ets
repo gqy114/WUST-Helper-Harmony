@@ -5,71 +5,133 @@
  * 数据按学号隔离：换账号后不会看到上一个账号导入的作业。
  */
 import { AppStorage } from '../store/AppStorage';
+import { CredentialVault } from '../store/CredentialVault';
+import { aesGcmDecrypt, aesGcmEncrypt, base64Decode, base64Encode, randomBytes }
+  from '../net/DeviceLoginCrypto';
 import {
   HomeworkSnapshot, PlatformSyncState, CourseItem, TaskItem,
-  parseSnapshot, snapshotToJson, normalizeSnapshot, clearPlatformData,
+  parseSnapshot, snapshotToJson, normalizeSnapshot, clearPlatformData, findPlatform,
   PLATFORM_CHAOXING, PLATFORM_PTA, KIND_WORK, KIND_EXAM
 } from '../model/HomeworkModels';
 
 const SNAPSHOT_PREFIX = 'homeworkSnapshot:';
 const COOKIE_PREFIX = 'homeworkCookies:';
-const LOCAL_ACCOUNT = 'local';
 
 export type HomeworkCookies = Record<string, string>;
 
+export interface HomeworkAccount {
+  key: string;
+  epoch: number;
+}
+
+interface PendingHomeworkSync {
+  account: HomeworkAccount;
+  platformId: string;
+}
+
 export class HomeworkStore {
   private static instance: HomeworkStore | null = null;
+  private pendingSync: PendingHomeworkSync | null = null;
+  private credentialWrites: Promise<void> = Promise.resolve();
 
   static getInstance(): HomeworkStore {
     if (!HomeworkStore.instance) HomeworkStore.instance = new HomeworkStore();
     return HomeworkStore.instance;
   }
 
-  private async accountKey(): Promise<string> {
-    try {
-      const studentId = (await AppStorage.getInstance().getStudentId()).trim();
-      return studentId.length > 0 ? studentId : LOCAL_ACCOUNT;
-    } catch {
-      return LOCAL_ACCOUNT;
+  async currentAccount(): Promise<HomeworkAccount | null> {
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    if (!storage.isSessionCurrent(epoch) || !await storage.getIsLogin()) return null;
+    const studentId = (await storage.getStudentId()).trim();
+    if (!studentId || !storage.isSessionCurrent(epoch)) return null;
+    return { key: studentId, epoch };
+  }
+
+  isCurrent(account: HomeworkAccount): boolean {
+    return AppStorage.getInstance().isSessionCurrent(account.epoch);
+  }
+
+  async loadSnapshot(account: HomeworkAccount): Promise<HomeworkSnapshot> {
+    const raw = await AppStorage.getInstance().getSettingString(SNAPSHOT_PREFIX + account.key, '');
+    return this.isCurrent(account) ? parseSnapshot(raw) : new HomeworkSnapshot();
+  }
+
+  async saveSnapshot(account: HomeworkAccount, snapshot: HomeworkSnapshot): Promise<void> {
+    if (!this.isCurrent(account)) return;
+    await AppStorage.getInstance().setSettingString(SNAPSHOT_PREFIX + account.key, snapshotToJson(snapshot));
+  }
+
+  async loadCookies(account: HomeworkAccount, platformId: string): Promise<HomeworkCookies> {
+    const spec = findPlatform(platformId);
+    if (!spec?.supported || !this.isCurrent(account)) return {};
+    const key = `${COOKIE_PREFIX}${account.key}:${platformId}`;
+    const storage = AppStorage.getInstance();
+    const stored = await storage.getSettingString(key, '');
+    if (!stored || !this.isCurrent(account)) return {};
+    const parts = stored.split(':');
+    if (parts.length !== 3 || parts[0] !== 'v1') {
+      await storage.setSettingString(key, '');
+      return {};
     }
-  }
-
-  async loadSnapshot(): Promise<HomeworkSnapshot> {
-    const storage = AppStorage.getInstance();
-    const key = `${SNAPSHOT_PREFIX}${await this.accountKey()}`;
-    const raw = await storage.getSettingString(key, '');
-    return parseSnapshot(raw);
-  }
-
-  async saveSnapshot(snapshot: HomeworkSnapshot): Promise<void> {
-    const storage = AppStorage.getInstance();
-    const key = `${SNAPSHOT_PREFIX}${await this.accountKey()}`;
-    await storage.setSettingString(key, snapshotToJson(snapshot));
-  }
-
-  async loadCookies(platformId: string): Promise<HomeworkCookies> {
-    const storage = AppStorage.getInstance();
-    const key = `${COOKIE_PREFIX}${await this.accountKey()}:${platformId}`;
-    const raw = await storage.getSettingString(key, '');
-    if (!raw) return {};
+    const secret = await CredentialVault.read(key);
+    if (!secret || !this.isCurrent(account)) return {};
     try {
-      return JSON.parse(raw) as HomeworkCookies;
+      const clear = await aesGcmDecrypt(base64Decode(secret), base64Decode(parts[1]), key, base64Decode(parts[2]));
+      return this.isCurrent(account) ? JSON.parse(clear) as HomeworkCookies : {};
     } catch {
       return {};
     }
   }
 
-  async saveCookies(platformId: string, cookies: HomeworkCookies): Promise<void> {
-    const storage = AppStorage.getInstance();
-    const key = `${COOKIE_PREFIX}${await this.accountKey()}:${platformId}`;
-    await storage.setSettingString(key, JSON.stringify(cookies ?? {}));
+  saveCookies(account: HomeworkAccount, platformId: string, cookies: HomeworkCookies): Promise<void> {
+    const write = this.credentialWrites.then(() => this.writeCookies(account, platformId, cookies));
+    this.credentialWrites = write.catch(() => {});
+    return write;
   }
 
-  async clearPlatform(platformId: string): Promise<HomeworkSnapshot> {
-    const current = await this.loadSnapshot();
+  private async writeCookies(account: HomeworkAccount, platformId: string, cookies: HomeworkCookies): Promise<void> {
+    const spec = findPlatform(platformId);
+    if (!spec?.supported || !this.isCurrent(account)) return;
+    const required: HomeworkCookies = {};
+    for (const name of spec.requiredCookies) {
+      if (cookies[name]) required[name] = cookies[name];
+    }
+    const key = `${COOKIE_PREFIX}${account.key}:${platformId}`;
+    const storage = AppStorage.getInstance();
+    if (Object.keys(required).length === 0) {
+      await storage.setSettingString(key, '');
+      await CredentialVault.write(key, '');
+      return;
+    }
+    let secret = await CredentialVault.read(key);
+    if (!secret) {
+      secret = base64Encode(randomBytes(32));
+      await CredentialVault.write(key, secret);
+    }
+    const nonce = randomBytes(12);
+    const cipher = await aesGcmEncrypt(base64Decode(secret), nonce, key, JSON.stringify(required));
+    if (this.isCurrent(account)) {
+      await storage.setSettingString(key, `v1:${base64Encode(nonce)}:${base64Encode(cipher)}`);
+    }
+  }
+
+  queueSync(account: HomeworkAccount, platformId: string): void {
+    if (this.isCurrent(account)) this.pendingSync = { account, platformId };
+  }
+
+  takePendingSync(account: HomeworkAccount): string {
+    const pending = this.pendingSync;
+    this.pendingSync = null;
+    return pending && pending.account.epoch === account.epoch && pending.account.key === account.key
+      ? pending.platformId : '';
+  }
+
+  async clearPlatform(account: HomeworkAccount, platformId: string): Promise<HomeworkSnapshot> {
+    const current = await this.loadSnapshot(account);
     const cleared = clearPlatformData(current, platformId);
-    await this.saveCookies(platformId, {});
-    await this.saveSnapshot(cleared);
+    await this.saveCookies(account, platformId, {});
+    await this.saveSnapshot(account, cleared);
     return cleared;
   }
 
