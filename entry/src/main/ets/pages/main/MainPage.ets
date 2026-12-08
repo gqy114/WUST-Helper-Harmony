@@ -69,11 +69,12 @@ const toolList: CardItem[] = [
   { title: '校园 WiFi', desc: '连接与状态', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_campus_network'), route: 'pages/campus/CampusWifiPage' },
   { title: '学生评价', desc: '学期教学评价', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_teaching_evaluation'), route: 'pages/campus/TeachingEvaluationPage' },
   { title: '洗衣机', desc: '按楼栋查询洗衣机', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_laundry'), route: 'pages/campus/LaundryPage' },
+  { title: '作业安排', desc: '网课作业条目', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.ic_homework'), route: 'pages/homework/HomeworkPage' },
   { title: "饮水机", desc: "扫码取水与结算", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.water_dispenser'), route: "pages/main/WaterDispenserPage" }
 ]
 
 /** 新安装默认显示的工具。饮水机仍保留在工具管理中，但不再默认占用首页位置。 */
-const defaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '查电费', '第二课堂', '校园 WiFi', '学生评价', '洗衣机'];
+const defaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '查电费', '第二课堂', '校园 WiFi', '学生评价', '洗衣机', '作业安排'];
 const legacyDefaultToolTitles: string[] = ['校车时刻', '学校校历', '物理实验', '校园黄页', '饮水机', '查电费'];
 
 //校园墙单独通栏对象

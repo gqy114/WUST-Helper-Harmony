@@ -1,0 +1,101 @@
+/**
+ * HomeworkSyncer.ets — 作业安排同步编排
+ *
+ * 迁移来源：AndroidWustHelper HomeworkActivity.startPlatformImportQueue
+ * 负责：按平台顺序执行导入器、合并快照、处理登录失效与错误提示。
+ */
+import { HomeworkSnapshot, PlatformSyncState, findPlatform, mergePlatformSnapshot } from '../model/HomeworkModels';
+import { HomeworkStore } from './HomeworkStore';
+import { HomeworkAuthExpired, ImportResult, ProgressListener } from './homework/ImportTypes';
+import { ChaoxingImporter } from './homework/ChaoxingImporter';
+import { PtaImporter } from './homework/PtaImporter';
+import { PLATFORM_CHAOXING, PLATFORM_PTA } from '../model/HomeworkModels';
+
+const TAG = 'HomeworkSyncer';
+
+export class SyncOutcome {
+  snapshot: HomeworkSnapshot = new HomeworkSnapshot();
+  message: string = '';
+  /** 需要重新登录的平台，非空时页面直接拉起登录页。 */
+  reloginPlatformId: string = '';
+}
+
+export class HomeworkSyncer {
+  static async importPlatform(platformId: string, cookies: Record<string, string>,
+    onProgress: ProgressListener): Promise<ImportResult> {
+    if (platformId === PLATFORM_CHAOXING) {
+      return ChaoxingImporter.importAll(cookies, onProgress);
+    }
+    if (platformId === PLATFORM_PTA) {
+      return PtaImporter.importAll(cookies, onProgress);
+    }
+    throw new Error('暂不支持该平台');
+  }
+
+  static async sync(current: HomeworkSnapshot, platformIds: string[],
+    onProgress: ProgressListener): Promise<SyncOutcome> {
+    const store = HomeworkStore.getInstance();
+    const outcome = new SyncOutcome();
+    outcome.snapshot = current;
+
+    const succeeded: string[] = [];
+    const expired: string[] = [];
+    const failures: string[] = [];
+    let lastState: PlatformSyncState | null = null;
+    let lastSingleResult: ImportResult | null = null;
+
+    for (let i = 0; i < platformIds.length; i++) {
+      const platformId = platformIds[i];
+      const spec = findPlatform(platformId);
+      if (!spec) continue;
+      const cookies = await store.loadCookies(platformId);
+      onProgress(`正在获取${spec.name}课程...`);
+      try {
+        const result = await HomeworkSyncer.importPlatform(platformId, cookies, (text: string) => {
+          onProgress(text);
+        });
+        outcome.snapshot = mergePlatformSnapshot(outcome.snapshot, platformId,
+          result.state, result.courses, result.items);
+        await store.saveSnapshot(outcome.snapshot);
+        succeeded.push(spec.name);
+        lastState = result.state;
+        lastSingleResult = result;
+      } catch (err) {
+        if (err instanceof HomeworkAuthExpired) {
+          expired.push(spec.name);
+          await store.saveCookies(platformId, {});
+          if (!outcome.reloginPlatformId && platformIds.length === 1) {
+            outcome.reloginPlatformId = platformId;
+          }
+        } else {
+          const message = err instanceof Error ? err.message : '请检查网络后重试';
+          failures.push(`${spec.name}：${message}`);
+        }
+        console.warn(TAG, `sync ${platformId} failed: ${err}`);
+      }
+    }
+
+    if (platformIds.length === 1 && expired.length === 1) {
+      outcome.message = failures.length > 0 ? failures[0] : `${expired[0]}登录已过期，请重新登录`;
+      return outcome;
+    }
+
+    if (succeeded.length > 0) {
+      if (platformIds.length === 1 && lastSingleResult !== null && lastState !== null) {
+        outcome.message = `已更新 ${lastState.courseCount} 门课，${lastState.workCount} 份作业、${lastState.examCount} 场考试`;
+      } else {
+        let message = `已更新 ${succeeded.join('、')}`;
+        if (expired.length > 0) message += `，${expired.join('、')}需重新登录`;
+        if (failures.length > 0) message += '，部分平台刷新失败';
+        outcome.message = message;
+      }
+    } else if (expired.length > 0) {
+      outcome.message = `${expired.join('、')}登录已过期，请点击对应平台重新登录`;
+    } else if (failures.length > 0) {
+      outcome.message = `刷新失败：${failures[0]}`;
+    } else {
+      outcome.message = '没有可同步的平台';
+    }
+    return outcome;
+  }
+}
