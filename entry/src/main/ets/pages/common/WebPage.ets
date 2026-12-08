@@ -17,7 +17,7 @@
  *
  * 文件路径：entry/src/main/ets/pages/common/WebPage.ets
  */
-import { router } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
 import webview from '@ohos.web.webview';
 import { common, Want } from '@kit.AbilityKit';
 
@@ -94,10 +94,10 @@ struct WebPage {
         entities: ['entity.system.browsable'],
         uri: this.pageUrl
       };
-      // startAbility 返回 Promise，不 await 的话 reject 不会进 catch，这里的日志等于没有。
       await context.startAbility(want);
-    } catch (error) {
-      console.warn(TAG, `open in browser failed: ${JSON.stringify(error)}`);
+    } catch {
+      console.warn(TAG, 'open in browser failed');
+      promptAction.showToast({ message: '无法打开浏览器，请稍后重试' });
     }
   }
 

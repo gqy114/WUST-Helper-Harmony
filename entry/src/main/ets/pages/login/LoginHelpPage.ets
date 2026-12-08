@@ -19,21 +19,22 @@ const TAG = 'LoginHelpPage';
 
 /** 在线 FAQ，与安卓端帮助入口指向同一地址。 */
 const ONLINE_FAQ = 'https://support.qq.com/product/275699/faqs-more';
-/** 官方用户群号，与 QQGroupPage 保持一致。 */
-const QQ_GROUP_NUMBER = '648599822';
-
 const C_THEME = '#1ec98d';
-const C_THEME_TEXT = '#168f66';
+const C_PRIMARY_LABEL = '#123d30';
+const C_THEME_TEXT = '#137354';
 const C_THEME_SOFT = '#e6f8f1';
 const C_PAGE_BG = '#f5f5f5';
 const C_TITLE = '#333333';
 const C_BODY = '#666666';
-const C_HINT = '#999999';
 
 @Entry
 @Component
 struct LoginHelpPage {
+  private openingBrowser: boolean = false;
+
   private async openOnlineHelp(): Promise<void> {
+    if (this.openingBrowser) return;
+    this.openingBrowser = true;
     try {
       const context = getContext(this) as common.UIAbilityContext;
       const want: Want = {
@@ -42,9 +43,11 @@ struct LoginHelpPage {
         uri: ONLINE_FAQ
       };
       await context.startAbility(want);
-    } catch (error) {
-      console.warn(TAG, `open online help failed: ${JSON.stringify(error)}`);
+    } catch {
+      console.warn(TAG, 'open online help failed');
       promptAction.showToast({ message: '无法打开浏览器，请稍后重试', duration: 2000 });
+    } finally {
+      this.openingBrowser = false;
     }
   }
 
@@ -71,53 +74,51 @@ struct LoginHelpPage {
     Column() {
       // ── 顶部导航栏：与 WebPage 等次级页一致（48 高 / 17 Medium / 左右 12） ──
       Row() {
-        Image($r('app.media.ic_arrow_left'))
-          .width(24)
-          .height(24)
-          .objectFit(ImageFit.Contain)
-          .accessibilityText('返回')
-          .onClick(() => router.back())
+        Button({ type: ButtonType.Normal }) {
+          Image($r('app.media.ic_arrow_left'))
+            .width(24)
+            .height(24)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(48)
+        .height(48)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText('返回')
+        .onClick(() => router.back())
 
         Text('登录帮助')
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
           .fontColor(C_TITLE)
-          .margin({ left: 8 })
           .layoutWeight(1)
           .textAlign(TextAlign.Start)
       }
       .width('100%')
       .height(48)
-      .padding({ left: 12, right: 12 })
+      .padding({ right: 12 })
       .backgroundColor(Color.White)
 
       Divider().height(0.5).color('#EEEEEE').width('100%')
 
       Scroll() {
         Column({ space: 12 }) {
-          Text('以下为常见问题的本地解答，完整帮助可在浏览器查看。')
-            .fontSize(13)
-            .fontColor(C_HINT)
-            .width('100%')
-            .padding({ left: 4 })
-
           this.answer('提示账号或密码错误',
-            '本科生：确认选中的是「本科生」，使用教务系统的学号和密码，注意区分大小写。\n研究生：确认选中的是「研究生」，使用研究生系统的账号密码；首次登录要经过 aTrust 网关和验证码，等待时间会明显更长。')
-          this.answer('提示账号已被锁定',
-            '连续五次以上密码错误会触发账号锁定提醒。请先到新版教务处官网确认账号状态，按学校要求解锁后再登录，期间不要反复尝试密码。')
+            '本科生：确认选中的是「本科生」，使用教务系统的学号和密码，注意区分大小写。\n研究生：确认选中的是「研究生」，使用研究生系统的账号密码。登录可能需要经过 aTrust 网关和验证码校验，耗时会较长。')
+          this.answer('收到账号锁定提醒',
+            '多次登录失败后，助手会提示你检查账号状态。请到学校教务系统确认是否锁定；若已锁定，按学校提示解锁后再登录。')
           this.answer('登录时要求校外身份验证',
-            '本科生在校外登录会弹出「手机验证码」或「学校校外验证」，按学校页面的提示填写即可。如果提示需要校园网，请先接入学校提供的校外访问服务再试。')
+            '出现「手机验证码」时，请填写绑定手机收到的短信验证码。出现「学校校外验证」时，可在微信「数盾OTP」查看已绑定的六位动态码，或按页面提示使用短信验证。若提示需要校园网，请连接校园网或学校提供的校外访问服务后再试。')
           this.answer('提示连接断开或教务登录失败',
-            '教务系统响应较慢时登录会自动延长等待，请留在当前页面不要退出。可以先切换网络重试一次；如果同一账号能在学校教务网页正常登录，请带上失败时间和弹窗内容反馈给我们。')
+            '看到「教务系统响应较慢，仍在登录」时，请等当前操作结束。如果显示连接断开，可切换网络后重试一次。若学校教务网页能正常登录，请反馈失败时间和弹窗内容。')
           this.answer('提示发现新版本或需要人工协助',
-            `登录页出现「发现新版本」提示时，请前往应用商店更新到最新版本后重试。仍有问题可以加入用户群反馈，群号 ${QQ_GROUP_NUMBER}。`)
+            '登录页出现「发现新版本」提示时，请前往应用商店更新。仍有问题可在用户群反馈，群号可在加群页面查看。')
 
           Button('找回本科生教务密码')
             .width('100%')
             .height(48)
             .borderRadius(10)
             .fontSize(16)
-            .fontColor(Color.White)
+            .fontColor(C_PRIMARY_LABEL)
             .backgroundColor(C_THEME)
             .margin({ top: 4 })
             .onClick(() => RouterUtil.push('pages/login/PasswordRecoveryPage'))
