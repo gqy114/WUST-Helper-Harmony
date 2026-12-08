@@ -30,7 +30,6 @@ const C_LINK = '#a2a1a1';
 const C_CONFIRM = '#2785ef';
 const TIMEOUT_LOGIN = 20_000;
 const TIMEOUT_COURSE = 28_000;
-const URL_HELP = 'https://support.qq.com/product/275699/faqs-more';
 const URL_VOLUNTEER = 'https://volunteer.wustlinghang.cn';
 
 // ═══════════════════════════════════════════════ ErrorLoginDialog═══════════════════════════════════════════════
@@ -63,7 +62,7 @@ struct ErrorLoginDialog {
           .onClick(() => this.onClose?.())
         Text('').width(1).height(20).backgroundColor('#e0e0e0')
         Text('寻求帮助').fontSize(16).fontColor(C_CONFIRM).height(32).layoutWeight(1).textAlign(TextAlign.Center)
-          .onClick(() => { RouterUtil.push('pages/common/WebPage', { title: '帮助', url: URL_HELP });
+          .onClick(() => { RouterUtil.push('pages/login/LoginHelpPage');
             this.onClose?.(); })
       }.width('100%').padding(10)
     }.width('85%').backgroundColor(Color.White).borderRadius(12)
@@ -985,7 +984,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
             Text('找回密码').fontSize(14).fontColor(C_THEME).margin({ right: 18 })
               .onClick(() => { RouterUtil.push('pages/login/PasswordRecoveryPage'); })
             Text('登录遇到问题？').fontSize(14).fontColor(C_LINK).margin({ right: 30 })
-              .onClick(() => { RouterUtil.push('pages/common/WebPage', { title: '帮助', url: URL_HELP }); })
+              .onClick(() => { RouterUtil.push('pages/login/LoginHelpPage'); })
           }.width('100%').margin({ top: 13 }).padding({ bottom: 60 })
         }.width('100%')
       }.width('100%').height('100%')
