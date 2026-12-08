@@ -62,8 +62,10 @@ struct ErrorLoginDialog {
           .onClick(() => this.onClose?.())
         Text('').width(1).height(20).backgroundColor('#e0e0e0')
         Text('寻求帮助').fontSize(16).fontColor(C_CONFIRM).height(32).layoutWeight(1).textAlign(TextAlign.Center)
-          .onClick(() => { RouterUtil.push('pages/login/LoginHelpPage');
-            this.onClose?.(); })
+          .onClick(() => {
+            this.onClose?.();
+            RouterUtil.push('pages/login/LoginHelpPage');
+          })
       }.width('100%').padding(10)
     }.width('85%').backgroundColor(Color.White).borderRadius(12)
   }

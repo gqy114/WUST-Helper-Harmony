@@ -12,10 +12,19 @@ const pages = async () =>
 
 test('登录页两处帮助入口都指向原生帮助页', async () => {
   const source = await login();
-  const hits = source.match(/RouterUtil\.push\('pages\/login\/LoginHelpPage'\)/g) || [];
-  assert.equal(hits.length, 2, '登录页与错误弹窗应各有一处原生帮助入口');
-  assert.doesNotMatch(source, /URL_HELP/, '登录页仍残留旧的帮助地址常量');
-  assert.doesNotMatch(source, /RouterUtil\.push\('pages\/common\/WebPage', \{ title: '帮助'/, '帮助入口还在跳 WebPage');
+  for (const label of ['登录遇到问题？', '寻求帮助']) {
+    const start = source.indexOf("Text('" + label + "')");
+    assert.ok(start >= 0, label);
+    const click = source.slice(start).match(/\.onClick\(\(\) => (\{[\s\S]*?\})\)/)?.[1];
+    assert.ok(click, label);
+    const events = [];
+    runInNewContext('(function () ' + click + ').call(dialog)', {
+      RouterUtil: { push: route => events.push(route) },
+      dialog: { onClose: () => events.push('close') },
+    });
+    assert.deepEqual(events, label === '寻求帮助'
+      ? ['close', 'pages/login/LoginHelpPage'] : ['pages/login/LoginHelpPage']);
+  }
 });
 
 test('帮助页已注册到 main_pages.json', async () => {
