@@ -1,4 +1,5 @@
-import { router } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { RouterUtil } from '../../utils/RouterUtil';
 
 const ONLINE_FAQ = 'https://support.qq.com/product/275699/faqs-more';
@@ -6,6 +7,19 @@ const ONLINE_FAQ = 'https://support.qq.com/product/275699/faqs-more';
 @Entry
 @Component
 struct LoginHelpPage {
+  private async openOnlineHelp(): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      await context.startAbility({
+        action: 'ohos.want.action.viewData',
+        entities: ['entity.system.browsable'],
+        uri: ONLINE_FAQ
+      });
+    } catch {
+      promptAction.showToast({ message: '无法打开浏览器，请稍后重试' });
+    }
+  }
+
   @Builder
   private answer(title: string, text: string) {
     Column({ space: 8 }) {
@@ -59,11 +73,11 @@ struct LoginHelpPage {
             .width('100%')
             .constraintSize({ minHeight: 48 })
             .onClick(() => RouterUtil.push('pages/login/PasswordRecoveryPage'))
-          Button('查看在线帮助')
+          Button('在浏览器查看在线帮助')
             .width('100%')
             .constraintSize({ minHeight: 48 })
             .buttonStyle(ButtonStyleMode.NORMAL)
-            .onClick(() => RouterUtil.push('pages/common/WebPage', { title: '在线帮助', url: ONLINE_FAQ }))
+            .onClick(() => this.openOnlineHelp())
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 24 })
