@@ -362,7 +362,12 @@ export class ChaoxingImporter {
             answerId = goMatch[2];
           }
           const dataAttr = clickable.attr('data').trim();
-          if (dataAttr.startsWith('http')) detailUrl = dataAttr;
+          if (dataAttr) {
+            try {
+              const target = new url.URL(dataAttr, listUrl).href;
+              if (HomeworkHttp.isPlatformUrl(target, 'chaoxing.com')) detailUrl = target;
+            } catch {}
+          }
         }
       }
       if (!itemId) itemId = `${ChaoxingImporter.hashCode(title)}`;

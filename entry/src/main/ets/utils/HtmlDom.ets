@@ -279,7 +279,14 @@ export function parseHtml(html: string): HtmlNode {
     if (selfClose || VOID_TAGS.indexOf(tag) >= 0) continue;
     if (tag === 'script' || tag === 'style') {
       const close = lower.indexOf(`</${tag}`, i);
-      i = close < 0 ? source.length : source.indexOf('>', close) + 1;
+      if (close < 0) {
+        // 没有闭合标签：把剩余内容当作脚本/样式吞掉，不能让 i 回到 0。
+        i = source.length;
+        continue;
+      }
+      const closeEnd = source.indexOf('>', close);
+      // 有 </script 但没有 > 时也必须推进到末尾，否则 indexOf 返回 -1 造成死循环。
+      i = closeEnd < 0 ? source.length : closeEnd + 1;
       continue;
     }
     stack.push(node);

@@ -245,3 +245,24 @@ test('学习通 fixture：两页作业合并且保留作业状态', async () => 
   assert.deepEqual(Array.from(result.items, task => [task.itemId, task.completed]), [['1', false], ['2', true]]);
   assert.equal(result.items[0].detailUrl, 'https://mooc1.chaoxing.com/work?workId=1');
 });
+
+test('HTML 解析器对未闭合 script/style 不会回到起点死循环', async () => {
+  const { parseHtml } = await load('utils/HtmlDom.ets', {});
+  for (const html of [
+    '<script>alert(1)',
+    '<style>.x{color:red}',
+    '<script>alert(1)</script',
+    '<style>.x{color:red}</style',
+    '<div>ok</div><script>tail',
+  ]) {
+    assert.doesNotThrow(() => parseHtml(html), `解析失败: ${html}`);
+  }
+});
+
+test('考试 data 外链必须经过平台 HTTPS 同域校验', async () => {
+  const source = await readFile(new URL('../entry/src/main/ets/service/homework/ChaoxingImporter.ets', import.meta.url), 'utf8');
+  assert.match(source, /new url\.URL\(dataAttr, listUrl\)\.href/, 'data 属性没有按基础 URL 归一化');
+  assert.match(source, /HomeworkHttp\.isPlatformUrl\(target, 'chaoxing\.com'\)/,
+    '考试外链没有复用平台同域校验');
+  assert.doesNotMatch(source, /dataAttr\.startsWith\('http'\)/, '仍在使用仅判断 http 前缀的旧逻辑');
+});
