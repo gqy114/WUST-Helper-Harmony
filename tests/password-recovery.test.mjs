@@ -28,7 +28,7 @@ test('all stages use one pinned HTTPS backend and the correct payloads', async (
   mock.response = ok({ recovery_id: 'session', image_base64: 'image' });
   await api.captcha();
   mock.response = ok({ masked_phone: '***' });
-  await api.identity('session', '123', 'image-code');
+  await api.identity('session', '123', '张三', '420000199001010000', 'image-code');
   mock.response = ok({ recovery_id: 'session', image_base64: 'sms-image' });
   await api.smsCaptcha('session');
   mock.response = ok({ cooldown_seconds: 60 });
@@ -41,7 +41,10 @@ test('all stages use one pinned HTTPS backend and the correct payloads', async (
   assert.ok(mock.calls.every(c => c.url.startsWith('https://port.happylandmc.cc:52145/UnderGraduate/Support/passwordRecovery/')));
   assert.ok(mock.calls[0].url.includes('/captcha'));
   assert.ok(mock.calls.slice(1).every(c => c.pinned));
-  assert.deepEqual(mock.calls[1].body, { recovery_id: 'session', user_id: '123', captcha_code: 'image-code' });
+  assert.deepEqual(mock.calls[1].body, {
+    recovery_id: 'session', user_id: '123', user_name: '张三',
+    id_card: '420000199001010000', captcha_code: 'image-code'
+  });
   assert.deepEqual(mock.calls[2].body, { recovery_id: 'session' });
   assert.deepEqual(mock.calls[3].body, { recovery_id: 'session', phone: '13800000000', captcha_code: 'sms-code' });
   assert.deepEqual(mock.calls[5].body, { recovery_id: 'session', new_password: 'new-password' });
@@ -98,11 +101,26 @@ async function pageHarness(options = {}) {
   await mod.link(() => {});
   await mod.evaluate();
   const page = new mod.namespace.Page();
-  Object.assign(page, { studentId: '123', newPassword: 'new-password', confirmPassword: 'new-password',
+  Object.assign(page, { studentId: '123', studentName: '张三', idCard: '420000199001010000', newPassword: 'new-password', confirmPassword: 'new-password',
     recoveryId: 'session', busy: false, stage: 2, resultMessage: '', cooldown: 0, countdownTimer: -1,
     captchaSeq: 0, smsCaptchaSeq: 0 });
   return { page, events, PasswordRecoveryError };
 }
+
+test('identity requires name and ID card before calling the backend', async () => {
+  const { page } = await pageHarness();
+  page.stage = 0;
+  page.captchaImage = 'data:image/png;base64,fixture';
+  page.studentName = '';
+  page.idCard = '420000199001010000';
+  page.captchaCode = 'abcd';
+  await page.verifyIdentity();
+  assert.equal(page.stage, 0);
+  page.studentName = '张三';
+  page.idCard = '';
+  await page.verifyIdentity();
+  assert.equal(page.stage, 0);
+});
 
 test('identity, SMS, and new password flow advances only after each successful step', async () => {
   const { page, events } = await pageHarness();

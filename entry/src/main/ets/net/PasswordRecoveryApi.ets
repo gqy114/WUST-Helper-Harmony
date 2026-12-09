@@ -47,10 +47,12 @@ export class PasswordRecoveryApi {
     return data;
   }
 
-  static async identity(recoveryId: string, studentId: string, captchaCode: string): Promise<RecoveryIdentity> {
+  static async identity(recoveryId: string, studentId: string, studentName: string,
+    idCard: string, captchaCode: string): Promise<RecoveryIdentity> {
     const response = await HttpRequest.postJsonPinned<RecoveryResponse<RecoveryIdentity>>(
       `${PasswordRecoveryApi.BASE}/identityAuth`, {
-        recovery_id: recoveryId, user_id: studentId, captcha_code: captchaCode
+        recovery_id: recoveryId, user_id: studentId, user_name: studentName,
+        id_card: idCard, captcha_code: captchaCode
       });
     return PasswordRecoveryApi.result<RecoveryIdentity>(response, '账号核对失败');
   }

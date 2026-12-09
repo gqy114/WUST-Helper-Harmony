@@ -17,7 +17,7 @@
  *
  * 文件路径：entry/src/main/ets/pages/common/WebPage.ets
  */
-import { router } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
 import webview from '@ohos.web.webview';
 import { common, Want } from '@kit.AbilityKit';
 
@@ -85,7 +85,7 @@ struct WebPage {
     }
   }
 
-  private openInBrowser(): void {
+  private async openInBrowser(): Promise<void> {
     if (!this.pageUrl) return;
     try {
       const context = getContext(this) as common.UIAbilityContext;
@@ -94,9 +94,10 @@ struct WebPage {
         entities: ['entity.system.browsable'],
         uri: this.pageUrl
       };
-      context.startAbility(want);
-    } catch (error) {
-      console.warn(TAG, `open in browser failed: ${JSON.stringify(error)}`);
+      await context.startAbility(want);
+    } catch {
+      console.warn(TAG, 'open in browser failed');
+      promptAction.showToast({ message: '无法打开浏览器，请稍后重试' });
     }
   }
 
