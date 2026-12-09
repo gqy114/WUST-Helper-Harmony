@@ -615,3 +615,75 @@ test('设备登录诊断只输出白名单路径，不输出查询、片段和 C
   assert.ok(logs.join(' ').includes('redirect=auth.wust.edu.cn/[other-path] setCookies=1'));
   assert.doesNotMatch(logs.join(' '), /secret|private-token/);
 });
+
+test('手动开启校园网代理只为教务读取的网络错误回退，认证和一次性票据不重放', async () => {
+  const calls = [];
+  const proxy = {
+    RequestMethod: { POST: 'POST' }, HttpDataType: { STRING: 'string' },
+    createHttp: () => ({
+      destroy() {},
+      async request(_, options) {
+        const payload = JSON.parse(options.extraData);
+        calls.push([payload.method, new URL(payload.url).pathname]);
+        return { responseCode: 200, result: JSON.stringify({ status_code: 200, agent_id: 1 }) };
+      },
+    }),
+  };
+  let connected = false;
+  const direct = {
+    Request: class {},
+    createSession: () => ({
+      close() {},
+      async fetch() {
+        if (!connected) throw { code: 1007900028 };
+        return { statusCode: 302, headers: { location: ['/authserver/login'] } };
+      },
+    }),
+  };
+  const Relay = await loadDeviceLogin({}, direct, 'campus', undefined, undefined, undefined, proxy, undefined, true);
+  const route = 'https://bkjx.wust.edu.cn/jsxsd/framework/xsMain.jsp';
+  assert.ok((await new Relay().forward({ url: route })).error);
+  assert.equal(calls.length, 0);
+
+  const optedIn = new Relay(undefined, true);
+  assert.equal((await optedIn.forward({ url: route })).status_code, 200);
+  for (const request of [
+    { url: route, method: 'POST' },
+    { url: route + '?ticket=ST-fixture' },
+    { url: 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp' },
+    { url: 'https://auth.wust.edu.cn/authserver/login' },
+  ]) {
+    assert.ok((await optedIn.forward(request)).error);
+  }
+  connected = true;
+  assert.equal((await optedIn.forward({ url: route })).status_code, 302);
+  assert.deepEqual(calls, [['GET', '/jsxsd/framework/xsMain.jsp']]);
+});
+
+test('后台续期沿用登录页的校园网代理开关', async () => {
+  const page = await readFile(new URL('../entry/src/main/ets/pages/login/LoginPage.ets', import.meta.url), 'utf8');
+  assert.match(page, /const previous = this\.useCampusProxy;/, '开关保存失败时没有保存旧值');
+  assert.match(page, /this\.useCampusProxy = previous;/, '开关保存失败时没有回滚 UI');
+  assert.match(page, /campus proxy preference unavailable, using direct connection/,
+    '设置读取失败时没有回退直连');
+
+  const calls = [];
+  const storage = {
+    getSessionEpoch: () => 1,
+    isSessionCurrent: epoch => epoch === 1,
+    getStudentId: async () => 'A',
+    getIsGraduate: async () => false,
+    getUseMock: async () => false,
+    getSettingBool: async (key, fallback) => key === 'useCampusProxy' ? true : fallback,
+    getPassword: async () => 'pwd-A',
+    setTeachingSessionIfCurrent: async () => true,
+  };
+  const api = await loadApi({
+    login: async (...args) => {
+      calls.push(args);
+      return { code: 200, data: { token: 'new-cookie' } };
+    },
+  }, storage);
+  assert.equal(await api.refreshUndergradToken(storage, 'A', 'pwd-A', 1), true);
+  assert.equal(calls[0][3], true, '后台续期没有把 useCampusProxy 传给设备登录');
+});

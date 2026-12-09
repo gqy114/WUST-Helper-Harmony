@@ -6,6 +6,8 @@ import { AppStorage as PreferencesStorage } from '../../store/AppStorage';
 @Component
 struct PasswordRecoveryPage {
   @State private studentId: string = '';
+  @State private studentName: string = '';
+  @State private idCard: string = '';
   @State private captchaCode: string = '';
   @State private captchaImage: string = '';
   @State private phone: string = '';
@@ -41,6 +43,8 @@ struct PasswordRecoveryPage {
     this.smsCode = '';
     this.newPassword = '';
     this.confirmPassword = '';
+    this.studentName = '';
+    this.idCard = '';
   }
 
   onBackPress(): boolean { return this.busy; }
@@ -143,14 +147,14 @@ struct PasswordRecoveryPage {
       promptAction.showToast({ message: '请先获取图形验证码', duration: 2000 });
       return;
     }
-    if (!this.studentId.trim() || !this.captchaCode.trim()) {
-      promptAction.showToast({ message: '请填写学号和图形验证码', duration: 2000 });
+    if (!this.studentId.trim() || !this.studentName.trim() || !this.idCard.trim() || !this.captchaCode.trim()) {
+      promptAction.showToast({ message: '请填写学号、姓名、身份证号和图形验证码', duration: 2000 });
       return;
     }
     this.busy = true;
     try {
       const data: RecoveryIdentity = await PasswordRecoveryApi.identity(this.recoveryId,
-        this.studentId.trim(), this.captchaCode.trim());
+        this.studentId.trim(), this.studentName.trim(), this.idCard.trim(), this.captchaCode.trim());
       this.studentId = data.account || this.studentId.trim();
       this.phone = data.masked_phone || '';
       this.captchaCode = '';
@@ -295,9 +299,11 @@ struct PasswordRecoveryPage {
         Column() {
           if (this.stage === 0) {
             Text('本科生教务密码重置').fontSize(20).fontWeight(FontWeight.Bold).width('100%')
-            Text('通过学校身份核验和绑定手机验证，设置新的教务登录密码。研究生暂不支持。')
+            Text('通过学号、姓名、身份证号和绑定手机核验身份，设置新的教务登录密码。研究生暂不支持。')
               .fontSize(14).fontColor('#777777').lineHeight(21).width('100%').margin({ top: 8 })
             this.field('学号', this.studentId, (value: string) => { this.studentId = value; })
+            this.field('姓名', this.studentName, (value: string) => { this.studentName = value; })
+            this.field('身份证号', this.idCard, (value: string) => { this.idCard = value; })
             Row() {
               TextInput({ text: this.captchaCode, placeholder: '图形验证码' }).layoutWeight(1).height(48)
                 .enabled(!this.busy).enableAutoFill(false).onChange((value: string) => { this.captchaCode = value; })

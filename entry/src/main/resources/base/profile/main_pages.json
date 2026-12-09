@@ -3,6 +3,7 @@
     "pages/splash/LaunchPage",
     "pages/login/LoginPage",
     "pages/login/PasswordRecoveryPage",
+    "pages/login/LoginHelpPage",
     "pages/main/MainPage",
     "pages/campus/ClubPortalPage",
     "pages/campus/CampusWifiPage",
