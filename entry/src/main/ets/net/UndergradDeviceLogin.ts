@@ -22,6 +22,8 @@ const START_TIMEOUT_MS: number = 15000;
 const MAX_BODY_BYTES: number = 10 * 1024 * 1024;
 const TAG: string = 'DeviceLogin';
 const DEVICE_NETWORK_FAILURE = '手机无法访问学校：';
+const LOGIN_USER_AGENT: string =
+  'Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 Mobile';
 
 // Only fixed university routes are emitted. Variable path segments, query, fragment and userinfo may contain secrets.
 const DIAGNOSTIC_PATHS: string[] = [
@@ -208,13 +210,15 @@ function joinHeader(values: string[], name: string): string {
 function schoolHeaders(source: Record<string, string[]>): Record<string, string> {
   const headers: Record<string, string> = {};
   const excluded = ['host', 'content-length', 'connection', 'proxy-connection', 'keep-alive', 'transfer-encoding',
-    'upgrade', 'te', 'trailer', 'proxy-authenticate', 'proxy-authorization', 'accept-encoding'];
+    'upgrade', 'te', 'trailer', 'proxy-authenticate', 'proxy-authorization', 'accept-encoding', 'user-agent'];
   const names = Object.keys(source);
   for (let i = 0; i < names.length; i++) {
     const name = names[i];
     if (!excluded.includes(name.toLowerCase())) headers[name] = joinHeader(source[name], name);
   }
   headers['Accept-Encoding'] = 'identity';
+  // 保持整条登录链路所有学校请求使用一致的 User-Agent，避免学校 CAS 因 UA 变化作废刚签发的 CASTGC。
+  headers['User-Agent'] = LOGIN_USER_AGENT;
   return headers;
 }
 
