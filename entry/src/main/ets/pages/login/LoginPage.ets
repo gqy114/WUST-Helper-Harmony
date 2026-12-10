@@ -482,8 +482,8 @@ struct LoginPage {
           this.showErrorDialog('校外验证后未能进入门户',
             '学校未返回继续登录所需的门户票据，本次登录会话已结束。请先在学校统一认证网页确认能否登录；如果网页能登录，请反馈失败时间和这条提示。');
         } else if (!isGraduate && String(resp?.code) === '502' && (resp?.msg ?? '').indexOf('教务系统登录失败') >= 0) {
-          this.showErrorDialog('未能连接本科教务',
-            '学校认证后未能建立教务会话。请先确认学校教务网页是否可用，或连接校园网及学校提供的校外访问服务后重试。');
+          this.showErrorDialog('本科教务登录未完成',
+            '学校认证已返回，但教务会话没有建立。请先确认学号、密码是否正确，账号是否被锁定；如果学校教务网页可以正常登录，请稍后重试，并把这条提示反馈给管理员。');
         } else {
           this.handleLoginFail(sid, resp?.msg ?? '登录失败', resp?.code === 400 || resp?.code === 401 || resp?.code === 403);
         }
