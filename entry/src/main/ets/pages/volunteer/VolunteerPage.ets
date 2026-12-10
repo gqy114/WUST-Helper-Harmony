@@ -11,6 +11,23 @@ import {
   VolunteerPageData
 } from '../../net/VolunteerApi';
 
+/** 顶部统计项采用独立组件 + @Prop，避免 @Builder 按值传递字符串导致 @State 更新后仍停留 0。 */
+@Component
+struct VolunteerStatItem {
+  icon: Resource = $r('app.media.participated_activities');
+  label: string = '';
+  @Prop value: string = '0';
+  color: string = '#333333';
+
+  build() {
+    Column() {
+      Image(this.icon).width(42).height(42).objectFit(ImageFit.Contain)
+      Text(this.label).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#666666').margin({ top: 8 })
+      Text(this.value).fontSize(19).fontWeight(FontWeight.Bold).fontColor(this.color).margin({ top: 6 })
+    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+  }
+}
+
 @Component
 export struct VolunteerPage {
   @State private name: string = '';
@@ -187,17 +204,9 @@ export struct VolunteerPage {
     }
   }
 
-  @Builder
-  private statistic(icon: Resource, label: string, value: string, color: string) {
-    Column() {
-      Image(icon).width(42).height(42).objectFit(ImageFit.Contain)
-      Text(label).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#666666').margin({ top: 8 })
-      Text(value).fontSize(19).fontWeight(FontWeight.Bold).fontColor(color).margin({ top: 6 })
-    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-  }
-
   private formatHours(hours: number): string {
-    return Number.isInteger(hours) ? `${hours}` : hours.toFixed(1);
+    const rounded: number = Math.round(hours * 100) / 100;
+    return `${rounded}`;
   }
 
   private async registerActivity(activity: VolunteerActivity): Promise<void> {
@@ -294,12 +303,24 @@ export struct VolunteerPage {
             Divider().color('#EEEEEE').margin({ top: 24, bottom: 20 })
 
             Row() {
-              this.statistic($r('app.media.participated_activities'), '已参与活动',
-                `${this.displayedParticipatedCount()}`, '#333333')
-              this.statistic($r('app.media.certified_man_hour'), '已认证工时',
-                `${this.displayedCertifiedHours()}h`, '#45B34C')
-              this.statistic($r('app.media.uncertified_man_hour'), '未认证工时',
-                `${this.displayedUncertifiedHours()}h`, '#F39A00')
+              VolunteerStatItem({
+                icon: $r('app.media.participated_activities'),
+                label: '已参与活动',
+                value: `${this.displayedParticipatedCount()}`,
+                color: '#333333'
+              })
+              VolunteerStatItem({
+                icon: $r('app.media.certified_man_hour'),
+                label: '已认证工时',
+                value: `${this.formatHours(this.displayedCertifiedHours())}h`,
+                color: '#45B34C'
+              })
+              VolunteerStatItem({
+                icon: $r('app.media.uncertified_man_hour'),
+                label: '未认证工时',
+                value: `${this.formatHours(this.displayedUncertifiedHours())}h`,
+                color: '#F39A00'
+              })
             }.width('100%')
           }.width('100%').padding({ left: 24, right: 24, top: 24, bottom: 24 }).backgroundColor(Color.White).borderRadius(24)
 
