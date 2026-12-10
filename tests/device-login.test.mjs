@@ -687,3 +687,43 @@ test('后台续期沿用登录页的校园网代理开关', async () => {
   assert.equal(await api.refreshUndergradToken(storage, 'A', 'pwd-A', 1), true);
   assert.equal(calls[0][3], true, '后台续期没有把 useCampusProxy 传给设备登录');
 });
+
+test('设备登录中继统一所有学校请求的 User-Agent，避免 CAS 会话因 UA 变化失效', async () => {
+  const sentHeaders = [];
+  const remote = {
+    Request: class {
+      constructor(_target, _method, headers) { this.headers = headers; }
+    },
+    createSession: () => ({
+      close() {},
+      async fetch(request) {
+        sentHeaders.push(request.headers);
+        return { statusCode: 302, headers: { location: ['/next'] } };
+      },
+    }),
+  };
+  const relay = await loadDeviceLogin({}, remote, true);
+  await relay({
+    id: 1, url: 'https://auth.wust.edu.cn/authserver/login', method: 'POST',
+    headers: { 'User-Agent': ['Mozilla/5.0 WustPortalPython/1.0'], Cookie: ['JSESSIONID=1', 'route=2'] },
+  });
+  await relay({
+    id: 2, url: 'https://auth.wust.edu.cn/authserver/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2Fsso.jsp',
+    method: 'GET', headers: { Cookie: ['CASTGC=tgt'] },
+  });
+  await relay({
+    id: 3, url: 'https://bkjx.wust.edu.cn/jsxsd/sso.jsp', method: 'GET',
+    headers: { 'user-agent': ['Go-http-client/1.1'] },
+  });
+
+  assert.equal(sentHeaders.length, 3);
+  const firstUa = sentHeaders[0]['User-Agent'];
+  assert.ok(firstUa && firstUa.includes('OpenHarmony'), '应使用统一的鸿蒙浏览器 User-Agent');
+  for (const hdr of sentHeaders) {
+    const uaKeys = Object.keys(hdr).filter(k => k.toLowerCase() === 'user-agent');
+    assert.deepEqual(uaKeys, ['User-Agent'], '不应出现重复或大小写不一致的 User-Agent 头');
+    assert.equal(hdr['User-Agent'], firstUa, '同一登录会话中所有中继请求必须保持同一 User-Agent');
+  }
+  assert.equal(sentHeaders[0].Cookie, 'JSESSIONID=1; route=2');
+  assert.equal(sentHeaders[1].Cookie, 'CASTGC=tgt');
+});
