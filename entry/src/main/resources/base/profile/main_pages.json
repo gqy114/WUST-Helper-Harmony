@@ -61,6 +61,8 @@
     "pages/ai/AIAssistantPage",
     "pages/main/WaterDispenserPage",
     "pages/main/SecondClassroomPage",
+    "pages/homework/HomeworkPage",
+    "pages/homework/HomeworkLoginPage",
     "pages/main/EditToolsPage",
     "pages/course/PhysicalExperimentPage",
     "pages/campus/SecondHandBookPage",

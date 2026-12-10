@@ -1,3 +1,4 @@
+import { HomeworkStore } from '../../service/HomeworkStore';
 import { CourseReminderService } from '../../service/CourseReminderService';
 /**
  * MinePage — 个人中心主页面
@@ -284,6 +285,7 @@ struct MinePage {
     const isGraduate = await s.getIsGraduate();
     const cleared = await s.clearSavedSession(epoch, '', async () => {
       CookieManager.clear();
+      await HomeworkStore.getInstance().clearAccountCredentials(studentId);
       if (studentId && !isGraduate) await clearSchoolOtp(studentId);
     });
     if (!cleared) throw new Error('登录状态已变更，请重试');
