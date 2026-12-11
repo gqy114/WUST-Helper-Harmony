@@ -385,10 +385,18 @@ export class CampusWallApi {
     return response.data.data?.added ?? false;
   }
 
-  static async reply(id: number, content: string): Promise<void> {
+  /**
+   * 发表留言。images 为已上传的图片地址（最多 9 张）。
+   * 后端只允许 wall / lost_found 两条板块的留言带图，
+   * 组队、求助、二手书的留言带图会被拒（400）。
+   */
+  static async reply(id: number, content: string, images: string[] = []): Promise<void> {
+    // images 以 JSON 字符串提交：后端 parseCampusWallImages 同时接受数组与字符串两种形式，
+    // 这里与发布帖子保持一致的写法（空数组传 "[]"，后端解析为空列表）。
     const response = await HttpRequest.postJson<ReplyResponse>(
       `https://lyzyy.love:8081/api/v1/campus-wall/posts/${id}/replies`,
-      { content }, await CampusWallApi.headers());
+      { content, images: JSON.stringify(images) },
+      await CampusWallApi.headers());
     const status = response.response.responseCode;
     const data = response.data;
     if (status < 200 || status >= 300 || !data || typeof data !== 'object' ||
