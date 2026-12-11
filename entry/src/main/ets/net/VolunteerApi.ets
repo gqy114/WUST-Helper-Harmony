@@ -152,6 +152,7 @@ export class VolunteerApi {
   private static readonly VOLUNTEER_BASE: string = 'https://lyzyy.love:8081/api/v1/volunteer';
   private static readonly VOLUNTEER_UPSTREAM_BASE: string = 'https://volunteer-api.wustlinghang.cn/volunteer';
   private static volunteerToken: string = '';
+  private static tokenStudentId: string = '';
 
   private static isSuccess(code: number | undefined): boolean {
     return code === undefined || code === 0 || code === 200 || code === 10000 || code === 11000;
@@ -179,6 +180,12 @@ export class VolunteerApi {
   }
 
   private static async login(force: boolean = false, retryAppAuth: boolean = true): Promise<string> {
+    const storage = AppStorage.getInstance();
+    const currentStudentId: string = typeof storage.getStudentId === 'function'
+      ? (await storage.getStudentId()).trim() : '';
+    if (currentStudentId && VolunteerApi.tokenStudentId && currentStudentId !== VolunteerApi.tokenStudentId) {
+      VolunteerApi.volunteerToken = '';
+    }
     if (!force && VolunteerApi.volunteerToken.length > 0) return VolunteerApi.volunteerToken;
     const accessToken: string = await VolunteerApi.getAppAccessToken();
     const proxyLogin = await HttpRequest.request<VolunteerLoginResponse>(
@@ -186,7 +193,6 @@ export class VolunteerApi {
       { headers: { token: accessToken, Accept: 'application/json' } }
     );
     if (VolunteerApi.isExpired(proxyLogin.data.code, proxyLogin.response.responseCode) && retryAppAuth) {
-      const storage = AppStorage.getInstance();
       await storage.setAppAuthAccessToken('');
       await ApiService.loginAppAuthFromSavedCredentials(storage);
       return VolunteerApi.login(true, false);
@@ -194,6 +200,7 @@ export class VolunteerApi {
     let volunteerToken: string = VolunteerApi.extractToken(proxyLogin.data.data);
     if (VolunteerApi.isSuccess(proxyLogin.data.code) && volunteerToken.length > 0) {
       VolunteerApi.volunteerToken = volunteerToken;
+      VolunteerApi.tokenStudentId = currentStudentId;
       return volunteerToken;
     }
 
@@ -216,6 +223,7 @@ export class VolunteerApi {
         legacyLogin.data.msg || legacyLogin.data.message || '志愿者系统登录失败');
     }
     VolunteerApi.volunteerToken = volunteerToken;
+    VolunteerApi.tokenStudentId = currentStudentId;
     return volunteerToken;
   }
 
