@@ -207,21 +207,41 @@ export class CampusWallApi {
     const token = await AppStorage.getInstance().getAppAuthAccessToken();
     return { Authorization: `Bearer ${token}`, Platform: 'android', Accept: 'application/json' };
   }
+  /**
+   * 后端只接受 lost_found / wall / team / help / book_trade。
+   * lost、found 是历史写法，仅作为旧节点的兼容兜底，必须排在后面：
+   * 新节点对未知 tag 返回业务码 400 "invalid tag"，先发 lost 会直接失败。
+   */
+  private static tagAliases(tag: string): string[] {
+    if (tag === 'lost' || tag === 'lost_found' || tag === 'lostFound') return ['lost_found', 'lost', 'found'];
+    if (tag === 'team') return ['team', 'match', 'competition'];
+    if (tag === 'help') return ['help', 'ask'];
+    return [tag];
+  }
+
+  /** 旧节点用 404 表示不认识的 tag，新节点用业务码 400 + invalid tag；两种都继续试下一个别名。 */
+  private static tagAliasRejected(status: number, code: number, message: string): boolean {
+    if (status === 404 || code === 404) return true;
+    return message.toLowerCase().indexOf('invalid tag') >= 0;
+  }
+
   static async list(page: number = 1, tag: string = 'wall'): Promise<CampusWallPost[]> {
     const headers = await CampusWallApi.headers();
-    const aliases: string[] = tag === 'lost' ? ['lost', 'found', 'lost_found'] : tag === 'team' ? ['team', 'match', 'competition'] : tag === 'help' ? ['help', 'ask'] : [tag];
+    const aliases: string[] = CampusWallApi.tagAliases(tag);
+    const canRetry = aliases.length > 1;
     for (const currentTag of aliases) {
       const response = await HttpRequest.get<WallResponse>(`https://lyzyy.love:8081/api/v1/campus-wall/posts?page=${page}&tag=${encodeURIComponent(currentTag)}`, headers);
       const responseCode = response.response.responseCode;
       if (responseCode < 200 || responseCode >= 300) {
-        if (responseCode === 404 && aliases.length > 1) continue;
+        if (canRetry && CampusWallApi.tagAliasRejected(responseCode, -1, '')) continue;
         throw new Error(`校园社区请求失败（HTTP ${responseCode}）`);
       }
       const body = response.data;
       const code = body?.code;
       if (code !== undefined && code !== 0 && code !== 200 && code !== 10000 && code !== 11000) {
-        if (code === 404 && aliases.length > 1) continue;
-        throw new Error(body.message || body.msg || `校园社区请求失败（${code}）`);
+        const message: string = body.message || body.msg || '';
+        if (canRetry && CampusWallApi.tagAliasRejected(0, code ?? -1, message)) continue;
+        throw new Error(message || `校园社区请求失败（${code}）`);
       }
       const data = body?.data;
       if (data === undefined || data === null) {
@@ -256,6 +276,8 @@ export class CampusWallApi {
   }
 
   static async postUnreadCount(tag: string, since: number): Promise<CampusUnreadCount> {
+    // 未读数接口与列表接口共用同一套 tag 校验，这里一并把历史写法归一到 lost_found。
+    if (tag === 'lost') tag = 'lost_found';
     const cursor = encodeURIComponent(new Date(since).toISOString());
     return CampusWallApi.readUnreadCount('/unread-count?tag=' + encodeURIComponent(tag) + '&since=' + cursor);
   }
@@ -363,10 +385,18 @@ export class CampusWallApi {
     return response.data.data?.added ?? false;
   }
 
-  static async reply(id: number, content: string): Promise<void> {
+  /**
+   * 发表留言。images 为已上传的图片地址（最多 9 张）。
+   * 后端只允许 wall / lost_found 两条板块的留言带图，
+   * 组队、求助、二手书的留言带图会被拒（400）。
+   */
+  static async reply(id: number, content: string, images: string[] = []): Promise<void> {
+    // images 以 JSON 字符串提交：后端 parseCampusWallImages 同时接受数组与字符串两种形式，
+    // 这里与发布帖子保持一致的写法（空数组传 "[]"，后端解析为空列表）。
     const response = await HttpRequest.postJson<ReplyResponse>(
       `https://lyzyy.love:8081/api/v1/campus-wall/posts/${id}/replies`,
-      { content }, await CampusWallApi.headers());
+      { content, images: JSON.stringify(images) },
+      await CampusWallApi.headers());
     const status = response.response.responseCode;
     const data = response.data;
     if (status < 200 || status >= 300 || !data || typeof data !== 'object' ||

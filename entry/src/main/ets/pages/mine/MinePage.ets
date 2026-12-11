@@ -32,6 +32,8 @@ import { AppVersion } from '../../utils/AppVersion';
 import { isUpdateNotice, UpdateNoticeItem } from '../../utils/UpdateNotice';
 
 const TAG = 'MinePage';
+/** 反馈表单直达地址：不带 /post 会先落到产品首页再跳两次。 */
+const FEEDBACK_URL = 'https://support.qq.com/embed/phone/776359';
 AppStorage.setOrCreate<number>('profileVersion', 0);
 interface UpdateResponse { data?: UpdateNoticeItem[]; }
 interface UpdateHeaders extends Record<string, string> { Accept: string; }
@@ -534,11 +536,13 @@ struct MinePage {
                     if (item.title === '关于APP') {
                       router.pushUrl({ url: 'pages/profile/AboutPage' });
                     } else if (item.title === '提交反馈') {
+                      // 直达移动端反馈表单：产品首页会先用 JS 跳到 /embed/phone/<id>，再由 SPA 跳一次，
+                      // 这里直接用最终的 /post 地址，省掉两次整页加载与跳转。
                       router.pushUrl({
                         url: 'pages/common/WebPage',
                         params: {
                           title: '提交反馈',
-                          url: 'https://support.qq.com/products/776359'
+                          url: FEEDBACK_URL
                         }
                       });
                     } else if (item.title === 'QQ用户群') {

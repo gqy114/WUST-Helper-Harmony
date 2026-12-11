@@ -67,3 +67,14 @@ test('双创学分自动票据遇到 retry captcha 等异常时回落页内统�
   assert.match(page, /Button\('页内认证'\)/, '错误态缺少页内认证按钮');
   assert.match(page, /ATRUST_PORTAL_URL/, '缺少 aTrust 门户兜底');
 });
+
+test('提交反馈直达移动端反馈表单，不再经过产品首页的两次跳转', async () => {
+  const mine = await src('pages/mine/MinePage.ets');
+  const direct = mine.match(/const FEEDBACK_URL = '([^']+)'/)?.[1];
+  assert.equal(direct, 'https://support.qq.com/embed/phone/776359',
+    '反馈入口应使用移动端 /embed/phone/<id> 直达反馈表单');
+  assert.doesNotMatch(mine, /url: 'https:\/\/support\.qq\.com\/products\//,
+    '不应再使用会先加载产品壳页再 JS 跳转的 /products 地址');
+  const entry = mine.slice(mine.indexOf("item.title === '提交反馈'"));
+  assert.match(entry.slice(0, 400), /url: FEEDBACK_URL/, '反馈入口没有使用直达地址');
+});

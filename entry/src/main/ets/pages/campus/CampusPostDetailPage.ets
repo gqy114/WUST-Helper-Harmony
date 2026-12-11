@@ -6,6 +6,8 @@ import { CampusRichText } from '../../components/CampusRichText';
 import { CommunityPostImage } from '../../components/CommunityPostImage';
 import { CommunityNavigationStore } from '../../store/CommunityNavigationStore';
 import { formatMentionText } from '../../utils/MentionText';
+import { CommunityImageService } from '../../utils/CommunityImageService';
+import { common } from '@kit.AbilityKit';
 
 interface MentionUser { studentId?: string; displayName?: string; realName?: string; nickname?: string; name?: string; id?: string | number; }
 
@@ -29,6 +31,8 @@ struct CampusPostDetailPage {
   @State private postId: number = 0;
   @State private post: CampusWallPost = {};
   @State private replyText: string = '';
+  @State private replyImages: string[] = [];
+  @State private uploadingReplyImages: boolean = false;
   @State private loading: boolean = true;
   @State private sending: boolean = false;
   @State private myAvatar: string = '';
@@ -244,6 +248,29 @@ struct CampusPostDetailPage {
     this.loading = false;
   }
 
+  /** 后端只允许校园墙和失物招领的留言带图，其它板块不显示图片按钮。 */
+  private canAttachReplyImage(): boolean {
+    const tag = (this.post.tag || '').toLowerCase();
+    return !(tag === 'team' || tag === 'help' || tag === 'book_trade');
+  }
+
+  private async chooseReplyImages(): Promise<void> {
+    if (this.sending) return;
+    if (this.replyImages.length >= 9) {
+      promptAction.showToast({ message: '最多选择 9 张图片', duration: 1200 });
+      return;
+    }
+    try {
+      this.replyImages = await CommunityImageService.select(this.replyImages, 9);
+    } catch {
+      promptAction.showToast({ message: '选择图片失败', duration: 1500 });
+    }
+  }
+
+  private removeReplyImage(uri: string): void {
+    this.replyImages = this.replyImages.filter((item: string) => item !== uri);
+  }
+
   private async submitReply(): Promise<void> {
     if (this.postId <= 0 || this.replyText.trim().length === 0) {
       promptAction.showToast({ message: '请输入回复内容', duration: 1200 });
@@ -252,10 +279,23 @@ struct CampusPostDetailPage {
     if (this.sending) return;
     this.sending = true;
     try {
-      await CampusWallApi.reply(this.postId, this.replyText.trim());
+      // 先上传图片再发留言；上传失败不能把留言发出去，否则用户以为带图成功。
+      let images: string[] = [];
+      if (this.replyImages.length > 0) {
+        this.uploadingReplyImages = true;
+        try {
+          images = await CommunityImageService.uploadAll(getContext(this) as common.Context,
+            this.replyImages, 'wall');
+        } finally {
+          this.uploadingReplyImages = false;
+        }
+      }
+      await CampusWallApi.reply(this.postId, this.replyText.trim(), images);
       CommunityNavigationStore.getInstance().markCampusPostUpdated(this.postId);
       this.replyText = '';
+      this.replyImages = [];
       await this.load();
+      promptAction.showToast({ message: '回复成功', duration: 1200 });
     } catch {
       promptAction.showToast({ message: '回复失败，请稍后重试', duration: 1500 });
     }
@@ -467,16 +507,42 @@ struct CampusPostDetailPage {
         }.width('100%')
       }.layoutWeight(1).width('100%').backgroundColor('#F5F6F8')
 
-      Row() {
-        Image(this.myAvatar || $r('app.media.ic_default_avatar'))
-          .width(42).height(42).borderRadius(21).objectFit(ImageFit.Cover).margin({ right: 10 })
-        TextInput({ placeholder: '说点什么吧...', text: this.replyText })
-          .layoutWeight(1).fontSize(17).backgroundColor('#F5F5F5').borderRadius(22)
-          .onChange((value: string) => { this.replyText = value; })
-        Button(this.sending ? '发送中' : '发送').fontSize(17).fontColor(Color.White)
-          .backgroundColor('#20C894').borderRadius(22).margin({ left: 8 }).onClick(() => this.submitReply())
-      }.width('92%').height(68).padding({ left: 10, right: 8, top: 8, bottom: 8 })
-        .backgroundColor(Color.White).borderRadius(34).margin({ top: 8, bottom: 16 })
+      Column() {
+        if (this.replyImages.length > 0) {
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(this.replyImages, (uri: string) => {
+              Stack({ alignContent: Alignment.TopEnd }) {
+                Image(uri).width(64).height(64).objectFit(ImageFit.Cover).borderRadius(10)
+                Text('×').fontSize(16).fontColor(Color.White).textAlign(TextAlign.Center)
+                  .width(24).height(24).backgroundColor('#99000000').borderRadius(12).margin(3)
+                  .onClick(() => this.removeReplyImage(uri))
+              }.width(64).height(64).margin({ right: 8, bottom: 8 })
+            }, (uri: string) => uri)
+          }.width('100%').padding({ left: 12, right: 12, top: 10 })
+        }
+        Row() {
+          Image(this.myAvatar || $r('app.media.ic_default_avatar'))
+            .width(42).height(42).borderRadius(21).objectFit(ImageFit.Cover).margin({ right: 10 })
+          if (this.canAttachReplyImage()) {
+            // 用 44x44 的可点区域包住 26x26 的图标，避免小图标难点中。
+            Row() {
+              Image($r('app.media.add')).width(26).height(26)
+                .fillColor(this.sending ? '#BBBBBB' : '#20C894')
+            }
+            .width(44).height(44).justifyContent(FlexAlign.Center).borderRadius(22)
+            .margin({ right: 4 })
+            .accessibilityText('添加图片')
+            .onClick(() => { if (!this.sending) this.chooseReplyImages(); })
+          }
+          TextInput({ placeholder: this.uploadingReplyImages ? '图片上传中…' : '说点什么吧...', text: this.replyText })
+            .layoutWeight(1).fontSize(17).backgroundColor('#F5F5F5').borderRadius(22)
+            .onChange((value: string) => { this.replyText = value; })
+          Button(this.sending ? (this.uploadingReplyImages ? '上传中' : '发送中') : '发送').fontSize(17).fontColor(Color.White)
+            .backgroundColor(this.sending ? '#A4DDBB' : '#20C894').borderRadius(22).margin({ left: 8 })
+            .onClick(() => this.submitReply())
+        }.width('100%').height(68).padding({ left: 10, right: 8, top: 8, bottom: 8 })
+      }.width('92%').padding({ bottom: 8 })
+        .backgroundColor(Color.White).borderRadius(24).margin({ top: 8, bottom: 16 })
         .shadow({ radius: 8, color: '#22000000', offsetY: 2 })
     }.width('100%').height('100%').backgroundColor('#F5F6F8')
     if (this.actionOpen) {
