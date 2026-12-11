@@ -40,7 +40,9 @@ class CampusNewsSource implements IDataSource {
   clear(): void {
     this.items = [];
     this.keys.clear();
-    this.listeners.forEach(listener => listener.onDataReloaded());
+    // LazyForEach 禁止混用 onDataReloaded 与 onDatasetChange，清空时必须统一走 RELOAD 操作。
+    const operation: DataReloadOperation = { type: DataOperationType.RELOAD };
+    this.listeners.forEach(listener => listener.onDatasetChange([operation]));
   }
 
   append(items: NewsArticle[]): void {
@@ -163,11 +165,11 @@ export struct CampusPage {
       this.errorText = '';
       this.receivedCount = 0;
       this.articleCount = 0;
-      this.newsSource.clear();
     } else {
       this.loadingMore = true;
     }
     try {
+      if (reset) this.newsSource.clear();
       const result = keyword
         ? await CampusNewsApi.search(keyword, this.page, PAGE_SIZE)
         : await CampusNewsApi.articles(this.page, PAGE_SIZE, this.collegeId, this.categoryUrl);
