@@ -17,6 +17,7 @@ import type { HomeNotice } from '../../net/HomeContentApi';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
 import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
+import { LoginHelpContent } from '../../components/LoginHelpContent';
 import { common } from '@kit.AbilityKit'
 import { router } from '@kit.ArkUI';
 
@@ -40,6 +41,7 @@ struct ErrorLoginDialog {
   title: string = '错误登录提醒';
   content: string = '';
   onClose?: () => void;
+  onHelp?: () => void;
 
   build() {
     Column() {
@@ -64,7 +66,8 @@ struct ErrorLoginDialog {
         Text('寻求帮助').fontSize(16).fontColor(C_CONFIRM).height(32).layoutWeight(1).textAlign(TextAlign.Center)
           .onClick(() => {
             this.onClose?.();
-            RouterUtil.push('pages/login/LoginHelpPage');
+            // 同页浮层：不再新建页面，点击到可见变化只差一次状态刷新。
+            this.onHelp?.();
           })
       }.width('100%').padding(10)
     }.width('85%').backgroundColor(Color.White).borderRadius(12)
@@ -156,6 +159,7 @@ struct LoginPage {
   private challengeValues: Record<string, string> = {};
   @State private loginNotices: HomeNotice[] = [];
   @State private noticeOpen: boolean = false;
+  @State private helpOpen: boolean = false;
   @State private noticeIndex: number = 0;
   private noticeRequest: number = 0;
   private noticeAutoAllowed: boolean = true;
@@ -225,6 +229,10 @@ struct LoginPage {
   }
 
   onBackPress(): boolean {
+    if (this.helpOpen) {
+      this.helpOpen = false;
+      return true;
+    }
     if (this.noticeOpen) {
       this.noticeOpen = false;
       return true;
@@ -955,6 +963,49 @@ private async fetchUserInfo(_sid: string): Promise<void> {
     }.width('100%').height('100%').zIndex(30)
   }
 
+  @Builder
+  private helpSheet() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#66000000')
+        .onClick(() => { this.helpOpen = false; })
+
+      Column() {
+        Row() {
+          Text('登录帮助')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#333333')
+            .layoutWeight(1)
+          Text('关闭')
+            .fontSize(15)
+            .fontColor('#1ec98d')
+            .padding({ left: 12, right: 4, top: 6, bottom: 6 })
+            .onClick(() => { this.helpOpen = false; })
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 16, right: 12 })
+        .backgroundColor(Color.White)
+
+        Divider().height(0.5).color('#EEEEEE').width('100%')
+
+        LoginHelpContent({ onLeave: () => { this.helpOpen = false; } })
+          .layoutWeight(1)
+          .width('100%')
+      }
+      .width('92%')
+      .height('78%')
+      .backgroundColor('#f5f5f5')
+      .borderRadius(16)
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   build() {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(Color.White)
@@ -1031,7 +1082,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
             Text('找回密码').fontSize(14).fontColor(C_THEME).margin({ right: 18 })
               .onClick(() => { RouterUtil.push('pages/login/PasswordRecoveryPage'); })
             Text('登录遇到问题？').fontSize(14).fontColor(C_LINK).margin({ right: 30 })
-              .onClick(() => { RouterUtil.push('pages/login/LoginHelpPage'); })
+              .onClick(() => { this.helpOpen = true; })
           }.width('100%').margin({ top: 13 })
 
           Row() {
@@ -1092,11 +1143,15 @@ private async fetchUserInfo(_sid: string): Promise<void> {
         ErrorLoginDialog({
           title: this.errorTitle,
           content: this.errorContent,
-          onClose: () => { this.isShowErrorDialog = false; }
+          onClose: () => { this.isShowErrorDialog = false; },
+          onHelp: () => { this.helpOpen = true; }
         })
       }
       if (this.noticeOpen && this.loginNotices.length > 0) {
         this.loginNoticeDialog()
+      }
+      if (this.helpOpen) {
+        this.helpSheet()
       }
     }.width('100%').height('100%')
   }
