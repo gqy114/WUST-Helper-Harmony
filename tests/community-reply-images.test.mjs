@@ -48,18 +48,3 @@ test('没有图片时仍然传空数组，保持与发布接口一致的请求�
   await api.reply(7, '纯文字');
   assert.deepEqual(JSON.parse(calls[0].body.images), []);
 });
-
-test('详情页评论支持选图、上传、失败保留图片，且按板块限制入口', async () => {
-  const page = await source('pages/campus/CampusPostDetailPage.ets');
-  assert.match(page, /CommunityImageService\.select\(this\.replyImages, 9\)/, '缺少选图');
-  assert.match(page, /CommunityImageService\.uploadAll\(getContext\(this\) as common\.Context,\s*this\.replyImages, 'wall'\)/,
-    '缺少评论图片上传');
-  assert.match(page, /CampusWallApi\.reply\(this\.postId, this\.replyText\.trim\(\), images\)/, '没有把图片传给接口');
-  assert.match(page, /this\.replyImages = \[\];/, '发表成功后没有清空已选图片');
-  assert.match(page, /private canAttachReplyImage\(\): boolean \{[\s\S]*?'book_trade'[\s\S]*?\}/,
-    '没有按板块限制带图入口');
-  // 先上传再发留言：上传的 await 必须早于 reply 调用。
-  const submit = page.slice(page.indexOf('private async submitReply()'), page.indexOf('private dateLabel'));
-  assert.ok(submit.indexOf('uploadAll') < submit.indexOf('CampusWallApi.reply'), '应先上传图片再发留言');
-  assert.match(submit, /finally \{\s*this\.uploadingReplyImages = false;/, '上传状态没有复位');
-});

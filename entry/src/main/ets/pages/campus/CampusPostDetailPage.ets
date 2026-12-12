@@ -30,8 +30,10 @@ const DETAIL_REACTIONS: ReactionOption[] = [
 struct CampusPostDetailPage {
   @State private postId: number = 0;
   @State private post: CampusWallPost = {};
+  @State private loadedPostId: number = 0;
   @State private replyText: string = '';
   @State private replyImages: string[] = [];
+  @State private pickingReplyImages: boolean = false;
   @State private uploadingReplyImages: boolean = false;
   @State private loading: boolean = true;
   @State private sending: boolean = false;
@@ -50,6 +52,7 @@ struct CampusPostDetailPage {
   @State private deleteDialogOpen: boolean = false;
   @State private deleting: boolean = false;
   @State private accepting: boolean = false;
+  private detailLoadSequence: number = 0;
 
   aboutToAppear(): void {
     const params = router.getParams() as DetailParams;
@@ -133,6 +136,7 @@ struct CampusPostDetailPage {
   }
 
   private replyToSelected(): void {
+    if (this.sending) return;
     // 消息里 @ 后面必须是学号，显示时再转成昵称；不能直接写昵称发给服务端。
     const target = this.actionReplyStudentId.length > 0 ? this.actionReplyStudentId : this.actionReplyName;
     this.replyText = `@${target} `;
@@ -239,67 +243,94 @@ struct CampusPostDetailPage {
   }
 
   private async load(): Promise<void> {
+    const postId = this.postId;
+    const sequence = ++this.detailLoadSequence;
+    this.loadedPostId = 0;
     this.loading = true;
     try {
-      this.post = await CampusWallApi.detail(this.postId);
+      const post = await CampusWallApi.detail(postId);
+      if (sequence !== this.detailLoadSequence || this.postId !== postId) return;
+      this.post = post;
+      this.loadedPostId = postId;
     } catch {
-      promptAction.showToast({ message: '详情加载失败', duration: 1500 });
+      if (sequence === this.detailLoadSequence && this.postId === postId) {
+        promptAction.showToast({ message: '详情加载失败', duration: 1500 });
+      }
+    } finally {
+      if (sequence === this.detailLoadSequence) this.loading = false;
     }
-    this.loading = false;
   }
 
   /** 后端只允许校园墙和失物招领的留言带图，其它板块不显示图片按钮。 */
   private canAttachReplyImage(): boolean {
     const tag = (this.post.tag || '').toLowerCase();
-    return !(tag === 'team' || tag === 'help' || tag === 'book_trade');
+    return !this.loading && this.postId > 0 && this.loadedPostId === this.postId &&
+      (tag === 'wall' || tag === 'lost_found');
   }
 
   private async chooseReplyImages(): Promise<void> {
-    if (this.sending) return;
+    if (this.sending || this.pickingReplyImages || !this.canAttachReplyImage()) return;
     if (this.replyImages.length >= 9) {
       promptAction.showToast({ message: '最多选择 9 张图片', duration: 1200 });
       return;
     }
+    const postId = this.postId;
+    this.pickingReplyImages = true;
     try {
-      this.replyImages = await CommunityImageService.select(this.replyImages, 9);
+      const images = await CommunityImageService.select(this.replyImages.slice(), 9);
+      if (this.postId === postId && !this.sending && this.canAttachReplyImage()) {
+        this.replyImages = images;
+      }
     } catch {
       promptAction.showToast({ message: '选择图片失败', duration: 1500 });
+    } finally {
+      this.pickingReplyImages = false;
     }
   }
 
   private removeReplyImage(uri: string): void {
+    if (this.sending || this.pickingReplyImages) return;
     this.replyImages = this.replyImages.filter((item: string) => item !== uri);
   }
 
   private async submitReply(): Promise<void> {
-    if (this.postId <= 0 || this.replyText.trim().length === 0) {
+    if (this.sending || this.pickingReplyImages) return;
+    const postId = this.postId;
+    const content = this.replyText.trim();
+    if (postId <= 0 || content.length === 0) {
       promptAction.showToast({ message: '请输入回复内容', duration: 1200 });
       return;
     }
-    if (this.sending) return;
+    if (this.replyImages.length > 0 && !this.canAttachReplyImage()) {
+      promptAction.showToast({ message: '当前无法发送图片，请移除图片后重试', duration: 1500 });
+      return;
+    }
+    const selectedImages = this.replyImages.slice();
     this.sending = true;
     try {
       // 先上传图片再发留言；上传失败不能把留言发出去，否则用户以为带图成功。
       let images: string[] = [];
-      if (this.replyImages.length > 0) {
+      if (selectedImages.length > 0) {
         this.uploadingReplyImages = true;
         try {
           images = await CommunityImageService.uploadAll(getContext(this) as common.Context,
-            this.replyImages, 'wall');
+            selectedImages, 'wall');
         } finally {
           this.uploadingReplyImages = false;
         }
       }
-      await CampusWallApi.reply(this.postId, this.replyText.trim(), images);
-      CommunityNavigationStore.getInstance().markCampusPostUpdated(this.postId);
+      await CampusWallApi.reply(postId, content, images);
+      CommunityNavigationStore.getInstance().markCampusPostUpdated(postId);
+      if (this.postId !== postId) return;
       this.replyText = '';
       this.replyImages = [];
       await this.load();
       promptAction.showToast({ message: '回复成功', duration: 1200 });
     } catch {
       promptAction.showToast({ message: '回复失败，请稍后重试', duration: 1500 });
+    } finally {
+      this.sending = false;
     }
-    this.sending = false;
   }
 
   private dateLabel(value: string | undefined): string {
@@ -527,18 +558,21 @@ struct CampusPostDetailPage {
             // 用 44x44 的可点区域包住 26x26 的图标，避免小图标难点中。
             Row() {
               Image($r('app.media.add')).width(26).height(26)
-                .fillColor(this.sending ? '#BBBBBB' : '#20C894')
+                .fillColor(this.sending || this.pickingReplyImages ? '#BBBBBB' : '#20C894')
             }
             .width(44).height(44).justifyContent(FlexAlign.Center).borderRadius(22)
             .margin({ right: 4 })
             .accessibilityText('添加图片')
-            .onClick(() => { if (!this.sending) this.chooseReplyImages(); })
+            .enabled(!this.sending && !this.pickingReplyImages)
+            .onClick(() => this.chooseReplyImages())
           }
           TextInput({ placeholder: this.uploadingReplyImages ? '图片上传中…' : '说点什么吧...', text: this.replyText })
             .layoutWeight(1).fontSize(17).backgroundColor('#F5F5F5').borderRadius(22)
-            .onChange((value: string) => { this.replyText = value; })
+            .enabled(!this.sending)
+            .onChange((value: string) => { if (!this.sending) this.replyText = value; })
           Button(this.sending ? (this.uploadingReplyImages ? '上传中' : '发送中') : '发送').fontSize(17).fontColor(Color.White)
             .backgroundColor(this.sending ? '#A4DDBB' : '#20C894').borderRadius(22).margin({ left: 8 })
+            .enabled(!this.sending && !this.pickingReplyImages)
             .onClick(() => this.submitReply())
         }.width('100%').height(68).padding({ left: 10, right: 8, top: 8, bottom: 8 })
       }.width('92%').padding({ bottom: 8 })

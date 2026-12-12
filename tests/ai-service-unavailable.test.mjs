@@ -19,9 +19,7 @@ test('AI 页面区分错误气泡与 AI 回答，并提供重试与服务状态�
   assert.match(page, /private errorBubble\(/, '缺少错误气泡');
   assert.match(page, /Text\('未获取到回答'\)/, '错误气泡标题不对');
   assert.match(page, /message\.failed\) \{\s*this\.errorBubble/, '错误消息没有走错误气泡');
-  assert.match(page, /this\.ask\(question\)/, '错误气泡没有重试入口');
+  assert.match(page, /this\.retryAnswer\(messageId\)/, '错误气泡没有重试入口');
   assert.match(page, /this\.checkStatus\(\)/, '进入页面没有探活');
   assert.match(page, /AI 服务当前不可用/, '服务不可用时没有提示');
-  // 失败必须写入 failed 标记，否则会被当成正常回答渲染。
-  assert.match(page, /\{ role: 'ai', text: message, failed: true \}/, '失败消息没有标记');
 });

@@ -3,10 +3,12 @@ import { HotFeatureTopBar } from '../../components/HotFeatureTopBar';
 import { AIApi, AIStatusData, AIUnavailableError } from '../../net/AIApi';
 
 interface AiChatMessage {
+  id: number;
   role: string;
   text: string;
   /** 服务不可用时的错误气泡：不显示「AI生成」，改为可重试。 */
   failed?: boolean;
+  question?: string;
 }
 
 interface AiSuggestion {
@@ -30,7 +32,7 @@ struct AIAssistantPage {
   @State private loading: boolean = false;
   /** 探活结果：false 时在空态/顶部提示服务不可用，避免用户白问一次。 */
   @State private serviceAvailable: boolean = true;
-  @State private retryQuestion: string = '';
+  private nextMessageId: number = 0;
   private listScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
@@ -79,7 +81,7 @@ struct AIAssistantPage {
   }
 
   @Builder
-  private errorBubble(text: string, question: string) {
+  private errorBubble(text: string, messageId: number) {
     Column() {
       Row() {
         Text('未获取到回答')
@@ -96,7 +98,7 @@ struct AIAssistantPage {
           .fontSize(15).fontWeight(FontWeight.Medium).fontColor(Color.White)
           .backgroundColor('#1EC98D').borderRadius(10)
           .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-          .onClick(() => { if (!this.loading) this.ask(question); })
+          .onClick(() => this.retryAnswer(messageId))
       }.width('100%').margin({ top: 12 }).justifyContent(FlexAlign.End)
     }
     .width('100%').padding(16).backgroundColor(Color.White).borderRadius(16)
@@ -159,12 +161,12 @@ struct AIAssistantPage {
             if (message.role === 'user') {
               this.userBubble(message.text)
             } else if (message.failed) {
-              this.errorBubble(message.text, this.retryQuestion)
+              this.errorBubble(message.text, message.id)
             } else {
               this.aiBubble(message.text)
             }
           }
-        }, (message: AiChatMessage, index: number) => `${index}-${message.role}-${message.text}`)
+        }, (message: AiChatMessage) => `${message.id}-${message.failed === true}-${message.text}`)
 
         if (this.loading) {
           ListItem() {
@@ -191,28 +193,44 @@ struct AIAssistantPage {
     }.width('100%').height('100%').backgroundColor('#F5F6F8');
   }
 
-  /** retry 传入上一次的问题用于「重试」，不重复插入用户气泡。 */
-  private async ask(retry: string = ''): Promise<void> {
-    const q = retry.length > 0 ? retry : this.question.trim();
-    if (!q || this.loading) return;
-    if (retry.length === 0) this.messages = this.messages.concat([{ role: 'user', text: q }]);
+  private async ask(): Promise<void> {
+    const question = this.question.trim();
+    if (!question || this.loading) return;
+    const message: AiChatMessage = { id: ++this.nextMessageId, role: 'user', text: question };
+    this.messages = this.messages.concat([message]);
     this.question = '';
-    this.retryQuestion = q;
+    await this.requestAnswer(question, ++this.nextMessageId, false);
+  }
+
+  private async retryAnswer(id: number): Promise<void> {
+    if (this.loading) return;
+    const message = this.messages.find((item: AiChatMessage) => item.id === id && item.failed === true);
+    const question = message?.question;
+    if (question) await this.requestAnswer(question, id, true);
+  }
+
+  private async requestAnswer(question: string, id: number, replace: boolean): Promise<void> {
     this.loading = true;
-    this.scrollToBottom();
     try {
-      const answer = await AIApi.chat(q);
-      this.messages = this.messages.concat([{ role: 'ai', text: answer }]);
-      this.serviceAvailable = true;
-    } catch (error) {
-      const message = error instanceof AIUnavailableError
-        ? error.message : '网络异常，未能连接 AI 服务';
-      // 服务端返回的「连不上模型 / 排队超时」不再伪装成 AI 回答，改为错误气泡并可重试。
-      this.messages = this.messages.concat([{ role: 'ai', text: message, failed: true }]);
-      this.serviceAvailable = false;
-      promptAction.showToast({ message, duration: 2000 });
+      if (!replace) this.scrollToBottom();
+      let result: AiChatMessage;
+      try {
+        const answer = await AIApi.chat(question);
+        result = { id, role: 'ai', text: answer };
+        this.serviceAvailable = true;
+      } catch (error) {
+        const message = error instanceof AIUnavailableError
+          ? error.message : '网络异常，未能连接 AI 服务';
+        result = { id, role: 'ai', text: message, failed: true, question };
+        this.serviceAvailable = false;
+      }
+      this.messages = replace
+        ? this.messages.map((item: AiChatMessage) => item.id === id ? result : item)
+        : this.messages.concat([result]);
+      if (result.failed) promptAction.showToast({ message: result.text, duration: 2000 });
+    } finally {
+      this.loading = false;
+      if (!replace) this.scrollToBottom();
     }
-    this.loading = false;
-    this.scrollToBottom();
   }
 }
