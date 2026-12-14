@@ -119,8 +119,8 @@ struct LaundryPage {
             }.width('100%').padding(12).borderRadius(12)
               .backgroundColor($r('sys.color.ohos_id_color_background'))
           }, (item: Washer) => item.shopId + ':' + item.machineName + ':' + this.state(item))
-        }.width('100%').padding(16)
-      }.layoutWeight(1).width('100%')
+        }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+      }.layoutWeight(1).width('100%').align(Alignment.TopStart)
     }.width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_sub_background'))
   }
 }
