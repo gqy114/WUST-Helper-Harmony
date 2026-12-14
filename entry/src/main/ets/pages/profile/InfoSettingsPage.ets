@@ -17,6 +17,8 @@ interface InfoSettingsParams {
 
 AppStorage.setOrCreate<number>('profileVersion', 0);
 
+const SETTINGS_ROW_FONT_SIZE: number = 16;
+
 @Entry
 @Component
 struct InfoSettingsPage {
@@ -359,9 +361,9 @@ struct InfoSettingsPage {
   @Builder
   private nicknameRow(): void {
     Row() {
-      Text('昵称').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#333333');
+      Text('昵称').fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333');
       Blank().layoutWeight(1);
-      Text(this.nickname).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#333333')
+      Text(this.nickname).fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333')
         .textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '60%' });
       Text('›').fontSize(28).fontColor('#999999').margin({ left: 10 });
@@ -376,17 +378,17 @@ struct InfoSettingsPage {
 
   @Builder
   private majorRow(): void {
-    Row() { Text('专业').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#333333'); Blank().layoutWeight(1); Text(this.major).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '68%' }); }.width('100%').height(84).padding({ left: 32, right: 24 }); this.divider();
+    Row() { Text('专业').fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333'); Blank().layoutWeight(1); Text(this.major).fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '68%' }); }.width('100%').height(84).padding({ left: 32, right: 24 }); this.divider();
   }
 
   @Builder
   private classesRow(): void {
-    Row() { Text('班级').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#333333'); Blank().layoutWeight(1); Text(this.classes).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '68%' }); }.width('100%').height(84).padding({ left: 32, right: 24 }); this.divider();
+    Row() { Text('班级').fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333'); Blank().layoutWeight(1); Text(this.classes).fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '68%' }); }.width('100%').height(84).padding({ left: 32, right: 24 }); this.divider();
   }
 
   @Builder
   private collegeRow(): void {
-    Row() { Text('院系').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#333333'); Blank().layoutWeight(1); Text(this.college).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '68%' }); }.width('100%').height(84).padding({ left: 32, right: 24 }); this.divider();
+    Row() { Text('院系').fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333'); Blank().layoutWeight(1); Text(this.college).fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '68%' }); }.width('100%').height(84).padding({ left: 32, right: 24 }); this.divider();
   }
 
   @Builder
@@ -419,7 +421,7 @@ struct InfoSettingsPage {
           Divider().strokeWidth(10).color('#f7f7f7');
 
           Row() {
-        Text('头像').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#333333');
+        Text('头像').fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333');
         Blank().layoutWeight(1);
         Image(this.avatarUrl || $r('app.media.ic_default_avatar')).width(72).height(72).borderRadius(36)
           .objectFit(ImageFit.Cover).margin({ left: 18 });
@@ -432,7 +434,7 @@ struct InfoSettingsPage {
           this.collegeRow();
 
           Row() {
-        Text('课表二维码').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#333333');
+        Text('课表二维码').fontSize(SETTINGS_ROW_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor('#333333');
         Blank().layoutWeight(1);
         Image($r('app.media.qrcode_scanner')).width(32).height(32)
           .objectFit(ImageFit.Contain).margin({ left: 18 });
