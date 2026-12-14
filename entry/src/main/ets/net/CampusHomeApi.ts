@@ -23,6 +23,15 @@ export interface ClubResults { clubs: Club[]; }
 export interface ClubDetails { club: Club; }
 export interface LaundryShop { id: string; name: string; }
 export interface Washer { shopId: string; shopName: string; machineName: string; }
+export interface LaundryMachine { id: string; name: string; status: number; statusText: string; }
+export interface LaundryBuilding {
+  shopId: string;
+  shopName: string;
+  building: string;
+  totalCount: number;
+  availableCount: number;
+  machines: LaundryMachine[];
+}
 export interface EvaluationBatch { query: string; name: string; term: string; start: string; end: string; }
 export interface EvaluationCourse { query: string; name: string; teacher: string; evaluated?: boolean; submitted?: boolean; }
 export interface EvaluationOption { id: string; label: string; selected?: boolean; score?: number; }
@@ -100,6 +109,11 @@ export class CampusHomeApi {
   static shops(): Promise<LaundryShop[]> { return CampusHomeApi.laundry<LaundryShop[]>('shops'); }
   static machines(shopId: string): Promise<string[]> {
     return CampusHomeApi.laundry<string[]>('machines?shopId=' + encodeURIComponent(shopId));
+  }
+
+  static buildings(shopId: string, names: string[] = []): Promise<LaundryBuilding[]> {
+    const buildings = names.map((name: string) => '&building=' + encodeURIComponent(name)).join('');
+    return CampusHomeApi.laundry<LaundryBuilding[]>('buildings?shopId=' + encodeURIComponent(shopId) + buildings);
   }
 
   static async evaluation<T>(path: string, body?: EvalRequest): Promise<T> {
