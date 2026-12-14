@@ -33,12 +33,14 @@ const STATUS_DONE: number = 2;
 
 const KIND_ALL: number = 0;
 
-const COLOR_PRIMARY: string = '#20C894';
+const COLOR_PRIMARY: Resource = $r('app.color.homework_primary');
+const COLOR_SURFACE: Resource = $r('app.color.homework_surface');
+const COLOR_INPUT: Resource = $r('app.color.homework_input');
 const COLOR_WARN: string = '#F08519';
-const COLOR_TEXT: string = '#252525';
-const COLOR_TEXT_SECONDARY: string = '#5F6267';
-const COLOR_TEXT_TERTIARY: string = '#9AA0A6';
-const COLOR_DIVIDER: string = '#E8EAED';
+const COLOR_TEXT: Resource = $r('app.color.homework_text');
+const COLOR_TEXT_SECONDARY: Resource = $r('app.color.homework_secondary');
+const COLOR_TEXT_TERTIARY: Resource = $r('app.color.homework_tertiary');
+const COLOR_DIVIDER: Resource = $r('app.color.homework_divider');
 
 class HomeworkRow {
   type: number = ROW_TASK;
@@ -46,7 +48,7 @@ class HomeworkRow {
   key: string = '';
   label: string = '';
   subLabel: string = '';
-  accent: string = COLOR_PRIMARY;
+  accent: string | Resource = COLOR_PRIMARY;
   task: TaskItem | null = null;
   courseKey: string = '';
   courseName: string = '';
@@ -73,17 +75,18 @@ class CourseGroup {
 struct HomeworkChip {
   @Prop label: string = '';
   @Prop selected: boolean = false;
+  @Prop viewToggle: boolean = false;
   onTapCallback: () => void = () => {
   };
 
   build() {
     Text(this.label)
-      .fontSize(15)
-      .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Normal)
-      .fontColor(this.selected ? '#20C894' : '#5F6267')
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-      .backgroundColor(this.selected ? '#E6F9F2' : '#F2F3F5')
-      .borderRadius(10)
+      .fontSize(12).height(30).textAlign(TextAlign.Center)
+      .fontWeight(this.selected || this.viewToggle ? FontWeight.Bold : FontWeight.Normal)
+      .fontColor(this.selected || this.viewToggle ? $r('app.color.homework_accent_text') : COLOR_TEXT_SECONDARY)
+      .padding({ left: 11, right: 11 })
+      .backgroundColor(this.selected ? $r('app.color.homework_selected') : COLOR_INPUT)
+      .borderRadius(16).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .onClick(() => this.onTapCallback())
   }
 }
@@ -346,7 +349,7 @@ struct HomeworkPage {
     }
   }
 
-  private sectionRow(label: string, count: string, accent: string): HomeworkRow {
+  private sectionRow(label: string, count: string, accent: string | Resource): HomeworkRow {
     const row = new HomeworkRow();
     row.type = ROW_SECTION;
     row.key = `sec-${label}-${count}`;
@@ -566,23 +569,23 @@ struct HomeworkPage {
   @Builder
   private headerBar() {
     Row() {
-      Image($r('app.media.ic_arrow_left')).width(26).height(26).objectFit(ImageFit.Contain)
-        .fillColor(Color.White).onClick(() => router.back())
-      Text('作业安排').fontSize(27).fontWeight(FontWeight.Bold).fontColor(Color.White).margin({ left: 18 })
-      Blank()
+      Row() {
+        Image($r('app.media.ic_arrow_left')).width(24).height(24).objectFit(ImageFit.Contain).fillColor(Color.White)
+      }.width(48).height('100%').justifyContent(FlexAlign.Center).margin({ left: 4 })
+      .accessibilityText('返回').onClick(() => router.back())
+      Text('作业安排').fontSize(18).fontWeight(FontWeight.Bold).fontColor(Color.White)
+        .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.syncing) {
         Row() {
-          LoadingProgress().width(22).height(22).color(Color.White)
-          Text('同步中...').fontSize(16).fontColor(Color.White).margin({ left: 6 })
-        }
+          LoadingProgress().width(16).height(16).color(Color.White)
+          Text('同步中…').fontSize(14).fontColor(Color.White).margin({ left: 6 })
+        }.padding({ left: 12, right: 16 })
       } else {
-        Text('同步刷新').fontSize(17).fontWeight(FontWeight.Medium).fontColor(Color.White)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .borderRadius(14)
-          .backgroundColor('#33FFFFFF')
+        Text('同步刷新').fontSize(14).fontColor(Color.White).height('100%').textAlign(TextAlign.Center)
+          .constraintSize({ minWidth: 76 }).padding({ left: 12, right: 16 })
           .onClick(() => this.quickSync())
       }
-    }.width('100%').height(88).padding({ left: 22, right: 18 }).backgroundColor(COLOR_PRIMARY)
+    }.width('100%').height(56).backgroundColor($r('app.color.homework_toolbar'))
   }
 
   private onPlatformTap(spec: PlatformSpec): void {
@@ -610,42 +613,50 @@ struct HomeworkPage {
   private searchBlock() {
     Column() {
       Row() {
-        Image($r('app.media.search')).width(19).height(19).objectFit(ImageFit.Contain)
+        Image($r('app.media.search')).width(18).height(18).objectFit(ImageFit.Contain)
           .fillColor(COLOR_TEXT_TERTIARY)
         TextInput({ text: this.searchQuery, placeholder: '搜索课程、作业、考试或教师' })
-          .layoutWeight(1).height(38).fontSize(15).placeholderFont({ size: 15 })
-          .backgroundColor(Color.Transparent).padding({ left: 6, right: 6 })
+          .layoutWeight(1).height('100%').fontSize(13).placeholderFont({ size: 13 })
+          .fontColor(COLOR_TEXT).placeholderColor(COLOR_TEXT_TERTIARY)
+          .backgroundColor(Color.Transparent).padding({ left: 8, right: 4 })
           .onChange((value: string) => {
             this.searchQuery = value;
             this.rebuildRows();
           })
         if (this.searchQuery.length > 0) {
-          Text('✕').fontSize(16).fontColor(COLOR_TEXT_TERTIARY).padding(6)
+          Text('✕').fontSize(16).fontColor(COLOR_TEXT_TERTIARY).width(28).height(28)
+            .textAlign(TextAlign.Center).accessibilityText('清除搜索')
             .onClick(() => {
               this.searchQuery = '';
               this.rebuildRows();
             })
         }
       }
-      .width('100%').height(42).padding({ left: 12, right: 8 })
-      .backgroundColor('#F2F3F5').borderRadius(21).alignItems(VerticalAlign.Center)
+      .width('100%').height(40).padding({ left: 12, right: 8 })
+      .backgroundColor(COLOR_INPUT).borderRadius(12).border({ width: 1, color: COLOR_DIVIDER })
 
-      Row() {
-        HomeworkChip({ label: '全部', selected: this.kindFilter === KIND_ALL, onTapCallback: () => this.selectKind(KIND_ALL) })
-        Row().width(8)
-        HomeworkChip({ label: '作业', selected: this.kindFilter === 1, onTapCallback: () => this.selectKind(1) })
-        Row().width(8)
-        HomeworkChip({ label: '考试', selected: this.kindFilter === 2, onTapCallback: () => this.selectKind(2) })
+      Row({ space: 6 }) {
+        HomeworkChip({ label: `全部 ${this.kindCount(KIND_ALL)}`, selected: this.kindFilter === KIND_ALL,
+          onTapCallback: () => this.selectKind(KIND_ALL) })
+        HomeworkChip({ label: `作业 ${this.kindCount(1)}`, selected: this.kindFilter === 1,
+          onTapCallback: () => this.selectKind(1) })
+        HomeworkChip({ label: `考试 ${this.kindCount(2)}`, selected: this.kindFilter === 2,
+          onTapCallback: () => this.selectKind(2) })
         Blank()
         HomeworkChip({
-          label: this.byCourse ? '按课程' : '按待办',
-          selected: false,
+          label: this.byCourse ? '按课程分组' : '按待办排序',
+          viewToggle: true,
           onTapCallback: () => this.toggleViewMode()
         })
-      }.width('100%').margin({ top: 10 }).alignItems(VerticalAlign.Center)
+      }.width('100%').margin({ top: 8 }).alignItems(VerticalAlign.Center)
     }
-    .width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
-    .backgroundColor(Color.White)
+    .width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .backgroundColor(COLOR_SURFACE)
+  }
+
+  private kindCount(kind: number): number {
+    return this.snapshot.items.filter((item: TaskItem) =>
+      this.matchesStatus(item) && (kind === KIND_ALL || isExamTask(item) === (kind === 2))).length;
   }
 
   @Builder
@@ -654,28 +665,28 @@ struct HomeworkPage {
       Row() {
         Row().width(6).height(6).borderRadius(3)
           .backgroundColor(this.pendingTotal() > 0 ? COLOR_WARN : COLOR_TEXT_TERTIARY)
-        Text('待完成').fontSize(13).fontColor(this.statusFilter === STATUS_PENDING ? COLOR_WARN : COLOR_TEXT_SECONDARY)
+        Text('待完成').fontSize(12).fontColor(this.statusFilter === STATUS_PENDING ? COLOR_WARN : COLOR_TEXT_SECONDARY)
           .layoutWeight(1).margin({ left: 5 }).maxLines(1)
-        Text(`${this.pendingTotal()}`).fontSize(15).fontWeight(FontWeight.Bold)
+        Text(`${this.pendingTotal()}`).fontSize(13).fontWeight(FontWeight.Bold)
           .fontColor(this.pendingTotal() > 0 ? COLOR_WARN : COLOR_TEXT_TERTIARY)
       }
-      .width('100%').padding({ top: 8, bottom: 8, left: 10, right: 10 })
+      .width('100%').padding({ top: 2, bottom: 2, left: 5, right: 5 })
       .backgroundColor(this.statusFilter === STATUS_PENDING ? '#FDF0E3' : Color.Transparent)
       .borderRadius(7)
       .onClick(() => this.selectStatus(STATUS_PENDING))
 
       Row() {
         Row().width(6).height(6).borderRadius(3).backgroundColor(COLOR_PRIMARY)
-        Text('已完成').fontSize(13).fontColor(this.statusFilter === STATUS_DONE ? COLOR_PRIMARY : COLOR_TEXT_SECONDARY)
+        Text('已完成').fontSize(12).fontColor(this.statusFilter === STATUS_DONE ? COLOR_PRIMARY : COLOR_TEXT_SECONDARY)
           .layoutWeight(1).margin({ left: 5 }).maxLines(1)
-        Text(`${this.doneTotal()}`).fontSize(15).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT)
+        Text(`${this.doneTotal()}`).fontSize(13).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT)
       }
-      .width('100%').padding({ top: 8, bottom: 8, left: 10, right: 10 })
-      .backgroundColor(this.statusFilter === STATUS_DONE ? '#E6F9F2' : Color.Transparent)
+      .width('100%').padding({ top: 2, bottom: 2, left: 5, right: 5 }).margin({ top: 2 })
+      .backgroundColor(this.statusFilter === STATUS_DONE ? $r('app.color.homework_selected') : Color.Transparent)
       .borderRadius(7)
       .onClick(() => this.selectStatus(STATUS_DONE))
     }
-    .width(120).padding(8).backgroundColor(Color.White).borderRadius(12)
+    .width(116).padding({ left: 7, right: 7, top: 5, bottom: 5 }).backgroundColor(COLOR_SURFACE).borderRadius(12)
     .border({ width: 1, color: this.statusFilter === STATUS_ALL ? COLOR_DIVIDER : COLOR_PRIMARY })
     .onClick(() => {
       this.statusFilter = STATUS_ALL;
@@ -705,70 +716,74 @@ struct HomeworkPage {
           Row() {
             Column() {
               Row() {
-                Image(spec.icon).width(28).height(28).objectFit(ImageFit.Contain)
+                Image(spec.icon).width(32).height(32).objectFit(ImageFit.Contain)
                 Column() {
-                  Text(spec.name).fontSize(14).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT).maxLines(1)
-                  Text(this.platformStatusText(spec)).fontSize(12).fontColor(spec.textColor).maxLines(1)
+                  Text(spec.name).fontSize(13).fontWeight(FontWeight.Bold)
+                    .fontColor(this.isPlatformConnected(spec.id) ? spec.textColor : COLOR_TEXT).maxLines(1)
+                  Text(this.platformStatusText(spec)).fontSize(11)
+                    .fontColor(this.isPlatformConnected(spec.id) ? spec.textColor : COLOR_TEXT_SECONDARY)
+                    .maxLines(1).margin({ top: 2 })
                 }.alignItems(HorizontalAlign.Start).margin({ left: 8 })
-              }.width('100%').alignItems(VerticalAlign.Center)
+              }.alignItems(VerticalAlign.Center)
             }
-            .width(132).padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .backgroundColor(this.isPlatformConnected(spec.id) ? spec.softColor : Color.White)
+            .padding({ left: 10, right: 12, top: 8, bottom: 8 })
+            .backgroundColor(this.isPlatformConnected(spec.id) ? spec.softColor : COLOR_SURFACE)
             .borderRadius(12)
             .border({ width: 1, color: this.isPlatformConnected(spec.id) ? spec.primaryColor : COLOR_DIVIDER })
             .opacity(spec.supported ? 1 : 0.88)
             .onClick(() => this.onPlatformTap(spec))
-          }.margin({ right: 10 })
+          }.margin({ right: 8 })
         }, (spec: PlatformSpec) => spec.id)
-      }.padding({ left: 16, right: 8 })
+      }.padding({ left: 12, right: 12 })
     }
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ top: 10, bottom: 8 })
+    .padding({ top: 10, bottom: 6 })
   }
 
   @Builder
   private sectionView(row: HomeworkRow) {
     Row() {
-      Row().width(5).height(18).borderRadius(3).backgroundColor(row.accent)
-      Text(row.label).fontSize(19).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT).margin({ left: 8 })
-      Text(row.subLabel).fontSize(14).fontColor(COLOR_TEXT_TERTIARY).margin({ left: 8 })
-    }.width('100%').padding({ left: 0, right: 0, top: 12, bottom: 6 }).alignItems(VerticalAlign.Center)
+      Row().width(3.5).height(14).borderRadius(2).backgroundColor(row.accent)
+      Text(row.label).fontSize(13).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT).margin({ left: 8 }).layoutWeight(1)
+      Text(row.subLabel).fontSize(12).fontColor(COLOR_TEXT_TERTIARY).margin({ left: 8 })
+    }.width('100%').padding({ left: 4, right: 4, top: 14, bottom: 4 }).alignItems(VerticalAlign.Center)
   }
 
   @Builder
   private taskView(task: TaskItem) {
     Row() {
       Column() {
-        Text(task.title).fontSize(16).fontWeight(FontWeight.Bold)
+        Text(task.title).fontSize(15).fontWeight(FontWeight.Bold)
           .fontColor(task.completed ? COLOR_TEXT_TERTIARY : COLOR_TEXT)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         Row() {
           Image(this.platformIcon(task.platformId)).width(15).height(15).objectFit(ImageFit.Contain)
           Text(isExamTask(task) ? '考试' : '作业').fontSize(11).fontWeight(FontWeight.Bold)
-            .fontColor(isExamTask(task) ? '#B80810' : '#5F6267')
-            .backgroundColor(isExamTask(task) ? '#FDECEC' : '#F2F3F5')
+            .fontColor(isExamTask(task) ? '#B80810' : COLOR_TEXT_SECONDARY)
+            .backgroundColor(isExamTask(task) ? '#FDECEC' : COLOR_INPUT)
             .borderRadius(5).padding({ left: 5, right: 5, top: 1, bottom: 1 }).margin({ left: 6 })
           Text(`${task.courseName}${task.teacher ? ` · ${task.teacher}` : ''}`)
-            .fontSize(13).fontColor(COLOR_TEXT_TERTIARY).layoutWeight(1)
+            .fontSize(12).fontColor(COLOR_TEXT_TERTIARY).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ left: 6 })
-        }.width('100%').margin({ top: 7 }).alignItems(VerticalAlign.Center)
-        Row() {
-          Text(this.remainingText(task)).fontSize(13)
+        }.width('100%').margin({ top: 6 }).alignItems(VerticalAlign.Center)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start).margin({ right: 10 })
+      Column({ space: 4 }) {
+          Text(this.remainingText(task)).fontSize(12)
             .fontColor(task.completed ? COLOR_TEXT_TERTIARY : (isTaskOverdue(task, this.nowMs) ? '#E5484D' : COLOR_WARN))
-            .maxLines(1)
-          Blank()
-          Text(task.statusText || '未知').fontSize(12).fontWeight(FontWeight.Medium)
-            .fontColor(task.completed ? COLOR_PRIMARY : (isTaskOverdue(task, this.nowMs) ? '#E5484D' : COLOR_TEXT_SECONDARY))
-            .backgroundColor(task.completed ? '#E6F9F2' : (isTaskOverdue(task, this.nowMs) ? '#FDECEC' : '#F2F3F5'))
-            .borderRadius(7).padding({ left: 7, right: 7, top: 2, bottom: 2 })
-        }.width('100%').margin({ top: 8 }).alignItems(VerticalAlign.Center)
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(task.statusText || '未知').fontSize(11).fontWeight(FontWeight.Medium)
+            .fontColor(task.completed ? $r('app.color.homework_accent_text') :
+              (isTaskOverdue(task, this.nowMs) ? '#B80810' : COLOR_TEXT_SECONDARY))
+            .backgroundColor(task.completed ? $r('app.color.homework_selected') :
+              (isTaskOverdue(task, this.nowMs) ? '#FDECEC' : COLOR_INPUT))
+            .borderRadius(12).padding({ left: 8, right: 8, top: 3, bottom: 3 })
+      }.constraintSize({ maxWidth: '42%' }).alignItems(HorizontalAlign.End)
     }
     .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .backgroundColor(Color.White).borderRadius(12).margin({ top: 5, bottom: 5 })
-    .shadow({ radius: 4, color: '#12000000', offsetX: 0, offsetY: 2 })
+    .backgroundColor(COLOR_SURFACE).borderRadius(12).margin({ top: 5, bottom: 3 })
+    .border({ width: 1, color: COLOR_DIVIDER })
     .onClick(() => this.openDetail(task))
   }
 
@@ -780,9 +795,9 @@ struct HomeworkPage {
   @Builder
   private courseHeaderView(row: HomeworkRow) {
     Row() {
-      Image(this.platformIcon(row.platformId)).width(20).height(20).objectFit(ImageFit.Contain)
+      Image(this.platformIcon(row.platformId)).width(28).height(28).objectFit(ImageFit.Contain)
       Column() {
-        Text(row.courseName).fontSize(16).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT)
+        Text(row.courseName).fontSize(15).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(`${row.courseTeacher ? `${row.courseTeacher} · ` : ''}${row.totalCount} 项${row.courseArchived ? ' · 已结束' : ''}`)
           .fontSize(12).fontColor(COLOR_TEXT_TERTIARY).maxLines(1)
@@ -791,10 +806,13 @@ struct HomeworkPage {
         Text(`待办 ${row.pendingCount}`).fontSize(12).fontWeight(FontWeight.Bold).fontColor(COLOR_WARN)
           .backgroundColor('#FDF0E3').borderRadius(8).padding({ left: 7, right: 7, top: 2, bottom: 2 })
       }
-      Text(row.expanded ? '收起' : '展开').fontSize(13).fontColor(COLOR_TEXT_TERTIARY).margin({ left: 8 })
+      Image($r('app.media.ic_arrow_left')).width(20).height(20).fillColor(COLOR_TEXT_TERTIARY)
+        .rotate({ angle: row.expanded ? 90 : 270 }).margin({ left: 6 })
+        .accessibilityText(row.expanded ? '收起课程' : '展开课程')
     }
-    .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .backgroundColor(Color.White).borderRadius(12).margin({ top: 5, bottom: 5 })
+    .width('100%').padding(12)
+    .backgroundColor(COLOR_SURFACE).borderRadius(12).margin({ top: 8, bottom: 2 })
+    .border({ width: 1, color: COLOR_DIVIDER })
     .onClick(() => this.toggleCourse(row.courseKey))
   }
 
@@ -825,23 +843,23 @@ struct HomeworkPage {
   @Builder
   private emptyState() {
     Column() {
-      Image($r('app.media.ic_platform_chaoxing')).width(56).height(56).objectFit(ImageFit.Contain)
+      Image($r('app.media.ic_platform_chaoxing')).width(52).height(52).objectFit(ImageFit.Contain)
       Text(hasSnapshotContent(this.snapshot) ? '当前筛选条件下暂无内容' : '还没有课程作业')
-        .fontSize(19).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT).margin({ top: 14 })
+        .fontSize(16).fontWeight(FontWeight.Bold).fontColor(COLOR_TEXT).margin({ top: 12 })
       Text(hasSnapshotContent(this.snapshot)
         ? '试试点击上方卡片切换筛选状态，或清空搜索关键词。'
         : '选择支持的学习平台登录后，会自动获取全部课程作业与考试，并保存记录以便下次打开直接查看。')
-        .fontSize(15).fontColor(COLOR_TEXT_SECONDARY).textAlign(TextAlign.Center)
-        .margin({ top: 8 }).padding({ left: 12, right: 12 })
+        .fontSize(13).fontColor(COLOR_TEXT_SECONDARY).textAlign(TextAlign.Center)
+        .margin({ top: 6 })
       if (!hasSnapshotContent(this.snapshot)) {
-        Text('登录学习平台').fontSize(16).fontWeight(FontWeight.Bold).fontColor(Color.White)
-          .padding({ left: 26, right: 26, top: 11, bottom: 11 })
-          .backgroundColor(COLOR_PRIMARY).borderRadius(21).margin({ top: 20 })
+        Text('登录学习平台').fontSize(14).fontWeight(FontWeight.Bold).fontColor(Color.White)
+          .height(40).textAlign(TextAlign.Center).padding({ left: 22, right: 22 })
+          .backgroundColor($r('app.color.homework_toolbar')).borderRadius(20).margin({ top: 16 })
           .onClick(() => { this.chooserVisible = true; })
       }
     }
-    .width('100%').padding({ left: 24, right: 24, top: 30, bottom: 30 })
-    .backgroundColor(Color.White).borderRadius(16).margin({ top: 40 })
+    .width('100%').padding(24)
+    .backgroundColor(COLOR_SURFACE).borderRadius(12).border({ width: 1, color: COLOR_DIVIDER })
   }
 
   @Builder
@@ -853,7 +871,7 @@ struct HomeworkPage {
           .margin({ top: 14 }).textAlign(TextAlign.Center).maxLines(2)
       }
       .padding({ left: 26, right: 26, top: 24, bottom: 24 })
-      .backgroundColor(Color.White).borderRadius(16).width(260)
+      .backgroundColor(COLOR_SURFACE).borderRadius(16).width(260)
     }
     .width('100%').height('100%').backgroundColor('#66000000')
     .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -891,7 +909,7 @@ struct HomeworkPage {
         }.width('100%').margin({ top: 18 })
       }
       .width('86%').padding({ left: 22, right: 22, top: 22, bottom: 8 })
-      .backgroundColor(Color.White).borderRadius(18)
+      .backgroundColor(COLOR_SURFACE).borderRadius(18)
     }
     .width('100%').height('100%').backgroundColor('#66000000')
     .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -942,7 +960,7 @@ struct HomeworkPage {
           .onClick(() => { this.menuVisible = false; })
       }
       .width('84%').padding({ left: 20, right: 20, top: 20, bottom: 6 })
-      .backgroundColor(Color.White).borderRadius(18)
+      .backgroundColor(COLOR_SURFACE).borderRadius(18)
     }
     .width('100%').height('100%').backgroundColor('#66000000')
     .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -989,7 +1007,7 @@ struct HomeworkPage {
           .onClick(() => { this.chooserVisible = false; })
       }
       .width('86%').padding({ left: 22, right: 22, top: 22, bottom: 8 })
-      .backgroundColor(Color.White).borderRadius(18)
+      .backgroundColor(COLOR_SURFACE).borderRadius(18)
     }
     .width('100%').height('100%').backgroundColor('#66000000')
     .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -1013,7 +1031,7 @@ struct HomeworkPage {
         }.width('100%').margin({ top: 16 })
       }
       .width('84%').padding({ left: 22, right: 22, top: 22, bottom: 6 })
-      .backgroundColor(Color.White).borderRadius(18)
+      .backgroundColor(COLOR_SURFACE).borderRadius(18)
     }
     .width('100%').height('100%').backgroundColor('#66000000')
     .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -1024,27 +1042,32 @@ struct HomeworkPage {
       Column() {
         this.headerBar()
         this.searchBlock()
-        this.railBar()
+        Divider().color(COLOR_DIVIDER).strokeWidth(1)
         if (this.loading) {
           Column() {
             LoadingProgress().width(42).height(42).color(COLOR_PRIMARY)
             Text('正在读取作业安排…').fontSize(15).fontColor(COLOR_TEXT_SECONDARY).margin({ top: 14 })
           }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
         } else if (this.rows.length === 0) {
-          Scroll() {
-            Column() { this.emptyState() }.width('100%').padding({ left: 24, right: 24 })
-          }.layoutWeight(1).width('100%').align(Alignment.Top)
+          this.railBar()
+          Stack() {
+            Scroll() {
+              Column() { this.emptyState() }.width('100%').padding({ left: 28, right: 28 })
+            }.width('100%').scrollBar(BarState.Off)
+          }.layoutWeight(1).width('100%').alignContent(Alignment.Center)
         } else {
           List() {
+            ListItem() { this.railBar() }
             ForEach(this.rows, (row: HomeworkRow) => {
               ListItem() { this.rowView(row) }
+                .padding({ left: 12, right: 12 })
             }, (row: HomeworkRow) => row.key)
           }
           .layoutWeight(1).width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+          .padding({ bottom: 24 })
           .scrollBar(BarState.Off)
         }
-      }.width('100%').height('100%').backgroundColor('#F4F5F7')
+      }.width('100%').height('100%').backgroundColor($r('app.color.homework_background'))
 
       if (this.syncing) this.syncOverlay()
       if (this.detailVisible) this.detailOverlay()
