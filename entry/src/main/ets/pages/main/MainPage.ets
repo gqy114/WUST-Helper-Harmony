@@ -20,6 +20,7 @@ import { CommunityNoticeService } from '../../service/CommunityNoticeService';
 import { display } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
+import { AppUpdateService } from '../../service/AppUpdateService';
 import { CampusWallApi } from '../../net/CampusWallApi';
 
 // ═══════════════════════════════════════════════ 常量 ═══════════════════════════════════════════════
@@ -174,6 +175,7 @@ struct MainPage {
   /** onPageShow — 页面显示，校验登录态 */
   onPageShow(): void {
     console.info(TAG, 'onPageShow');
+    AppUpdateService.getInstance().onStartupPageReady(this.getUIContext().getHostContext() as common.UIAbilityContext);
     this.updateCatState();
     this.loadCatVisibility();
     this.loadNavigationVisibility();
