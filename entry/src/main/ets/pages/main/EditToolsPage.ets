@@ -26,6 +26,7 @@ struct EditToolsPage {
     { title: '学生评价', desc: '学期教学评价', icon: $r('app.media.home_teaching_evaluation'), enabled: true },
     { title: '洗衣机', desc: '按楼栋查询洗衣机', icon: $r('app.media.home_laundry'), enabled: true },
     { title: '作业安排', desc: '网课作业条目', icon: $r('app.media.ic_homework'), enabled: true },
+    { title: '校园地图', desc: '找教学楼和教室', icon: $r('app.media.location_on'), enabled: true },
     { title: '饮水机', desc: '扫码取水与结算', icon: $r('app.media.water_dispenser'), enabled: false }
   ];
 
@@ -156,7 +157,8 @@ struct EditToolsPage {
       '校园 WiFi': 'pages/campus/CampusWifiPage',
       '学生评价': 'pages/campus/TeachingEvaluationPage',
       '洗衣机': 'pages/campus/LaundryPage',
-      '作业安排': 'pages/homework/HomeworkPage'
+      '作业安排': 'pages/homework/HomeworkPage',
+      '校园地图': 'pages/campus/CampusMapPage'
     };
     const target = routes[title];
     if (target !== undefined) router.pushUrl({ url: target });
