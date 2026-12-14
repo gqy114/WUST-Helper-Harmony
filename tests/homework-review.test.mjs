@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
-import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
+import { createContext, runInNewContext, SourceTextModule, SyntheticModule } from 'node:vm';
 
 async function load(path, imports) {
   const source = await readFile(new URL('../entry/src/main/ets/' + path, import.meta.url), 'utf8');
@@ -21,6 +21,32 @@ async function load(path, imports) {
   await module.evaluate();
   return module.namespace;
 }
+
+test('作业筛选标签按完成状态计数，搜索和类型切换时仍显示各类总数', async () => {
+  const source = await readFile(new URL('../entry/src/main/ets/pages/homework/HomeworkPage.ets', import.meta.url), 'utf8');
+  const methods = ['kindCount', 'matchesStatus'].map(name => {
+    const match = source.match(new RegExp(`^  private ${name}\\([\\s\\S]*?^  \\}`, 'm'));
+    assert.ok(match, name);
+    return match[0];
+  }).join('\n');
+  const { isExamTask } = await load('model/HomeworkModels.ets', {});
+  const Page = runInNewContext(stripTypeScriptTypes(`(class { ${methods} })`), {
+    KIND_ALL: 0, STATUS_PENDING: 1, STATUS_DONE: 2, isExamTask,
+  });
+  const page = new Page();
+  page.snapshot = { items: [
+    { kind: 'work', completed: false },
+    { kind: 'exam', completed: false },
+    { kind: 'exam', completed: true },
+  ] };
+  page.kindFilter = 2;
+  page.searchQuery = '未匹配的搜索词';
+  assert.deepEqual([0, 1, 2].map(kind => page.kindCount(kind)), [3, 1, 2]);
+  page.statusFilter = 1;
+  assert.deepEqual([0, 1, 2].map(kind => page.kindCount(kind)), [2, 1, 1]);
+  page.statusFilter = 2;
+  assert.deepEqual([0, 1, 2].map(kind => page.kindCount(kind)), [1, 0, 1]);
+});
 
 test('作业凭据只保留必需字段，长 Cookie 加密存盘，切号后旧任务不能写入', async () => {
   let epoch = 0;
