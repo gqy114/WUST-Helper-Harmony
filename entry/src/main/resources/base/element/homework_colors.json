@@ -1,0 +1,48 @@
+{
+  "color": [
+    {
+      "name": "homework_background",
+      "value": "#F4F5F7"
+    },
+    {
+      "name": "homework_surface",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "homework_input",
+      "value": "#F5F7F6"
+    },
+    {
+      "name": "homework_text",
+      "value": "#1E2B27"
+    },
+    {
+      "name": "homework_secondary",
+      "value": "#63736D"
+    },
+    {
+      "name": "homework_tertiary",
+      "value": "#909E99"
+    },
+    {
+      "name": "homework_divider",
+      "value": "#E8EEEC"
+    },
+    {
+      "name": "homework_primary",
+      "value": "#1EC98D"
+    },
+    {
+      "name": "homework_toolbar",
+      "value": "#1EC98D"
+    },
+    {
+      "name": "homework_accent_text",
+      "value": "#10875E"
+    },
+    {
+      "name": "homework_selected",
+      "value": "#EAF7F1"
+    }
+  ]
+}

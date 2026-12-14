@@ -33,19 +33,28 @@ struct AIAssistantPage {
   /** 探活结果：false 时在空态/顶部提示服务不可用，避免用户白问一次。 */
   @State private serviceAvailable: boolean = true;
   private nextMessageId: number = 0;
+  private requestGeneration: number = 0;
   private listScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     this.checkStatus();
   }
 
+  aboutToDisappear(): void {
+    this.requestGeneration++;
+    this.loading = false;
+  }
+
   private async checkStatus(): Promise<void> {
+    const generation = this.requestGeneration;
     const status: AIStatusData = await AIApi.status();
-    this.serviceAvailable = status.available !== false;
+    if (generation === this.requestGeneration) this.serviceAvailable = status.available !== false;
   }
 
   private scrollToBottom(): void {
+    const generation = this.requestGeneration;
     setTimeout(() => {
+      if (generation !== this.requestGeneration) return;
       try { this.listScroller.scrollToIndex(this.messages.length - 1, false); } catch { /* 列表尚未渲染 */ }
     }, 50);
   }
@@ -210,15 +219,18 @@ struct AIAssistantPage {
   }
 
   private async requestAnswer(question: string, id: number, replace: boolean): Promise<void> {
+    const generation = ++this.requestGeneration;
     this.loading = true;
     try {
       if (!replace) this.scrollToBottom();
       let result: AiChatMessage;
       try {
         const answer = await AIApi.chat(question);
+        if (generation !== this.requestGeneration) return;
         result = { id, role: 'ai', text: answer };
         this.serviceAvailable = true;
       } catch (error) {
+        if (generation !== this.requestGeneration) return;
         const message = error instanceof AIUnavailableError
           ? error.message : '网络异常，未能连接 AI 服务';
         result = { id, role: 'ai', text: message, failed: true, question };
@@ -229,8 +241,10 @@ struct AIAssistantPage {
         : this.messages.concat([result]);
       if (result.failed) promptAction.showToast({ message: result.text, duration: 2000 });
     } finally {
-      this.loading = false;
-      if (!replace) this.scrollToBottom();
+      if (generation === this.requestGeneration) {
+        this.loading = false;
+        if (!replace) this.scrollToBottom();
+      }
     }
   }
 }

@@ -18,6 +18,7 @@ import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/
 import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
 import { LoginHelpContent } from '../../components/LoginHelpContent';
+import { AppUpdateService } from '../../service/AppUpdateService';
 import { common } from '@kit.AbilityKit'
 import { router } from '@kit.ArkUI';
 
@@ -199,6 +200,7 @@ struct LoginPage {
     this.restoreCredentials();
     this.loadLoginNotices();
     this.loadCampusProxyPreference();
+    AppUpdateService.getInstance().onStartupPageReady(this.getUIContext().getHostContext() as common.UIAbilityContext);
   }
 
   private async loadCampusProxyPreference(): Promise<void> {
@@ -267,7 +269,7 @@ struct LoginPage {
       const notices = await HomeContentApi.preLoginNotices();
       if (!this.isPageAlive || this.noticeRequest !== request || this.noticeOpen) return;
       this.loginNotices = notices;
-      if (notices.length && this.noticeAutoAllowed && !this.isLoggingIn && !this.showTwoVerifyPanel &&
+      if (notices.length && this.noticeAutoAllowed && !this.helpOpen && !this.isLoggingIn && !this.showTwoVerifyPanel &&
         !this.schoolVerification && !this.isShowErrorDialog && !this.isShowLoadingDialog) this.openLoginNotices();
     } catch {
       // An unavailable bulletin must not prevent access to the login form.
@@ -275,10 +277,17 @@ struct LoginPage {
   }
 
   private openLoginNotices(): void {
-    if (this.isLoggingIn || this.schoolVerification || this.showTwoVerifyPanel || this.isShowErrorDialog) return;
+    if (this.helpOpen || this.isLoggingIn || this.schoolVerification || this.showTwoVerifyPanel ||
+      this.isShowErrorDialog || this.isShowLoadingDialog) return;
     this.noticeIndex = 0;
     this.noticeAutoAllowed = false;
     this.noticeOpen = true;
+  }
+
+  private openLoginHelp(): void {
+    this.noticeOpen = false;
+    this.noticeAutoAllowed = false;
+    this.helpOpen = true;
   }
 
   private nextLoginNotice(): void {
@@ -1082,7 +1091,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
             Text('找回密码').fontSize(14).fontColor(C_THEME).margin({ right: 18 })
               .onClick(() => { RouterUtil.push('pages/login/PasswordRecoveryPage'); })
             Text('登录遇到问题？').fontSize(14).fontColor(C_LINK).margin({ right: 30 })
-              .onClick(() => { this.helpOpen = true; })
+              .onClick(() => { this.openLoginHelp(); })
           }.width('100%').margin({ top: 13 })
 
           Row() {
@@ -1144,7 +1153,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
           title: this.errorTitle,
           content: this.errorContent,
           onClose: () => { this.isShowErrorDialog = false; },
-          onHelp: () => { this.helpOpen = true; }
+          onHelp: () => this.openLoginHelp()
         })
       }
       if (this.noticeOpen && this.loginNotices.length > 0) {

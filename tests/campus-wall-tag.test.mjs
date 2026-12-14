@@ -35,6 +35,32 @@ const okList = (url) => ({
   data: { code: 200, data: [{ id: 1, title: url.includes('lost_found') ? '捡到校园卡' : '旧数据', tag: 'lost_found' }] },
 });
 
+test('失物招领合法空页不再请求旧标签，所有别名被拒仍报告错误', async () => {
+  const empty = await loadApi(() => ({ response: { responseCode: 200 }, data: { code: 200, data: [] } }));
+  assert.equal((await empty.api.list(2, 'lost')).length, 0);
+  assert.equal(empty.calls.length, 1);
+  const rejected = await loadApi(() => ({
+    response: { responseCode: 400 }, data: { code: 400, message: 'invalid tag' },
+  }));
+  await assert.rejects(rejected.api.list(1, 'lost'), /invalid tag/);
+  assert.equal(rejected.calls.length, 3);
+});
+
+test('详情回显兼容当前的图片数组和历史 JSON 字符串，并过滤非字符串元素', async () => {
+  const { api } = await loadApi(() => ({
+    response: { responseCode: 200 },
+    data: { code: 200, data: { id: 12, replies: [
+      { id: 1, images: ['/uploads/reply.png'] },
+      { id: 2, images: '["/uploads/reply.png",7,null]' },
+    ] } },
+  }));
+  const result = await api.detail(12);
+  assert.equal(result.replies.length, 2);
+  for (const reply of result.replies) {
+    assert.deepEqual(Array.from(reply.images), ['https://lyzyy.love/uploads/reply.png']);
+  }
+});
+
 test('失物招领先请求 lost_found，不再用后端不认的 lost 打头', async () => {
   const { api, calls } = await loadApi(okList);
   const posts = await api.list(1, 'lost');

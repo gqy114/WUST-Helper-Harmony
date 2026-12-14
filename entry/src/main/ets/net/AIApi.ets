@@ -28,11 +28,14 @@ export class AIApi {
     try {
       const result = await HttpRequest.get<AIStatusResponse>('https://lyzyy.love:8081/api/v1/ai/status',
         await AIApi.headers());
-      const code = result.data.code;
-      if ((code !== undefined && code !== 0 && code !== 200) || !result.data.data) {
+      const status = result.response.responseCode;
+      const body = result.data;
+      const code = body?.code;
+      if (status < 200 || status >= 300 || (code !== undefined && code !== 0 && code !== 200) ||
+        typeof body?.data?.available !== 'boolean') {
         return { available: false };
       }
-      return result.data.data;
+      return body.data;
     } catch {
       return { available: false };
     }
@@ -42,14 +45,20 @@ export class AIApi {
     const body = JSON.stringify({ question, history: [] });
     const result = await HttpRequest.postRawJson<AIChatResponse>('https://lyzyy.love:8081/api/v1/ai/chat',
       body, await AIApi.headers());
-    const code = result.data.code;
-    const answer = (result.data.data?.answer || '').trim();
+    const status = result.response.responseCode;
+    const data = result.data;
+    const code = data?.code;
+    const answer = typeof data?.data?.answer === 'string' ? data.data.answer.trim() : '';
+    const message = typeof data?.message === 'string' ? data.message : '';
+    if (status < 200 || status >= 300) {
+      throw new AIUnavailableError(message || `AI 服务暂不可用（HTTP ${status}）`, status);
+    }
     // 以前把 message 当回答塞进 AI 气泡，用户会以为「AI 正在重启」也是一种回答。
     // 这里统一抛错，由页面用错误气泡 + 重试展示。
     if (code !== undefined && code !== 0 && code !== 200) {
-      throw new AIUnavailableError(result.data.message || 'AI 服务暂不可用', code);
+      throw new AIUnavailableError(message || 'AI 服务暂不可用', code);
     }
-    if (!answer) throw new AIUnavailableError(result.data.message || '暂时没有得到回答', code ?? -1);
+    if (!answer) throw new AIUnavailableError(message || '暂时没有得到回答', code ?? -1);
     return answer;
   }
 }

@@ -174,17 +174,15 @@ export class CampusWallApi {
     return `https://lyzyy.love${url.startsWith('/') ? '' : '/'}${url}`;
   }
   private static normalizeReply(reply: CampusWallReply): CampusWallReply {
-    const images: string[] = Array.isArray(reply.images) ? reply.images.map((url: string) => CampusWallApi.fullAssetUrl(url)) : [];
     // Preserve fields added by the backend (for example accepted flags) instead
     // of rebuilding a smaller reply object and silently discarding them.
     reply.avatarUrl = CampusWallApi.fullAssetUrl(reply.avatarUrl || '');
-    reply.images = images;
+    reply.images = CampusWallApi.normalizeImages(reply.images);
     reply.redFlowers = reply.redFlowers || 0;
     return reply;
   }
-  private static normalizePost(post: CampusWallPost): CampusWallPost {
+  private static normalizeImages(rawImages: string[] | string | undefined): string[] {
     let images: string[] = [];
-    const rawImages: string[] | string = post.images as string[] | string;
     if (Array.isArray(rawImages)) images = rawImages;
     else if (typeof rawImages === 'string') {
       try {
@@ -192,10 +190,14 @@ export class CampusWallApi {
         images = Array.isArray(parsed) ? parsed : [rawImages];
       } catch { images = rawImages.trim() ? [rawImages] : []; }
     }
+    return images.filter((url: string) => typeof url === 'string' && !!url.trim())
+      .map((url: string) => CampusWallApi.fullAssetUrl(url.trim()));
+  }
+  private static normalizePost(post: CampusWallPost): CampusWallPost {
     // Keep the original response object instead of rebuilding a generic wall post.
     // Book-trade fields are extended independently by the backend; rebuilding the
     // object here used to silently discard price, publisher, edition and ISBN.
-    post.images = images.map((url: string) => CampusWallApi.fullAssetUrl(url));
+    post.images = CampusWallApi.normalizeImages(post.images);
     post.avatarUrl = CampusWallApi.fullAssetUrl(post.avatarUrl || '');
     post.redFlowers = post.redFlowers || 0;
     post.replies = (post.replies || []).map((reply: CampusWallReply) => CampusWallApi.normalizeReply(reply));
@@ -222,35 +224,42 @@ export class CampusWallApi {
   /** 旧节点用 404 表示不认识的 tag，新节点用业务码 400 + invalid tag；两种都继续试下一个别名。 */
   private static tagAliasRejected(status: number, code: number, message: string): boolean {
     if (status === 404 || code === 404) return true;
-    return message.toLowerCase().indexOf('invalid tag') >= 0;
+    return (status === 400 || code === 400) && message.toLowerCase().includes('invalid tag');
   }
 
   static async list(page: number = 1, tag: string = 'wall'): Promise<CampusWallPost[]> {
     const headers = await CampusWallApi.headers();
     const aliases: string[] = CampusWallApi.tagAliases(tag);
     const canRetry = aliases.length > 1;
+    let rejected: Error = new Error('校园社区不支持此板块');
     for (const currentTag of aliases) {
       const response = await HttpRequest.get<WallResponse>(`https://lyzyy.love:8081/api/v1/campus-wall/posts?page=${page}&tag=${encodeURIComponent(currentTag)}`, headers);
       const responseCode = response.response.responseCode;
       if (responseCode < 200 || responseCode >= 300) {
-        if (canRetry && CampusWallApi.tagAliasRejected(responseCode, -1, '')) continue;
-        throw new Error(`校园社区请求失败（HTTP ${responseCode}）`);
+        const message = response.data?.message || response.data?.msg || '';
+        const error = new Error(`校园社区请求失败（HTTP ${responseCode}）${message ? '：' + message : ''}`);
+        if (!canRetry || !CampusWallApi.tagAliasRejected(responseCode, -1, message)) throw error;
+        rejected = error;
+        continue;
       }
       const body = response.data;
       const code = body?.code;
       if (code !== undefined && code !== 0 && code !== 200 && code !== 10000 && code !== 11000) {
         const message: string = body.message || body.msg || '';
-        if (canRetry && CampusWallApi.tagAliasRejected(0, code ?? -1, message)) continue;
-        throw new Error(message || `校园社区请求失败（${code}）`);
+        const error = new Error(message || `校园社区请求失败（${code}）`);
+        if (!canRetry || !CampusWallApi.tagAliasRejected(0, code, message)) throw error;
+        rejected = error;
+        continue;
       }
       const data = body?.data;
       if (data === undefined || data === null) {
         throw new Error('校园社区返回了空响应');
       }
-      const items: CampusWallPost[] = Array.isArray(data) ? data : (data?.posts || data?.list || []);
-      if (items.length > 0 || aliases.length === 1) return items.map((post: CampusWallPost) => CampusWallApi.normalizePost(post));
+      const items = Array.isArray(data) ? data : (data.posts ?? data.list);
+      if (!Array.isArray(items)) throw new Error('校园社区返回了无效列表');
+      return items.map((post: CampusWallPost) => CampusWallApi.normalizePost(post));
     }
-    return [];
+    throw rejected;
   }
 
   static async listPages(tag: string, maxPages: number = 5): Promise<CampusWallPost[]> {

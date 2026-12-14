@@ -20,7 +20,8 @@ test('登录页两处帮助入口都改为同页浮层，点击后不再新建�
     const click = source.slice(start).match(/\.onClick\(\(\) => (\{[\s\S]*?\})\)/)?.[1];
     assert.ok(click, label);
     const events = [];
-    const receiver = { helpOpen: false, onClose: () => events.push('close'), onHelp: () => events.push('help') };
+    const receiver = { helpOpen: false, openLoginHelp() { this.helpOpen = true; },
+      onClose: () => events.push('close'), onHelp: () => events.push('help') };
     runInNewContext('(function () ' + click + ').call(receiver)', { receiver });
     if (label === '寻求帮助') {
       // 错误弹窗先关闭自己，再由登录页打开浮层。

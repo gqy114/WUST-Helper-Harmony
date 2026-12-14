@@ -2,8 +2,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+import { SourceTextModule, SyntheticModule } from 'node:vm';
 
 const source = (path) => readFile(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
+
+test('非成功 HTTP 和空响应都不会成为 AI 回答', async () => {
+  let reply = { response: { responseCode: 503 }, data: { data: { answer: '错误响应里的文字' } } };
+  const ai = new SourceTextModule(stripTypeScriptTypes(await source('net/AIApi.ets')));
+  await ai.link(name => {
+    if (name === './HttpRequest') {
+      return new SyntheticModule(['HttpRequest'], function () {
+        this.setExport('HttpRequest', { get: async () => reply, postRawJson: async () => reply });
+      });
+    }
+    assert.equal(name, '../store/AppStorage');
+    return new SyntheticModule(['AppStorage'], function () {
+      this.setExport('AppStorage', { getInstance: () => ({ getAppAuthAccessToken: async () => '' }) });
+    });
+  });
+  await ai.evaluate();
+  const { AIApi, AIUnavailableError } = ai.namespace;
+  await assert.rejects(AIApi.chat('测试'), error => error instanceof AIUnavailableError && error.code === 503);
+  assert.equal((await AIApi.status()).available, false);
+  reply = { response: { responseCode: 200 }, data: undefined };
+  await assert.rejects(AIApi.chat('测试'), AIUnavailableError);
+});
 
 test('AIApi 把业务错误码转成 AIUnavailableError，不再当回答返回', async () => {
   const api = await source('net/AIApi.ets');

@@ -25,18 +25,15 @@ import { CourseStore } from '../../store/CourseStore';
 import { clearSchoolOtp } from '../../net/SchoolOtpStore';
 import { UserStore } from '../../store/UserStore';
 import { UserInfo } from '../../model/UserInfoModel';
-import { HttpRequest } from '../../net/HttpRequest';
+import { AppUpdateResult, AppUpdateService } from '../../service/AppUpdateService';
 import { CampusWallApi, CampusRedFlowerRank, CampusRedFlowerRanking } from '../../net/CampusWallApi';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { AppVersion } from '../../utils/AppVersion';
-import { isUpdateNotice, UpdateNoticeItem } from '../../utils/UpdateNotice';
 
 const TAG = 'MinePage';
-/** 反馈表单直达地址：不带 /post 会先落到产品首页再跳两次。 */
+/** 腾讯兔小巢移动端反馈入口。 */
 const FEEDBACK_URL = 'https://support.qq.com/embed/phone/776359';
 AppStorage.setOrCreate<number>('profileVersion', 0);
-interface UpdateResponse { data?: UpdateNoticeItem[]; }
-interface UpdateHeaders extends Record<string, string> { Accept: string; }
 
 interface MineFeatureItem {
   title: string;
@@ -194,26 +191,13 @@ struct MinePage {
   }
 
   private async checkUpdate(): Promise<void> {
-    const urls: string[] = [
-      'https://www.lyzyy.love:8081/operationLog/list/publishedButIos',
-      'https://www.lyzyy.love:8081/mywustBasic/operationLog/list/publishedButIos',
-      'https://lyzyy.love:8081/operationLog/list/publishedButIos'
-    ];
-    const token = await PreferenceStorage.getInstance().getToken();
-    const headers: UpdateHeaders = { Accept: 'application/json' };
-    if (token) { headers['Authorization'] = `Wuster ${token}`; }
-    for (const url of urls) {
-      try {
-        const result = await HttpRequest.get<UpdateResponse>(url, headers);
-        const items: UpdateNoticeItem[] = Array.isArray(result.data.data) ? result.data.data : [];
-        const update: UpdateNoticeItem | undefined = items.find((item: UpdateNoticeItem): boolean => isUpdateNotice(item));
-        if (update) {
-          promptAction.showDialog({ title: update.title || '发现更新', message: update.context || update.content || '请前往官网下载最新版本。', buttons: [{ text: '知道了', color: '#1EC98D' }] });
-        } else { promptAction.showToast({ message: '当前已是最新版本', duration: 1500 }); }
-        return;
-      } catch { continue; }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const result = await AppUpdateService.getInstance().checkManually(context);
+    if (result === AppUpdateResult.CURRENT) {
+      promptAction.showToast({ message: '当前已是最新版本', duration: 1500 });
+    } else if (result === AppUpdateResult.UNAVAILABLE) {
+      promptAction.showToast({ message: '暂时无法检查更新，请稍后重试', duration: 1500 });
     }
-    promptAction.showToast({ message: '检查更新失败，请稍后重试', duration: 1500 });
   }
 
   private async fetchUserInfo(token: string, retried: boolean = false): Promise<void> {
@@ -536,8 +520,6 @@ struct MinePage {
                     if (item.title === '关于APP') {
                       router.pushUrl({ url: 'pages/profile/AboutPage' });
                     } else if (item.title === '提交反馈') {
-                      // 直达移动端反馈表单：产品首页会先用 JS 跳到 /embed/phone/<id>，再由 SPA 跳一次，
-                      // 这里直接用最终的 /post 地址，省掉两次整页加载与跳转。
                       router.pushUrl({
                         url: 'pages/common/WebPage',
                         params: {

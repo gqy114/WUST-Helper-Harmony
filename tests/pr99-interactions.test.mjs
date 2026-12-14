@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 async function loadPage(path, methods, state, dependencies) {
   const source = await readFile(new URL(`../entry/src/main/ets/pages/${path}`, import.meta.url), 'utf8');
   const code = methods.map((method) => {
-    const declaration = new RegExp(`^  private (?:async )?${method}\\([\\s\\S]*?^  \\}`, 'm');
+    const declaration = new RegExp(`^  (?:private )?(?:async )?${method}\\([\\s\\S]*?^  \\}`, 'm');
     const match = source.match(declaration);
     assert.ok(match, `缺少页面方法 ${method}`);
     return match[0];
@@ -60,6 +60,47 @@ test('图片上传完成才发送，期间锁定草稿并使用点击时的文�
   assert.deepEqual(replies, [[12, '原始草稿', ['remote-a']]]);
   assert.equal(page.sending, false);
   assert.equal(page.replyImages.length, 0);
+});
+
+test('登录帮助期间只缓存迟到的公告，关闭帮助后仍可手动打开', async () => {
+  const request = Promise.withResolvers();
+  const page = await loadPage('login/LoginPage.ets',
+    ['loadLoginNotices', 'openLoginNotices', 'openLoginHelp', 'onBackPress'],
+    { isPageAlive: true, noticeRequest: 0, noticeAutoAllowed: true },
+    { HomeContentApi: { preLoginNotices: () => request.promise } });
+  const loading = page.loadLoginNotices();
+  page.openLoginHelp();
+  request.resolve([{ title: '公告' }]);
+  await loading;
+  assert.equal(page.helpOpen, true);
+  assert.equal(page.noticeOpen, false);
+  assert.equal(page.loginNotices.length, 1);
+  assert.equal(page.onBackPress(), true);
+  page.openLoginNotices();
+  assert.equal(page.noticeOpen, true);
+  assert.equal(page.helpOpen, false);
+});
+
+test('AI 探活不能覆盖更新的聊天状态，离页后的回答不写回', async () => {
+  const probe = Promise.withResolvers();
+  const late = Promise.withResolvers();
+  let calls = 0;
+  const page = await loadPage('ai/AIAssistantPage.ets',
+    ['ask', 'checkStatus', 'requestAnswer', 'aboutToDisappear'],
+    { question: '问题一', messages: [], nextMessageId: 0, requestGeneration: 0, scrollToBottom() {} },
+    { AIApi: { status: () => probe.promise, chat: () => ++calls === 1 ? Promise.resolve('已回答') : late.promise } });
+  const status = page.checkStatus();
+  await page.ask();
+  probe.resolve({ available: false });
+  await status;
+  assert.equal(page.serviceAvailable, true);
+  page.question = '第二问';
+  const answer = page.ask();
+  page.aboutToDisappear();
+  late.resolve('不应显示');
+  await answer;
+  assert.equal(page.loading, false);
+  assert.equal(page.messages.some(item => item.text === '不应显示'), false);
 });
 
 test('上传失败保留文字和图片，恢复发送状态', async () => {
@@ -120,7 +161,7 @@ test('重试较早的 AI 失败消息只替换对应气泡，保留新草稿及�
   class AIUnavailableError extends Error {}
   const calls = [];
   const page = await loadPage('ai/AIAssistantPage.ets', ['ask', 'retryAnswer', 'requestAnswer'],
-    { question: '问题一', messages: [], nextMessageId: 0, scrollToBottom() {} },
+    { question: '问题一', messages: [], nextMessageId: 0, requestGeneration: 0, scrollToBottom() {} },
     {
       AIUnavailableError,
       AIApi: {
