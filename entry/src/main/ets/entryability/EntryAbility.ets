@@ -9,6 +9,7 @@ import { StorageUtil } from '../utils/StorageUtil';
 import { CourseReminderService } from '../service/CourseReminderService';
 import { CommunityNoticeService } from '../service/CommunityNoticeService';
 import { AppUpdateService } from '../service/AppUpdateService';
+import { TeachingEvaluationReminder } from '../service/TeachingEvaluationReminder';
 import { AppStorage as PreferencesStorage } from '../store/AppStorage';
 
 const DOMAIN = 0x0000;
@@ -17,6 +18,7 @@ const ADD_COUNTDOWN_ROUTE = COUNTDOWN_SETTINGS + '?addCountdown';
 const IMAGE_DATA_CACHE_BYTES: number = 16 * 1024 * 1024;
 
 export default class EntryAbility extends UIAbility {
+  private evaluationReady: boolean = false;
   // 快捷功能卡片点击后要直达的页面；为空时仍走开屏页。
   private widgetRoute: string = '';
   private electricityRefresh: Promise<void> = Promise.resolve();
@@ -158,6 +160,7 @@ export default class EntryAbility extends UIAbility {
           return;
         }
         hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+        this.evaluationReady = true;
         // 内容加载完成后窗口已进入前台全屏态，此时请求旋转才能在平板上真正生效。
         try {
           const mainWindow = windowStage.getMainWindowSync();
@@ -191,6 +194,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    this.evaluationReady = false;
     // Main window is destroyed, release UI related resources
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
@@ -198,6 +202,8 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     AppUpdateService.getInstance().setForeground(true);
     CommunityNoticeService.setForeground(true);
+    TeachingEvaluationReminder.setForeground(true);
+    if (this.evaluationReady) TeachingEvaluationReminder.check(this.context);
     CourseReminderService.refreshInBackground();
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
@@ -212,6 +218,7 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     AppUpdateService.getInstance().setForeground(false);
     CommunityNoticeService.setForeground(false);
+    TeachingEvaluationReminder.setForeground(false);
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
