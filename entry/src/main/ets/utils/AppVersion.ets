@@ -6,7 +6,7 @@ import { bundleManager } from '@kit.AbilityKit';
  * 优先读取安装包版本。发布测试会检查兜底值与 AppScope/app.json5 一致。
  */
 export class AppVersion {
-  private static readonly fallback: string = '1.0.8';
+  private static readonly fallback: string = '1.0.9';
   private static cached: string = '';
 
   static versionName(): string {
