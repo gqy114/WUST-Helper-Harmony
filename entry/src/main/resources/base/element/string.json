@@ -25,6 +25,10 @@
       "value": "用于扫码功能"
     },
     {
+      "name": "permission_campus_location_reason",
+      "value": "在校园地图上显示你的位置"
+    },
+    {
       "name": "EntryFormAbility_label",
       "value": "梧桐助手小组件"
     },

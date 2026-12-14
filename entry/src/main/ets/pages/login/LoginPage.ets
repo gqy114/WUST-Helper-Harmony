@@ -17,6 +17,7 @@ import type { HomeNotice } from '../../net/HomeContentApi';
 import { DeviceAppAuth, DeviceLoginData, UndergradDeviceLogin } from '../../net/UndergradDeviceLogin';
 import type { SchoolChallengeField, SchoolVerificationAnswer, SchoolVerificationPrompt } from '../../net/UndergradDeviceLogin';
 import { RouterUtil } from '../../utils/RouterUtil';
+import { AppUpdateService } from '../../service/AppUpdateService';
 import { common } from '@kit.AbilityKit'
 import { router } from '@kit.ArkUI';
 
@@ -195,6 +196,7 @@ struct LoginPage {
     this.restoreCredentials();
     this.loadLoginNotices();
     this.loadCampusProxyPreference();
+    AppUpdateService.getInstance().onStartupPageReady(this.getUIContext().getHostContext() as common.UIAbilityContext);
   }
 
   private async loadCampusProxyPreference(): Promise<void> {
