@@ -127,6 +127,8 @@ struct LaundryPage {
       if (this.legacySaved.length === 0 && this.favorites.legacy.length > 0) {
         this.legacySaved = this.favorites.legacy.slice();
       }
+      this.legacySaved = this.legacySaved.filter((item: Washer) =>
+        !(this.favorites.removedLegacy ?? []).includes(laundryBuildingKey(item.shopId, item.machineName)));
       await this.refreshLegacy();
     } finally {
       this.legacyLoading = false;
@@ -164,6 +166,14 @@ struct LaundryPage {
     this.busy = true;
     try {
       await AppStorage.getInstance().setSettingString(LEGACY_KEY + ':' + this.sid, JSON.stringify(items));
+      if (!this.current()) return;
+      const removed = this.favorites.removedLegacy ?? [];
+      const stillRemoved = removed.filter((key: string) => !items.some((item: Washer) =>
+        laundryBuildingKey(item.shopId, item.machineName) === key));
+      if (stillRemoved.length !== removed.length) {
+        await this.persist({ buildings: this.favorites.buildings, legacy: this.favorites.legacy,
+          removedLegacy: stillRemoved });
+      }
       if (this.current()) this.legacySaved = items;
     } catch {
       if (this.current()) this.message = '保存关注失败，请重试';
@@ -188,7 +198,14 @@ struct LaundryPage {
     if (this.busy || !this.current()) return;
     this.busy = true;
     try {
-      await this.persist(removeLegacyFavorite(this.favorites, item));
+      const result = await promptAction.showDialog({
+        title: '取消关注',
+        message: `确认取消关注“${item.shopName} · ${item.machineName}”？`,
+        buttons: [{ text: '保留', color: '#666666' }, { text: '取消关注', color: ACCENT }],
+      }).catch(() => undefined);
+      if (result?.index !== 1 || !this.current()) return;
+      const next = removeLegacyFavorite(this.favorites, item);
+      if (next !== this.favorites) await this.persist(next);
     } catch {
       if (this.current()) this.message = '旧关注移除失败，请重试';
     } finally {
@@ -301,7 +318,8 @@ struct LaundryPage {
       const next: LaundryFavorite = {
         shopId: item.shopId, shopName: item.shopName || this.shop?.name || '', building: item.building,
       };
-      await this.persist({ buildings: this.favorites.buildings.concat([next]), legacy: this.favorites.legacy });
+      await this.persist({ buildings: this.favorites.buildings.concat([next]), legacy: this.favorites.legacy,
+        removedLegacy: this.favorites.removedLegacy });
       if (this.current()) {
         this.picking = false;
         this.shop = undefined;
@@ -326,6 +344,7 @@ struct LaundryPage {
         buildings: this.favorites.buildings.filter((row: LaundryFavorite) =>
           row.shopId !== item.shopId || row.building !== item.building),
         legacy: this.favorites.legacy,
+        removedLegacy: this.favorites.removedLegacy,
       });
     } catch { this.message = '楼栋移除失败，请重试'; }
     finally { this.busy = false; }
@@ -533,7 +552,7 @@ struct LaundryPage {
                   Text(item.shopName + ' · ' + item.machineName).fontSize(13).layoutWeight(1)
                   Button('重试').fontColor(ACCENT).backgroundColor(MINT).height(30).enabled(!this.busy)
                     .onClick(() => this.refresh(item.shopId))
-                  Button('移除').fontColor(MUTED).backgroundColor('#EDF0EF').height(30).enabled(!this.busy)
+                  Button('取消关注').fontColor(MUTED).backgroundColor('#EDF0EF').height(30).enabled(!this.busy)
                     .onClick(() => this.removeLegacy(item))
                 }.width('100%')
               }, (item: Washer) => laundryBuildingKey(item.shopId, item.machineName))

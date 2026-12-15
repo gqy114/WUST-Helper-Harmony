@@ -9,6 +9,7 @@ export interface LaundryFavorite {
 export interface LaundryFavorites {
   buildings: LaundryFavorite[];
   legacy: Washer[];
+  removedLegacy?: string[];
 }
 
 export function laundryBuildingKey(shopId: string, building: string): string {
@@ -39,7 +40,7 @@ export function migrateLaundryFavorites(current: LaundryFavorites, shopId: strin
     }
     return false;
   });
-  return { buildings, legacy };
+  return { buildings, legacy, removedLegacy: current.removedLegacy };
 }
 
 /** 楼栋接口不存在/未开放时（HTTP 404/405/501 或明确提示不支持），页面需要回退到旧版按机器关注。 */
@@ -55,5 +56,6 @@ export function removeLegacyFavorite(current: LaundryFavorites, item: Washer): L
   if (index < 0) return current;
   const legacy = current.legacy.slice();
   legacy.splice(index, 1);
-  return { buildings: current.buildings.slice(), legacy };
+  return { buildings: current.buildings.slice(), legacy,
+    removedLegacy: (current.removedLegacy ?? []).concat([laundryBuildingKey(item.shopId, item.machineName)]) };
 }

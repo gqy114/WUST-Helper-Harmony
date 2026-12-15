@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 const source = await readFile(new URL('../entry/src/main/ets/model/LaundryFavorites.ts', import.meta.url), 'utf8');
 const { migrateLaundryFavorites, isLaundryEndpointUnsupported, removeLegacyFavorite } = await import(
@@ -65,7 +66,7 @@ test('旧关注可单独移除，已保存楼栋和其它旧记录不受影响',
 
 test('页面：返回恢复 alive、旧关注有移除、接口不存在时回退旧版、打断刷新会补刷', () => {
   assert.match(page, /aboutToAppear\(\): void \{\s*this\.alive = true;/, '进入页面应重置 alive');
-  assert.match(page, /Button\('移除'\)/, '旧关注缺少移除按钮');
+  assert.match(page, /Button\('取消关注'\)/, '旧关注缺少取消关注按钮');
   assert.match(page, /removeLegacyFavorite\(this\.favorites, item\)/, '旧关注移除没有走过滤函数');
   assert.match(page, /isLaundryEndpointUnsupported\(error\)/, '没有识别楼栋接口不可用');
   assert.match(page, /this\.legacyMode = true;/, '缺少降级到旧版关注');
@@ -78,4 +79,72 @@ test('页面：返回恢复 alive、旧关注有移除、接口不存在时回�
   assert.match(page, /if \(this\.busy \|\| !this\.current\(\) \|\| this\.legacyMode\) return;/, '降级后仍会请求楼栋接口');
   // 降级错误才切旧版，普通错误仍走提示。
   assert.match(page, /!this\.fallbackToLegacy\(error as Error\)\) \{[\s\S]*?this\.failures/, '普通错误不应切换旧版');
+});
+
+test('旧关注取消、写入失败和切号时保留记录，确认删除可跨重进并同步旧界面', async () => {
+  const methods = ['current', 'load', 'loadLegacy', 'removeLegacy', 'persist'].map(name => {
+    const match = page.match(new RegExp(`^  private (?:async )?${name}\\([\\s\\S]*?^  \\}`, 'm'));
+    assert.ok(match, name);
+    return match[0];
+  }).join('\n');
+  const first = washer('同名');
+  const other = washer('同名', 'qingshan');
+  const buildings = [{ shopId: 'huangjiahu', shopName: '黄家湖', building: '7 栋' }];
+  const initial = { buildings, legacy: [first, other] };
+  const data = new Map([['buildings:A', JSON.stringify(initial)], ['legacy:A', JSON.stringify(initial.legacy)]]);
+  let epoch = 1;
+  let sid = 'A';
+  let fail = false;
+  let choose = async () => ({ index: 0 });
+  const storage = {
+    getSessionEpoch: () => epoch,
+    getStudentId: async () => sid,
+    isSessionCurrent: value => value === epoch,
+    getSettingString: async (key, fallback) => data.get(key) ?? fallback,
+    setSettingString: async (key, value) => {
+      if (fail) throw new Error('write failed');
+      data.set(key, value);
+    },
+  };
+  const Page = runInNewContext(stripTypeScriptTypes(`(class { ${methods} })`), {
+    BUILDINGS_KEY: 'buildings', LEGACY_KEY: 'legacy', ACCENT: '#087854',
+    AppStorage: { getInstance: () => storage }, removeLegacyFavorite,
+    laundryBuildingKey: (shop, name) => JSON.stringify([shop, name]),
+    promptAction: { showDialog: () => choose() },
+  });
+  async function open() {
+    const view = Object.assign(new Page(), { alive: true, favorites: { buildings: [], legacy: [] },
+      refresh: async () => {}, refreshLegacy: async () => {} });
+    await view.load();
+    return view;
+  }
+  const view = await open();
+  await view.removeLegacy(first);
+  assert.equal(data.get('buildings:A'), JSON.stringify(initial));
+  choose = async () => ({ index: 1 });
+  fail = true;
+  await view.removeLegacy(first);
+  assert.equal(view.favorites.legacy.length, 2);
+  assert.equal(data.get('buildings:A'), JSON.stringify(initial));
+  fail = false;
+  const confirm = Promise.withResolvers();
+  choose = () => confirm.promise;
+  const pending = view.removeLegacy(first);
+  sid = 'B';
+  epoch++;
+  confirm.resolve({ index: 1 });
+  await pending;
+  assert.equal(data.get('buildings:A'), JSON.stringify(initial));
+  assert.equal(data.has('buildings:B'), false);
+  sid = 'A';
+  epoch++;
+  choose = async () => ({ index: 1 });
+  await (await open()).removeLegacy(first);
+  const reopened = await open();
+  const saved = JSON.parse(data.get('buildings:A'));
+  assert.deepEqual(saved.legacy, [other]);
+  assert.deepEqual(saved.buildings, buildings);
+  assert.equal(reopened.favorites.legacy.length, 1);
+  await reopened.loadLegacy();
+  assert.deepEqual(JSON.parse(JSON.stringify(reopened.legacySaved)), [other]);
 });
