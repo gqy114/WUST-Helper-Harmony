@@ -31,6 +31,8 @@ import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { AppVersion } from '../../utils/AppVersion';
 
 const TAG = 'MinePage';
+/** 腾讯兔小巢移动端反馈入口。 */
+const FEEDBACK_URL = 'https://support.qq.com/embed/phone/776359';
 AppStorage.setOrCreate<number>('profileVersion', 0);
 
 interface MineFeatureItem {
@@ -522,7 +524,7 @@ struct MinePage {
                         url: 'pages/common/WebPage',
                         params: {
                           title: '提交反馈',
-                          url: 'https://support.qq.com/products/776359'
+                          url: FEEDBACK_URL
                         }
                       });
                     } else if (item.title === 'QQ用户群') {

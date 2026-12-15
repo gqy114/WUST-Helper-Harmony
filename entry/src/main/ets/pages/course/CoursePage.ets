@@ -696,10 +696,6 @@ export struct CoursePage {
     }
     this.isRefreshing = true;
     console.info('CoursePage', 'onRefresh start');
-    const animatedVisibleCourses = !this.loading && this.courseList.length > 0;
-    if (animatedVisibleCourses) {
-      this.entranceKey += 1;
-    }
 
     let message = '刷新成功';
     try {
@@ -710,7 +706,6 @@ export struct CoursePage {
         this.applyOnlyThisWeekFilter();
         this.empty = this.allCourseList.length === 0;
         this.updateWeekDates();
-        this.refreshKey = this.refreshKey + 1;
         console.info('CoursePage', 'mock data refreshed');
       } else {
         const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
@@ -721,13 +716,13 @@ export struct CoursePage {
         } else {
           refreshed = await this.loadCurrentArchiveCourses();
         }
-        this.refreshKey = this.refreshKey + 1;
       }
       if (!refreshed) {
         message = this.errorMsg || '刷新未完成，请稍后重试';
-      }
-      // 如果没有可用课表，等到首批课程真正加载出来再播放。
-      if (refreshed && !animatedVisibleCourses) {
+      } else {
+        // 课表块重建与入场动画在同一次提交里生效：刷新成功后才陆续出现，
+        // 刷新失败时保留当前画面，不播“看起来成功了”的假动画。
+        this.refreshKey = this.refreshKey + 1;
         this.entranceKey += 1;
       }
     } catch (error) {
