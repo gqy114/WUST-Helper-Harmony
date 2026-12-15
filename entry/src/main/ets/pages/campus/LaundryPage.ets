@@ -1,6 +1,7 @@
 import { promptAction, router } from '@kit.ArkUI';
 import { CampusHomeApi, LaundryBuilding, LaundryMachine, LaundryShop, Washer } from '../../net/CampusHomeApi';
-import { LaundryFavorite, LaundryFavorites, laundryBuildingKey, migrateLaundryFavorites } from '../../model/LaundryFavorites';
+import { LaundryFavorite, LaundryFavorites, isLaundryEndpointUnsupported, laundryBuildingKey, migrateLaundryFavorites,
+  removeLegacyFavorite } from '../../model/LaundryFavorites';
 import { AppStorage } from '../../store/AppStorage';
 
 const BUILDINGS_KEY: string = 'watchedLaundryBuildings';
@@ -13,6 +14,10 @@ const MUTED: Resource = $r('sys.color.ohos_id_color_text_secondary');
 interface ShopSnapshot {
   shopId: string;
   buildings: LaundryBuilding[];
+}
+
+interface ShopOption {
+  value: string;
 }
 
 @Entry
@@ -28,11 +33,22 @@ struct LaundryPage {
   @State private refreshingShop: string = '';
   @State private picking: boolean = false;
   @State private message: string = '';
+  /** 楼栋接口不可用时回退到旧版「按洗衣机关注」。 */
+  @State private legacyMode: boolean = false;
+  @State private legacySelected: number = -1;
+  @State private legacyAvailable: string[] = [];
+  @State private legacySaved: Washer[] = [];
+  @State private legacySnapshots: Record<string, string[]> = {};
   private sid: string = '';
   private epoch: number = -1;
   private alive: boolean = true;
+  private pendingShops: string[] = [];
+  private legacyLoading: boolean = false;
 
-  aboutToAppear(): void { this.load(); }
+  aboutToAppear(): void {
+    this.alive = true;
+    this.load();
+  }
   aboutToDisappear(): void { this.alive = false; }
 
   private current(): boolean {
@@ -62,12 +78,121 @@ struct LaundryPage {
     } finally {
       this.busy = false;
     }
-    if (!this.current()) return;
+    if (!this.current() || this.legacyMode) return;
     const ids = new Set(this.favorites.buildings.map((item: LaundryFavorite) => item.shopId)
       .concat(this.favorites.legacy.map((item: Washer) => item.shopId)));
-    for (const id of ids) {
-      if (this.picking || this.busy || !this.current()) break;
-      await this.refresh(id);
+    const list: string[] = [];
+    ids.forEach((id: string) => list.push(id));
+    for (let index = 0; index < list.length; index++) {
+      if (this.picking || this.busy || this.legacyMode || !this.current()) {
+        // 用户中途打开了选择器：记下剩余洗衣点，等回到看板再补刷。
+        this.pendingShops = list.slice(index);
+        break;
+      }
+      await this.refresh(list[index]);
+    }
+  }
+
+  /** 依次补刷被用户操作打断的洗衣点。 */
+  private async drainPending(): Promise<void> {
+    while (this.pendingShops.length > 0 && !this.picking && !this.busy && !this.legacyMode && this.current()) {
+      const next: string = this.pendingShops[0];
+      this.pendingShops = this.pendingShops.slice(1);
+      await this.refresh(next);
+    }
+  }
+
+  private fallbackToLegacy(error: Error | string | undefined): boolean {
+    if (!isLaundryEndpointUnsupported(error)) return false;
+    this.legacyMode = true;
+    this.picking = false;
+    this.shop = undefined;
+    this.message = '';
+    return true;
+  }
+
+  /** 旧版按机器关注：从原偏好读取并刷新空闲名单。 */
+  private async loadLegacy(): Promise<void> {
+    if (this.legacyLoading || !this.current()) return;
+    this.legacyLoading = true;
+    try {
+      try {
+        const items = JSON.parse(await AppStorage.getInstance()
+          .getSettingString(LEGACY_KEY + ':' + this.sid, '[]')) as Washer[];
+        if (this.current() && Array.isArray(items)) this.legacySaved = items;
+      } catch {
+        this.legacySaved = [];
+      }
+      if (!this.current()) return;
+      if (this.legacySaved.length === 0 && this.favorites.legacy.length > 0) {
+        this.legacySaved = this.favorites.legacy.slice();
+      }
+      await this.refreshLegacy();
+    } finally {
+      this.legacyLoading = false;
+    }
+  }
+
+  private async refreshLegacy(): Promise<void> {
+    if (this.busy || !this.current()) return;
+    this.busy = true;
+    this.message = '';
+    try {
+      if (!this.shops.length) this.shops = await CampusHomeApi.shops();
+      if (!this.current()) return;
+      const shop = this.legacySelected >= 0 ? this.shops[this.legacySelected] : undefined;
+      const ids = Array.from(new Set(this.legacySaved.map((item: Washer) => item.shopId)));
+      if (shop && !ids.includes(shop.id)) ids.push(shop.id);
+      const result: Record<string, string[]> = {};
+      let hasError = false;
+      await Promise.all(ids.map(async (id: string): Promise<void> => {
+        try { result[id] = await CampusHomeApi.machines(id); } catch { hasError = true; }
+      }));
+      if (!this.current()) return;
+      this.legacySnapshots = result;
+      this.legacyAvailable = shop ? (result[shop.id] ?? []) : [];
+      if (hasError) this.message = '部分楼栋查询失败，请刷新重试';
+    } catch (error) {
+      if (this.current()) this.message = (error as Error).message || '洗衣机查询失败';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async saveLegacy(items: Washer[]): Promise<void> {
+    if (this.busy || !this.current() || items.length > 100) return;
+    this.busy = true;
+    try {
+      await AppStorage.getInstance().setSettingString(LEGACY_KEY + ':' + this.sid, JSON.stringify(items));
+      if (this.current()) this.legacySaved = items;
+    } catch {
+      if (this.current()) this.message = '保存关注失败，请重试';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private followLegacy(machineName: string): void {
+    const shop = this.legacySelected >= 0 ? this.shops[this.legacySelected] : undefined;
+    if (!shop || !this.current()) return;
+    if (this.legacySaved.some((item: Washer) => item.shopId === shop.id && item.machineName === machineName)) return;
+    this.saveLegacy(this.legacySaved.concat([{ shopId: shop.id, shopName: shop.name, machineName }]));
+  }
+
+  private legacyState(item: Washer): string {
+    const snapshot = this.legacySnapshots[item.shopId];
+    return snapshot ? (snapshot.includes(item.machineName) ? '空闲' : '当前未空闲') : '状态未知';
+  }
+
+  private async removeLegacy(item: Washer): Promise<void> {
+    if (this.busy || !this.current()) return;
+    this.busy = true;
+    try {
+      await this.persist(removeLegacyFavorite(this.favorites, item));
+    } catch {
+      if (this.current()) this.message = '旧关注移除失败，请重试';
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -78,7 +203,7 @@ struct LaundryPage {
   }
 
   private async refresh(shopId: string): Promise<void> {
-    if (this.busy || !this.current()) return;
+    if (this.busy || !this.current() || this.legacyMode) return;
     this.busy = true;
     this.refreshingShop = shopId;
     this.message = '';
@@ -94,13 +219,14 @@ struct LaundryPage {
         if (next.legacy.length !== this.favorites.legacy.length) await this.persist(next);
       }
     } catch (error) {
-      if (this.current()) {
+      if (this.current() && !this.fallbackToLegacy(error as Error)) {
         this.failures = this.failures.filter((id: string) => id !== shopId).concat([shopId]);
         this.message = (error as Error).message || '楼栋状态刷新失败';
       }
     } finally {
       this.busy = false;
       this.refreshingShop = '';
+      if (this.legacyMode && this.current()) this.loadLegacy();
     }
   }
 
@@ -137,8 +263,13 @@ struct LaundryPage {
       const shops = await CampusHomeApi.shops();
       if (this.current()) this.shops = shops;
     } catch (error) {
-      if (this.current()) this.message = (error as Error).message || '洗衣点加载失败';
-    } finally { this.busy = false; }
+      if (this.current() && !this.fallbackToLegacy(error as Error)) {
+        this.message = (error as Error).message || '洗衣点加载失败';
+      }
+    } finally {
+      this.busy = false;
+      if (this.legacyMode && this.current()) this.loadLegacy();
+    }
   }
 
   private async selectShop(shop: LaundryShop): Promise<void> {
@@ -153,8 +284,13 @@ struct LaundryPage {
       this.updateSnapshot(shop.id, buildings);
       this.choices = buildings;
     } catch (error) {
-      if (this.current()) this.message = (error as Error).message || '楼栋加载失败';
-    } finally { this.busy = false; }
+      if (this.current() && !this.fallbackToLegacy(error as Error)) {
+        this.message = (error as Error).message || '楼栋加载失败';
+      }
+    } finally {
+      this.busy = false;
+      if (this.legacyMode && this.current()) this.loadLegacy();
+    }
   }
 
   private async addBuilding(item: LaundryBuilding): Promise<void> {
@@ -172,6 +308,7 @@ struct LaundryPage {
       }
     } catch { this.message = '楼栋保存失败，请重试'; }
     finally { this.busy = false; }
+    this.drainPending();
   }
 
   private async remove(item: LaundryFavorite): Promise<void> {
@@ -197,8 +334,12 @@ struct LaundryPage {
   private back(): void {
     if (this.picking) {
       this.message = '';
-      if (this.shop) this.shop = undefined;
-      else this.picking = false;
+      if (this.shop) {
+        this.shop = undefined;
+      } else {
+        this.picking = false;
+        this.drainPending();
+      }
     } else {
       router.back();
     }
@@ -220,8 +361,15 @@ struct LaundryPage {
       Text(this.picking ? (this.shop ? '选择楼栋' : '选择洗衣点') : '洗衣机')
         .fontSize(20).fontWeight(FontWeight.Bold).fontColor(Color.White).layoutWeight(1)
       if (!this.picking) {
-        Text('+').fontSize(31).fontColor(Color.White).textAlign(TextAlign.Center).width(48).height(48)
-          .accessibilityText('添加楼栋').enabled(!this.busy).onClick(() => this.openPicker())
+        if (this.legacyMode) {
+          Row() {
+            Image($r('app.media.refresh')).width(24).height(24).fillColor(Color.White)
+          }.width(48).height(48).justifyContent(FlexAlign.Center).accessibilityText('刷新')
+            .enabled(!this.busy).onClick(() => { this.refreshLegacy(); })
+        } else {
+          Text('+').fontSize(31).fontColor(Color.White).textAlign(TextAlign.Center).width(48).height(48)
+            .accessibilityText('添加楼栋').enabled(!this.busy).onClick(() => this.openPicker())
+        }
       }
     }.height(56).width('100%').padding({ left: 8, right: 8 }).backgroundColor(TOOLBAR)
   }
@@ -308,6 +456,57 @@ struct LaundryPage {
   }
 
   @Builder
+  private legacyBoard() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Text('楼栋状态接口暂不可用，已切换为按洗衣机关注').fontSize(13).fontColor(MUTED).width('100%')
+        if (this.message) Text(this.message).fontSize(13).fontColor(MUTED).width('100%')
+        if (this.shops.length) {
+          Select(this.shops.map((item: LaundryShop): ShopOption => ({ value: item.name })))
+            .value(this.shops[this.legacySelected]?.name ?? '选择楼栋')
+            .selected(this.legacySelected).enabled(!this.busy)
+            .onSelect((index: number) => {
+              this.legacySelected = index;
+              this.legacyAvailable = [];
+              this.refreshLegacy();
+            })
+        }
+        if (this.busy) LoadingProgress().width(32).height(32).color(ACCENT)
+        if (this.legacySaved.length) {
+          Text('关注的洗衣机').fontWeight(FontWeight.Bold).width('100%')
+          ForEach(this.legacySaved, (item: Washer) => {
+            Row() {
+              Column({ space: 4 }) {
+                Text(item.machineName).fontWeight(FontWeight.Bold)
+                Text(item.shopName + ' · ' + this.legacyState(item)).fontSize(13).fontColor(MUTED)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Button('取消关注').enabled(!this.busy).onClick(() => this.saveLegacy(this.legacySaved.filter(
+                (other: Washer) => other.shopId !== item.shopId || other.machineName !== item.machineName)))
+            }.width('100%').padding(12).borderRadius(12)
+              .backgroundColor($r('sys.color.ohos_id_color_background'))
+          }, (item: Washer) => item.shopId + ':' + item.machineName + ':' + this.legacyState(item))
+        } else {
+          Text('选择楼栋后可关注空闲洗衣机').fontSize(14).fontColor(MUTED).width('100%')
+        }
+        if (this.legacySelected >= 0) {
+          Text('当前空闲').fontWeight(FontWeight.Bold).width('100%')
+          if (!this.busy && !this.message && !this.legacyAvailable.length) {
+            Text('此楼栋暂无空闲洗衣机').fontSize(14).fontColor(MUTED)
+          }
+          ForEach(this.legacyAvailable, (name: string) => {
+            Row() {
+              Text(name).fontSize(15).layoutWeight(1)
+              Button('关注').fontSize(14).fontColor(Color.White).backgroundColor(TOOLBAR)
+                .enabled(!this.busy).onClick(() => this.followLegacy(name))
+            }.width('100%').padding(12).borderRadius(12)
+              .backgroundColor($r('sys.color.ohos_id_color_background'))
+          }, (name: string) => name)
+        }
+      }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+    }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+  }
+
+  @Builder
   private board() {
     if (!this.favorites.buildings.length && !this.favorites.legacy.length) {
       Column({ space: 16 }) {
@@ -330,10 +529,12 @@ struct LaundryPage {
             Column({ space: 8 }) {
               Text('待匹配的旧关注').fontSize(15).fontWeight(FontWeight.Bold).width('100%')
               ForEach(this.favorites.legacy, (item: Washer) => {
-                Row() {
+                Row({ space: 8 }) {
                   Text(item.shopName + ' · ' + item.machineName).fontSize(13).layoutWeight(1)
                   Button('重试').fontColor(ACCENT).backgroundColor(MINT).height(30).enabled(!this.busy)
                     .onClick(() => this.refresh(item.shopId))
+                  Button('移除').fontColor(MUTED).backgroundColor('#EDF0EF').height(30).enabled(!this.busy)
+                    .onClick(() => this.removeLegacy(item))
                 }.width('100%')
               }, (item: Washer) => laundryBuildingKey(item.shopId, item.machineName))
             }.width('100%').padding(14).borderRadius(12).backgroundColor($r('sys.color.ohos_id_color_background'))
@@ -349,7 +550,8 @@ struct LaundryPage {
   build() {
     Column() {
       this.laundryHeader()
-      if (this.picking) this.picker()
+      if (this.picking && !this.legacyMode) this.picker()
+      else if (this.legacyMode) this.legacyBoard()
       else this.board()
     }.width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_sub_background'))
   }

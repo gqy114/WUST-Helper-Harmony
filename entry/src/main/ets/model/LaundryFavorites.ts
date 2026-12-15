@@ -41,3 +41,19 @@ export function migrateLaundryFavorites(current: LaundryFavorites, shopId: strin
   });
   return { buildings, legacy };
 }
+
+/** 楼栋接口不存在/未开放时（HTTP 404/405/501 或明确提示不支持），页面需要回退到旧版按机器关注。 */
+export function isLaundryEndpointUnsupported(error: Error | string | undefined): boolean {
+  const message = error instanceof Error ? error.message : (error || '');
+  return /HTTP\s*(404|405|501)|not\s*found|not\s*supported|暂不支持/i.test(message);
+}
+
+/** 移除一条待匹配的旧关注；匹配不到时原样返回，避免误改其他记录。 */
+export function removeLegacyFavorite(current: LaundryFavorites, item: Washer): LaundryFavorites {
+  const index = current.legacy.findIndex((row: Washer) =>
+    row.shopId === item.shopId && row.machineName === item.machineName);
+  if (index < 0) return current;
+  const legacy = current.legacy.slice();
+  legacy.splice(index, 1);
+  return { buildings: current.buildings.slice(), legacy };
+}
