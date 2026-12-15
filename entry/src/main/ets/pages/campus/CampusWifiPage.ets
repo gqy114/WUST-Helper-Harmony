@@ -1,8 +1,8 @@
 import { connection } from '@kit.NetworkKit';
-import { router } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
 import { campusJson } from '../../net/CampusHomeApi';
+import { RouterUtil } from '../../utils/RouterUtil';
 
 interface PortalTitle { title?: string; }
 interface PortalConfig { config?: PortalTitle; }
@@ -31,6 +31,13 @@ struct CampusWifiPage {
   @State private busy: boolean = false;
 
   onPageShow(): void { this.refresh(); }
+
+  /** 系统返回：本页是路由栈根页面（应用恢复/直达打开）时回主页，不再直接退出到桌面。 */
+  onBackPress(): boolean {
+    if (RouterUtil.canGoBack()) return false;
+    RouterUtil.back();
+    return true;
+  }
 
   private async refresh(): Promise<void> {
     if (this.busy) return;
@@ -133,7 +140,7 @@ struct CampusWifiPage {
 
   build() {
     Column() {
-      CampusToolHeader({ title: '校园 WiFi', accent: ACCENT, filled: true, back: () => router.back(), refresh: () => { this.refresh(); } })
+      CampusToolHeader({ title: '校园 WiFi', accent: ACCENT, filled: true, back: () => RouterUtil.back(), refresh: () => { this.refresh(); } })
 
       Column() {
         Blank()
