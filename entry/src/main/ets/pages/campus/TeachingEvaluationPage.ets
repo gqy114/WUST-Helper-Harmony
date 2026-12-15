@@ -198,6 +198,11 @@ struct TeachingEvaluationPage {
             .fontSize(13).fontColor(MUTED).width('100%')
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Text(isEvaluationBatchOpen(batch) ? '进行中' : '非开放期')
+        .fontSize(12).fontWeight(FontWeight.Medium)
+        .fontColor(isEvaluationBatchOpen(batch) ? ACCENT : '#925308')
+        .backgroundColor(isEvaluationBatchOpen(batch) ? '#E5F4EE' : '#FFF1DA')
+        .borderRadius(9).padding({ left: 8, right: 8, top: 4, bottom: 4 })
       Text('›').fontSize(22).fontColor(MUTED)
     }.width('100%').padding(16).backgroundColor(CARD).borderRadius(10)
       .enabled(!this.busy).onClick(() => this.openBatch(batch))
@@ -216,7 +221,7 @@ struct TeachingEvaluationPage {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
         Text(course.name).fontSize(17).fontWeight(FontWeight.Bold).layoutWeight(1)
-        Text(this.completed(course) ? '已提交' : (course.evaluated || !open ? '未提交' : '待评价'))
+        Text(this.completed(course) ? '已提交' : (course.evaluated ? '已填写未提交' : (open ? '待评价' : '未提交')))
           .fontSize(12).fontWeight(FontWeight.Medium)
           .fontColor(this.completed(course) ? ACCENT : '#925308')
           .backgroundColor(this.completed(course) ? '#E5F4EE' : '#FFF1DA')
@@ -225,8 +230,7 @@ struct TeachingEvaluationPage {
       Text([course.teacher, course.category].filter((value?: string) => !!value).join('  '))
         .fontSize(13).fontColor(MUTED).width('100%')
       Row() {
-        Text(this.completed(course) && course.score ? '得分  ' + course.score :
-          (course.evaluated && !this.completed(course) ? '已填写' : ''))
+        Text(this.completed(course) && course.score ? '得分  ' + course.score : '')
           .fontSize(13).fontWeight(FontWeight.Medium).fontColor(ACCENT).layoutWeight(1)
         if (course.query && (this.completed(course) || open)) {
           Text(this.completed(course) ? '查看  ›' : '去评价  ›').fontSize(13).fontColor(ACCENT)

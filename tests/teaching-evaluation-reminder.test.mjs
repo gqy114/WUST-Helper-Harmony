@@ -8,7 +8,7 @@ const read = path => readFile(new URL('../entry/src/main/ets/' + path, import.me
 const model = await import('data:text/javascript;base64,' +
   Buffer.from(stripTypeScriptTypes(await read('model/TeachingEvaluation.ts'))).toString('base64'));
 
-async function harness(initialBatches = ['a']) {
+async function harness(initialBatches = ['a'], end = '2099-12-31') {
   let epoch = 10;
   let sid = 'first';
   let enabled = true;
@@ -44,7 +44,7 @@ async function harness(initialBatches = ['a']) {
     } },
     '../net/CampusHomeApi': { CampusHomeApi: { async evaluation(path, body, silent) {
       calls.push([path, silent]);
-      if (path === 'batches') return batches.map(query => ({ query }));
+      if (path === 'batches') return batches.map(query => (end ? { query, end } : { query }));
       const result = courses.get(body.batchQuery);
       if (!result) throw new Error('offline');
       return result;
@@ -83,6 +83,51 @@ test('按北京时间判断开放期，已填写但未提交的课程仍待评',
   assert.equal(model.isEvaluationBatchOpen(batch, Date.parse('2026-12-13T16:00:00Z')), true);
   assert.equal(model.isEvaluationBatchOpen(batch, Date.parse('2026-12-25T16:00:00Z')), false);
   assert.equal(model.pendingEvaluationCount([{ evaluated: true, submitted: false }, { submitted: true }]), 1);
+  assert.equal(model.hasEvaluationDeadline({ end: '2026-12-25 23:59' }), true);
+  assert.equal(model.hasEvaluationDeadline({ end: '2026-12-25' }), true);
+  assert.equal(model.hasEvaluationDeadline({ end: '' }), false);
+  assert.equal(model.hasEvaluationDeadline({ start: '2026-12-01' }), false);
+});
+
+test('没有截止日期的批次不请求课程、不提醒', async () => {
+  const h = await harness(['a'], '');
+  await h.check();
+  assert.equal(h.messages.length, 0);
+  assert.ok(h.calls.every(([path]) => path === 'batches'), '无截止日期的批次不应继续请求课程');
+});
+
+test('批次交完或关闭后从去重记录移除，再次出现待评课程会重新提醒', async () => {
+  const h = await harness(['a']);
+  await h.check();
+  assert.equal(h.messages.length, 1);
+  h.courses.set('a', [{ submitted: true }]);
+  await h.check();
+  assert.deepEqual(h.settings.get('teachingEvaluationNotified:first'), '[]');
+  // 同一批次新增待评课程（剩余课程再次出现）应重新提醒一次。
+  h.courses.set('a', [{ submitted: false }]);
+  await h.check();
+  assert.equal(h.messages.length, 2);
+  // 仍待评时再次检查不重复提醒。
+  await h.check();
+  assert.equal(h.messages.length, 2);
+});
+
+test('课程拉取失败时保留已提醒记录，恢复后不重复提醒', async () => {
+  const h = await harness(['a']);
+  await h.check();
+  assert.equal(h.messages.length, 1);
+  h.courses.delete('a');
+  await h.check();
+  assert.equal(h.settings.get('teachingEvaluationNotified:first'), '["a"]', '拉取失败不应清掉去重记录');
+  h.courses.set('a', [{ submitted: false }]);
+  await h.check();
+  assert.equal(h.messages.length, 1, '恢复后同一批次仍待评不应重复提醒');
+});
+
+test('页面：批次显示开放状态，已填写未提交文案统一', async () => {
+  const page = await readFile(new URL('../entry/src/main/ets/pages/campus/TeachingEvaluationPage.ets', import.meta.url), 'utf8');
+  assert.match(page, /isEvaluationBatchOpen\(batch\) \? '进行中' : '非开放期'/, '批次卡缺少状态标签');
+  assert.match(page, /course\.evaluated \? '已填写未提交'/, '已填写未提交文案缺失');
 });
 
 test('新批次发一次通知并直达学生评价，部分失败时保留提醒，全部交完后撤销', async () => {

@@ -2,7 +2,7 @@ import { common, wantAgent } from '@kit.AbilityKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { CampusHomeApi } from '../net/CampusHomeApi';
 import type { EvaluationBatch, EvaluationCourse } from '../net/CampusHomeApi';
-import { isEvaluationBatchOpen, pendingEvaluationCount } from '../model/TeachingEvaluation';
+import { hasEvaluationDeadline, isEvaluationBatchOpen, pendingEvaluationCount } from '../model/TeachingEvaluation';
 import { AppStorage } from '../store/AppStorage';
 
 const NOTIFICATION_ID: number = 1413830145;
@@ -46,48 +46,62 @@ export class TeachingEvaluationReminder {
       if (!Array.isArray(batches)) return;
       let remaining = 0;
       let checkedAll = true;
-      const unseen: string[] = [];
+      // 本次仍在待评的批次；需要保留去重记录的批次；拉取失败无法判断的批次。
+      const pendingQueries: string[] = [];
+      const failedQueries: string[] = [];
       for (const batch of batches) {
         if (!TeachingEvaluationReminder.isCurrent(epoch)) return;
-        if (!isEvaluationBatchOpen(batch)) continue;
+        if (!hasEvaluationDeadline(batch) || !isEvaluationBatchOpen(batch)) continue;
         try {
           const courses = await CampusHomeApi.evaluation<EvaluationCourse[]>('courses', { batchQuery: batch.query }, true);
           if (!Array.isArray(courses)) {
             checkedAll = false;
+            failedQueries.push(batch.query);
             continue;
           }
           const count = pendingEvaluationCount(courses);
           remaining += count;
-          if (count && !seen.includes(batch.query) && !unseen.includes(batch.query)) unseen.push(batch.query);
+          if (count > 0 && !pendingQueries.includes(batch.query)) pendingQueries.push(batch.query);
         } catch {
           checkedAll = false;
+          failedQueries.push(batch.query);
         }
       }
       if (!TeachingEvaluationReminder.isCurrent(epoch)) return;
+      // 已交完/已关闭的批次从去重记录中移除：之后同一批次再出现待评课程会重新提醒；
+      // 拉取失败的批次保留原记录，避免网络抖动导致重复通知。
+      const nextSeen: string[] = seen.filter((query: string) =>
+        pendingQueries.includes(query) || failedQueries.includes(query));
+      const unseen: string[] = pendingQueries.filter((query: string) => !seen.includes(query));
+      const removed = nextSeen.length !== seen.length;
       if (!remaining && checkedAll) await TeachingEvaluationReminder.cancel();
-      if (!unseen.length || !await TeachingEvaluationReminder.ensurePermission(context, epoch)) return;
-
-      const agent = await wantAgent.getWantAgent({
-        wants: [{ bundleName: context.abilityInfo.bundleName, abilityName: context.abilityInfo.name,
-          parameters: { widgetRoute: 'pages/campus/TeachingEvaluationPage' } }],
-        operationType: wantAgent.OperationType.START_ABILITY,
-        requestCode: NOTIFICATION_ID,
-        wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
-      });
-      if (!TeachingEvaluationReminder.isCurrent(epoch)) return;
-      await notificationManager.publish({
-        id: NOTIFICATION_ID, wantAgent: agent, tapDismissed: true,
-        notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
-        content: {
-          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-          normal: { title: '你有未完成的教学评价', text: `有 ${remaining} 门课程待提交，点击查看学生评价。` },
-        },
-      });
-      if (!storage.isSessionCurrent(epoch)) {
-        await TeachingEvaluationReminder.cancel();
+      if (unseen.length > 0 && await TeachingEvaluationReminder.ensurePermission(context, epoch)) {
+        const agent = await wantAgent.getWantAgent({
+          wants: [{ bundleName: context.abilityInfo.bundleName, abilityName: context.abilityInfo.name,
+            parameters: { widgetRoute: 'pages/campus/TeachingEvaluationPage' } }],
+          operationType: wantAgent.OperationType.START_ABILITY,
+          requestCode: NOTIFICATION_ID,
+          wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
+        });
+        if (!TeachingEvaluationReminder.isCurrent(epoch)) return;
+        await notificationManager.publish({
+          id: NOTIFICATION_ID, wantAgent: agent, tapDismissed: true,
+          notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
+          content: {
+            notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+            normal: { title: '你有未完成的教学评价', text: `有 ${remaining} 门课程待提交，点击查看学生评价。` },
+          },
+        });
+        if (!storage.isSessionCurrent(epoch)) {
+          await TeachingEvaluationReminder.cancel();
+          return;
+        }
+        await storage.setSettingString(key, JSON.stringify(nextSeen.concat(unseen).slice(-128)));
         return;
       }
-      await storage.setSettingString(key, JSON.stringify(seen.concat(unseen).slice(-128)));
+      if (removed && storage.isSessionCurrent(epoch)) {
+        await storage.setSettingString(key, JSON.stringify(nextSeen.slice(-128)));
+      }
     } catch {
       // 评教提醒使用已有会话，失败时保留已提醒记录并等待下次前台检查。
     } finally {
