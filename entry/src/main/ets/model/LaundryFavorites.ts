@@ -10,6 +10,7 @@ export interface LaundryFavorites {
   buildings: LaundryFavorite[];
   legacy: Washer[];
   removedLegacy?: string[];
+  fallback?: Washer[];
 }
 
 export function laundryBuildingKey(shopId: string, building: string): string {
@@ -40,7 +41,7 @@ export function migrateLaundryFavorites(current: LaundryFavorites, shopId: strin
     }
     return false;
   });
-  return { buildings, legacy, removedLegacy: current.removedLegacy };
+  return { buildings, legacy, removedLegacy: current.removedLegacy, fallback: current.fallback };
 }
 
 /** 楼栋接口不存在/未开放时（HTTP 404/405/501 或明确提示不支持），页面需要回退到旧版按机器关注。 */
@@ -57,5 +58,21 @@ export function removeLegacyFavorite(current: LaundryFavorites, item: Washer): L
   const legacy = current.legacy.slice();
   legacy.splice(index, 1);
   return { buildings: current.buildings.slice(), legacy,
-    removedLegacy: (current.removedLegacy ?? []).concat([laundryBuildingKey(item.shopId, item.machineName)]) };
+    removedLegacy: (current.removedLegacy ?? []).concat([laundryBuildingKey(item.shopId, item.machineName)]),
+    fallback: current.fallback?.filter((row: Washer) =>
+      row.shopId !== item.shopId || row.machineName !== item.machineName) };
+}
+
+export function syncLaundryFallback(current: LaundryFavorites, previous: Washer[], items: Washer[]): LaundryFavorites {
+  const key = (item: Washer): string => laundryBuildingKey(item.shopId, item.machineName);
+  const before = new Set(previous.map(key));
+  const after = new Set(items.map(key));
+  const pending = new Set(current.legacy.map(key));
+  return {
+    buildings: current.buildings,
+    legacy: current.legacy.filter((row: Washer) => !before.has(key(row)) || after.has(key(row)))
+      .concat(items.filter((row: Washer) => !before.has(key(row)) && !pending.has(key(row)))),
+    removedLegacy: (current.removedLegacy ?? []).filter((value: string) => !after.has(value)),
+    fallback: items,
+  };
 }

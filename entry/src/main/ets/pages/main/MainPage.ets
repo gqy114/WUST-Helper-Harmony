@@ -21,6 +21,7 @@ import { display } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { AppUpdateService } from '../../service/AppUpdateService';
+import { TeachingEvaluationReminder } from '../../service/TeachingEvaluationReminder';
 import { CampusWallApi } from '../../net/CampusWallApi';
 
 // ═══════════════════════════════════════════════ 常量 ═══════════════════════════════════════════════
@@ -642,7 +643,10 @@ struct MainPage {
   /** 教务失效不退出 App，仅在后台尝试恢复。 */
   private async verifyLoginState(): Promise<void> {
     try {
-      await TeachingSessionService.ensureSession(false);
+      const valid = await TeachingSessionService.ensureSession(false);
+      if (valid) {
+        TeachingEvaluationReminder.check(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      }
       // Token 有效，后台静默刷新 AppAuth
       this.silentRefreshAppAuth();
     } catch {

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const source = await readFile(new URL('../entry/src/main/ets/model/LaundryFavorites.ts', import.meta.url), 'utf8');
-const { migrateLaundryFavorites, isLaundryEndpointUnsupported, removeLegacyFavorite } = await import(
+const { migrateLaundryFavorites, isLaundryEndpointUnsupported, removeLegacyFavorite, syncLaundryFallback } = await import(
   'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
 const page = await readFile(new URL('../entry/src/main/ets/pages/campus/LaundryPage.ets', import.meta.url), 'utf8');
 
@@ -82,7 +82,7 @@ test('页面：返回恢复 alive、旧关注有移除、接口不存在时回�
 });
 
 test('旧关注取消、写入失败和切号时保留记录，确认删除可跨重进并同步旧界面', async () => {
-  const methods = ['current', 'load', 'loadLegacy', 'removeLegacy', 'persist'].map(name => {
+  const methods = ['current', 'load', 'loadLegacy', 'saveLegacy', 'removeLegacy', 'persist'].map(name => {
     const match = page.match(new RegExp(`^  private (?:async )?${name}\\([\\s\\S]*?^  \\}`, 'm'));
     assert.ok(match, name);
     return match[0];
@@ -108,7 +108,7 @@ test('旧关注取消、写入失败和切号时保留记录，确认删除可�
   };
   const Page = runInNewContext(stripTypeScriptTypes(`(class { ${methods} })`), {
     BUILDINGS_KEY: 'buildings', LEGACY_KEY: 'legacy', ACCENT: '#087854',
-    AppStorage: { getInstance: () => storage }, removeLegacyFavorite,
+    AppStorage: { getInstance: () => storage }, removeLegacyFavorite, syncLaundryFallback,
     laundryBuildingKey: (shop, name) => JSON.stringify([shop, name]),
     promptAction: { showDialog: () => choose() },
   });
@@ -147,4 +147,26 @@ test('旧关注取消、写入失败和切号时保留记录，确认删除可�
   assert.equal(reopened.favorites.legacy.length, 1);
   await reopened.loadLegacy();
   assert.deepEqual(JSON.parse(JSON.stringify(reopened.legacySaved)), [other]);
+  fail = true;
+  await reopened.saveLegacy([]);
+  assert.equal(reopened.legacySaved.length, 1);
+  fail = false;
+  await reopened.saveLegacy([]);
+  const cleared = await open();
+  await cleared.loadLegacy();
+  assert.equal(cleared.legacySaved.length, 0);
+  assert.deepEqual(JSON.parse(data.get('buildings:A')), {
+    buildings, legacy: [], removedLegacy: ['["huangjiahu","同名"]'], fallback: [],
+  });
+  data.set('buildings:A', JSON.stringify(initial));
+  data.set('legacy:A', '[]');
+  const previouslyCleared = await open();
+  await previouslyCleared.loadLegacy();
+  assert.equal(previouslyCleared.legacySaved.length, 0);
+  assert.equal(previouslyCleared.favorites.legacy.length, 0);
+  data.set('buildings:A', JSON.stringify(initial));
+  data.delete('legacy:A');
+  const uninitialized = await open();
+  await uninitialized.loadLegacy();
+  assert.equal(uninitialized.legacySaved.length, 2);
 });

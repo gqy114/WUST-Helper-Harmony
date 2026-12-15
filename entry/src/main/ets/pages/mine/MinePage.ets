@@ -28,6 +28,7 @@ import { UserInfo } from '../../model/UserInfoModel';
 import { AppUpdateResult, AppUpdateService } from '../../service/AppUpdateService';
 import { CampusWallApi, CampusRedFlowerRank, CampusRedFlowerRanking } from '../../net/CampusWallApi';
 import { TeachingSessionService } from '../../service/TeachingSessionService';
+import { TeachingEvaluationReminder } from '../../service/TeachingEvaluationReminder';
 import { AppVersion } from '../../utils/AppVersion';
 
 const TAG = 'MinePage';
@@ -275,6 +276,7 @@ struct MinePage {
       if (studentId && !isGraduate) await clearSchoolOtp(studentId);
     });
     if (!cleared) throw new Error('登录状态已变更，请重试');
+    await TeachingEvaluationReminder.cancel();
     CourseStore.getInstance().setCourses([]);
     CourseReminderService.refreshInBackground();
     await StorageUtil.clearLoginInfo();

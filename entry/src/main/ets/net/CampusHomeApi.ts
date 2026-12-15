@@ -33,7 +33,15 @@ export interface LaundryBuilding {
   machines: LaundryMachine[];
 }
 export interface EvaluationBatch { query: string; name: string; term: string; start: string; end: string; }
-export interface EvaluationCourse { query: string; name: string; teacher: string; evaluated?: boolean; submitted?: boolean; }
+export interface EvaluationCourse {
+  query: string;
+  name: string;
+  teacher: string;
+  category?: string;
+  score?: string;
+  evaluated?: boolean;
+  submitted?: boolean;
+}
 export interface EvaluationOption { id: string; label: string; selected?: boolean; score?: number; }
 export interface EvaluationQuestion { id: string; title: string; options: EvaluationOption[]; }
 export interface EvaluationForm {
@@ -116,11 +124,11 @@ export class CampusHomeApi {
     return CampusHomeApi.laundry<LaundryBuilding[]>('buildings?shopId=' + encodeURIComponent(shopId) + buildings);
   }
 
-  static async evaluation<T>(path: string, body?: EvalRequest): Promise<T> {
+  static async evaluation<T>(path: string, body?: EvalRequest, silent: boolean = false): Promise<T> {
     const storage = AppStorage.getInstance();
     const epoch = storage.getSessionEpoch();
     if (await storage.getIsGraduate()) throw new Error('学生评价当前仅支持本科教务');
-    if (!await TeachingSessionService.ensureSession() || !storage.isSessionCurrent(epoch)) {
+    if ((!silent && !await TeachingSessionService.ensureSession()) || !storage.isSessionCurrent(epoch)) {
       throw new Error('教务会话已失效，请重新登录');
     }
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -128,9 +136,9 @@ export class CampusHomeApi {
       if (!cookie || !storage.isSessionCurrent(epoch)) throw new Error('教务会话已失效，请重新登录');
       const result = await campusJson<Envelope<T>>(DEVICE_LOGIN_BASE + EVALUATION + '/' + path,
         { Cookie: cookie, Platform: 'harmony', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-        body ? JSON.stringify(body) : undefined, 120000);
+        body ? JSON.stringify(body) : undefined, silent ? 15000 : 120000);
       if (!storage.isSessionCurrent(epoch)) throw new Error('账号已切换，请重新打开学生评价');
-      if (result.code !== 401 || path === 'submit' || attempt > 0) return unwrap(result);
+      if (result.code !== 401 || silent || path === 'submit' || attempt > 0) return unwrap(result);
       if (!await TeachingSessionService.ensureSession(true)) break;
     }
     throw new Error('教务会话已失效，请重新登录');

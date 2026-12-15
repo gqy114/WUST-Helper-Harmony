@@ -1,7 +1,7 @@
 import { promptAction, router } from '@kit.ArkUI';
 import { CampusHomeApi, LaundryBuilding, LaundryMachine, LaundryShop, Washer } from '../../net/CampusHomeApi';
 import { LaundryFavorite, LaundryFavorites, isLaundryEndpointUnsupported, laundryBuildingKey, migrateLaundryFavorites,
-  removeLegacyFavorite } from '../../model/LaundryFavorites';
+  removeLegacyFavorite, syncLaundryFallback } from '../../model/LaundryFavorites';
 import { AppStorage } from '../../store/AppStorage';
 
 const BUILDINGS_KEY: string = 'watchedLaundryBuildings';
@@ -68,7 +68,15 @@ struct LaundryPage {
       const raw = await storage.getSettingString(key, '');
       if (this.current() && raw) {
         const saved = JSON.parse(raw) as LaundryFavorites;
-        if (Array.isArray(saved.buildings) && Array.isArray(saved.legacy)) this.favorites = saved;
+        if (Array.isArray(saved.buildings) && Array.isArray(saved.legacy)) {
+          this.favorites = saved;
+          if (!Array.isArray(saved.fallback)) {
+            const legacyRaw = await storage.getSettingString(LEGACY_KEY + ':' + this.sid, '');
+            if (legacyRaw === '[]' && this.current()) {
+              await this.persist(syncLaundryFallback(saved, saved.legacy, []));
+            }
+          }
+        }
       } else if (this.current()) {
         const previous = JSON.parse(await storage.getSettingString(LEGACY_KEY + ':' + this.sid, '[]')) as Washer[];
         if (this.current() && Array.isArray(previous)) this.favorites = { buildings: [], legacy: previous };
@@ -116,20 +124,23 @@ struct LaundryPage {
     if (this.legacyLoading || !this.current()) return;
     this.legacyLoading = true;
     try {
-      try {
-        const items = JSON.parse(await AppStorage.getInstance()
-          .getSettingString(LEGACY_KEY + ':' + this.sid, '[]')) as Washer[];
-        if (this.current() && Array.isArray(items)) this.legacySaved = items;
-      } catch {
-        this.legacySaved = [];
+      let items = this.favorites.fallback;
+      if (!Array.isArray(items)) {
+        const raw = await AppStorage.getInstance().getSettingString(LEGACY_KEY + ':' + this.sid, '');
+        if (raw) {
+          const stored = JSON.parse(raw) as Washer[];
+          if (!Array.isArray(stored)) throw new Error('关注记录无效');
+          items = stored;
+        } else {
+          items = this.favorites.legacy;
+        }
       }
       if (!this.current()) return;
-      if (this.legacySaved.length === 0 && this.favorites.legacy.length > 0) {
-        this.legacySaved = this.favorites.legacy.slice();
-      }
-      this.legacySaved = this.legacySaved.filter((item: Washer) =>
+      this.legacySaved = items.filter((item: Washer) =>
         !(this.favorites.removedLegacy ?? []).includes(laundryBuildingKey(item.shopId, item.machineName)));
       await this.refreshLegacy();
+    } catch {
+      if (this.current()) this.message = '关注记录读取失败，请重试';
     } finally {
       this.legacyLoading = false;
     }
@@ -165,15 +176,7 @@ struct LaundryPage {
     if (this.busy || !this.current() || items.length > 100) return;
     this.busy = true;
     try {
-      await AppStorage.getInstance().setSettingString(LEGACY_KEY + ':' + this.sid, JSON.stringify(items));
-      if (!this.current()) return;
-      const removed = this.favorites.removedLegacy ?? [];
-      const stillRemoved = removed.filter((key: string) => !items.some((item: Washer) =>
-        laundryBuildingKey(item.shopId, item.machineName) === key));
-      if (stillRemoved.length !== removed.length) {
-        await this.persist({ buildings: this.favorites.buildings, legacy: this.favorites.legacy,
-          removedLegacy: stillRemoved });
-      }
+      await this.persist(syncLaundryFallback(this.favorites, this.legacySaved, items));
       if (this.current()) this.legacySaved = items;
     } catch {
       if (this.current()) this.message = '保存关注失败，请重试';
@@ -319,7 +322,7 @@ struct LaundryPage {
         shopId: item.shopId, shopName: item.shopName || this.shop?.name || '', building: item.building,
       };
       await this.persist({ buildings: this.favorites.buildings.concat([next]), legacy: this.favorites.legacy,
-        removedLegacy: this.favorites.removedLegacy });
+        removedLegacy: this.favorites.removedLegacy, fallback: this.favorites.fallback });
       if (this.current()) {
         this.picking = false;
         this.shop = undefined;
@@ -345,6 +348,7 @@ struct LaundryPage {
           row.shopId !== item.shopId || row.building !== item.building),
         legacy: this.favorites.legacy,
         removedLegacy: this.favorites.removedLegacy,
+        fallback: this.favorites.fallback,
       });
     } catch { this.message = '楼栋移除失败，请重试'; }
     finally { this.busy = false; }
