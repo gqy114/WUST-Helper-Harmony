@@ -438,6 +438,25 @@ function supportedForm(prompt: SchoolVerificationPrompt): boolean {
   return true;
 }
 
+interface EnrollmentCode {
+  credential: string;
+  code: string;
+}
+
+async function resolveEnrollment(challenge: SchoolVerificationPrompt): Promise<EnrollmentCode> {
+  const token = challenge.token;
+  if (typeof token === 'string' && token.startsWith('otpauth://totp/')) {
+    try {
+      return { credential: token, code: await generateSchoolOtp(token, challenge.systemTime) };
+    } catch {
+      console.warn(TAG, 'enrollment URI unavailable, trying QR');
+    }
+  }
+  if (typeof challenge.otpUrl !== 'string' || !challenge.otpUrl) throw new Error('缺少学校绑定信息');
+  const credential = await readSchoolOtpEnrollment(challenge.otpUrl);
+  return { credential, code: await generateSchoolOtp(credential, challenge.systemTime) };
+}
+
 export class UndergradDeviceLogin {
   static canFallback(error: Error): boolean {
     return error instanceof DeviceLoginUnavailableError;
@@ -571,26 +590,36 @@ export class UndergradDeviceLogin {
               }
               if (challenge.exportToken && otpToken) answer.token = otpToken;
             } else {
-              if (challenge.manual) otpToken = '';
-              let token = challenge.op === 'enroll' ? challenge.otpUrl : undefined;
-              if (challenge.op === 'options' && challenge.bound && !challenge.manual && !challenge.message) {
+              otpToken = '';
+              otpSaved = false;
+              const enrolling = challenge.op === 'enroll';
+              if (enrolling && !challenge.manual) {
+                try {
+                  const enrollment = await resolveEnrollment(challenge);
+                  if (settled) return;
+                  otpToken = enrollment.credential;
+                  answer = { action: 'code', code: enrollment.code };
+                } catch {
+                  console.warn(TAG, 'school enrollment unavailable, manual verification required');
+                  challenge.message = '未能读取学校绑定信息。若已有「数盾OTP」动态码，请手动输入；否则请重新获取短信验证码。';
+                }
+              } else if (challenge.op === 'options' && challenge.bound && !challenge.manual && !challenge.message) {
+                let token: string | undefined;
                 try {
                   token = await loadSchoolOtp(username) || challenge.token;
                 } catch {
                   token = challenge.token;
                 }
-              }
-              if (settled) return;
-              if (token) {
-                try {
-                  const credential = challenge.op === 'enroll' ? await readSchoolOtpEnrollment(token) : token;
-                  const code = await generateSchoolOtp(credential, challenge.systemTime);
-                  if (settled) return;
-                  otpToken = credential;
-                  otpSaved = false;
-                  answer = { action: 'code', code };
-                } catch {
-                  challenge.message = '手机验证暂时无法完成，请重新获取短信验证码';
+                if (settled) return;
+                if (token) {
+                  try {
+                    const code = await generateSchoolOtp(token, challenge.systemTime);
+                    if (settled) return;
+                    otpToken = token;
+                    answer = { action: 'code', code };
+                  } catch {
+                    challenge.message = '手机验证暂时无法完成，请重新获取短信验证码';
+                  }
                 }
               }
               if (!answer) {
@@ -600,7 +629,7 @@ export class UndergradDeviceLogin {
                   phone: challenge.phone,
                   message: challenge.message,
                   bound: challenge.bound,
-                  manual: challenge.manual
+                  manual: enrolling || challenge.manual
                 }) : { action: 'cancel' };
               }
             }
