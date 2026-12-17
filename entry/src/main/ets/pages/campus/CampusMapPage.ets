@@ -46,6 +46,8 @@ struct CampusMapPage {
   private startZoom: number = 1;
   private startX: number = 0;
   private startY: number = 0;
+  /** 当前拖动过程中的手指数，用于在双指缩放和单指拖动之间切换时重新锚定。 */
+  private panFingers: number = 0;
   private imageSequence: number = 0;
   private store: CampusMapStore | undefined = undefined;
 
@@ -185,11 +187,19 @@ struct CampusMapPage {
     this.panY = Math.max(-maxY, Math.min(maxY, y));
   }
 
-  private zoomMap(value: number): void {
+  /** 以视口内 (focusX, focusY) 为锚点缩放，不传时以视口中心缩放。 */
+  private zoomMap(value: number, focusX?: number, focusY?: number): void {
     const next = Math.max(1, Math.min(7, value));
     const ratio = next / this.zoom;
+    const dx = (focusX ?? this.viewportWidth / 2) - this.viewportWidth / 2;
+    const dy = (focusY ?? this.viewportHeight / 2) - this.viewportHeight / 2;
     this.zoom = next;
-    this.moveMap(this.panX * ratio, this.panY * ratio);
+    this.moveMap(dx - (dx - this.panX) * ratio, dy - (dy - this.panY) * ratio);
+  }
+
+  private fingerCount(event: GestureEvent): number {
+    const count = event.fingerList ? event.fingerList.length : 0;
+    return count > 0 ? count : 1;
   }
 
   private planWidth(): number {
@@ -263,13 +273,33 @@ struct CampusMapPage {
         this.viewportHeight = Math.max(1, Number(area.height) || 1);
         this.moveMap(this.panX, this.panY);
       })
-      .gesture(GestureGroup(GestureMode.Exclusive,
-        PinchGesture().onActionStart(() => { this.startZoom = this.zoom; })
-          .onActionUpdate((event: GestureEvent) => this.zoomMap(this.startZoom * event.scale)),
-        PanGesture({ fingers: 1 }).onActionStart(() => {
-          this.startX = this.panX;
-          this.startY = this.panY;
-        }).onActionUpdate((event: GestureEvent) => this.moveMap(this.startX + event.offsetX, this.startY + event.offsetY))
+      .gesture(GestureGroup(GestureMode.Parallel,
+        PinchGesture({ fingers: 2 })
+          .onActionStart(() => { this.startZoom = this.zoom; })
+          .onActionUpdate((event: GestureEvent) => {
+            this.zoomMap(this.startZoom * event.scale, event.pinchCenterX, event.pinchCenterY);
+          }),
+        PanGesture({ fingers: 1, distance: 3 })
+          .onActionStart((event: GestureEvent) => {
+            this.panFingers = this.fingerCount(event);
+            this.startX = this.panX;
+            this.startY = this.panY;
+          })
+          .onActionUpdate((event: GestureEvent) => {
+            const fingers = this.fingerCount(event);
+            if (fingers !== 1) {
+              // 双指缩放期间不响应拖动，避免和缩放互相抢手势。
+              this.panFingers = fingers;
+              return;
+            }
+            if (this.panFingers !== 1) {
+              // 双指抬起一指后按当前偏移重新锚定，避免画面跳动。
+              this.panFingers = 1;
+              this.startX = this.panX - event.offsetX;
+              this.startY = this.panY - event.offsetY;
+            }
+            this.moveMap(this.startX + event.offsetX, this.startY + event.offsetY);
+          })
       ))
   }
 
