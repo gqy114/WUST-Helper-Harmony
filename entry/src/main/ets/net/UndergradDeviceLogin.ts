@@ -444,8 +444,9 @@ interface EnrollmentCode {
 }
 
 async function resolveEnrollment(challenge: SchoolVerificationPrompt): Promise<EnrollmentCode> {
-  const token = challenge.token;
-  if (typeof token === 'string' && token.startsWith('otpauth://totp/')) {
+  const token = typeof challenge.token === 'string'
+    ? challenge.token.trim().replace(/^otpauth:\/\/totp\//i, 'otpauth://totp/') : '';
+  if (token.startsWith('otpauth://totp/')) {
     try {
       return { credential: token, code: await generateSchoolOtp(token, challenge.systemTime) };
     } catch {
@@ -593,7 +594,8 @@ export class UndergradDeviceLogin {
               otpToken = '';
               otpSaved = false;
               const enrolling = challenge.op === 'enroll';
-              if (enrolling && !challenge.manual) {
+              let fallbackMessage: string | undefined;
+              if (enrolling && !challenge.manual && !challenge.message) {
                 try {
                   const enrollment = await resolveEnrollment(challenge);
                   if (settled) return;
@@ -601,7 +603,7 @@ export class UndergradDeviceLogin {
                   answer = { action: 'code', code: enrollment.code };
                 } catch {
                   console.warn(TAG, 'school enrollment unavailable, manual verification required');
-                  challenge.message = '未能读取学校绑定信息。若已有「数盾OTP」动态码，请手动输入；否则请重新获取短信验证码。';
+                  fallbackMessage = '未能读取学校绑定信息。若已有「数盾OTP」动态码，请手动输入；否则请重新获取短信验证码。';
                 }
               } else if (challenge.op === 'options' && challenge.bound && !challenge.manual && !challenge.message) {
                 let token: string | undefined;
@@ -618,7 +620,7 @@ export class UndergradDeviceLogin {
                     otpToken = token;
                     answer = { action: 'code', code };
                   } catch {
-                    challenge.message = '手机验证暂时无法完成，请重新获取短信验证码';
+                    fallbackMessage = '手机验证暂时无法完成，请重新获取短信验证码';
                   }
                 }
               }
@@ -627,7 +629,7 @@ export class UndergradDeviceLogin {
                 answer = interaction ? await interaction.prompt({
                   op: challenge.op,
                   phone: challenge.phone,
-                  message: challenge.message,
+                  message: challenge.message || fallbackMessage,
                   bound: challenge.bound,
                   manual: enrolling || challenge.manual
                 }) : { action: 'cancel' };

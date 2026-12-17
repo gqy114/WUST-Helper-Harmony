@@ -290,6 +290,40 @@ test('首次短信绑定优先使用标准令牌，不依赖二维码识别或�
   }
 });
 
+test('绑定附带学校提示时不自动取码，保留原提示并等待手动验证', async () => {
+  const message = '动态码未通过，请手动验证';
+  for (const token of ['otpauth://totp/test?secret=JBSWY3DPEHPK3PXP', undefined]) {
+    let generated = 0;
+    const { prompts, sent, saved } = await simulateSchoolVerification([
+      { op: 'enroll', message, token, otpUrl: token ? 'data:image/png;base64,mock' : undefined },
+      { op: 'save', exportToken: true },
+    ], async () => {
+      generated++;
+      return '654321';
+    });
+    assert.equal(generated, 0);
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].message, message);
+    assert.equal(prompts[0].manual, true);
+    assert.deepEqual(sent, [{ action: 'code', code: '123456' }, { action: 'saved' }]);
+    assert.deepEqual(saved, []);
+  }
+});
+
+test('绑定令牌仅规范协议和主机前缀及首尾空白，保留路径与参数大小写', async () => {
+  const expected = 'otpauth://totp/TestAccount?secret=JBSWY3DPEHPK3PXP&algorithm=SHA256';
+  const { prompts, sent, saved } = await simulateSchoolVerification([
+    { op: 'enroll', token: '  ' + expected.replace('otpauth://totp/', 'OtpAuth://TOTP/') + '\n' },
+    { op: 'save' },
+  ], async credential => {
+    assert.equal(credential, expected);
+    return '654321';
+  });
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(sent, [{ action: 'code', code: '654321' }, { action: 'saved' }]);
+  assert.deepEqual(saved, [expected]);
+});
+
 test('绑定令牌解析失败回退二维码，只有被学校确认的凭据可以保存', async () => {
   const { sent, saved } = await simulateSchoolVerification([
     { op: 'enroll', token: 'otpauth://totp/bad', otpUrl: 'data:image/png;base64,mock' },
@@ -313,6 +347,7 @@ test('绑定资料不可用时可手动输入，不能把上一次尝试的令�
   });
   assert.equal(prompts.length, 1);
   assert.equal(prompts[0].manual, true);
+  assert.match(prompts[0].message, /未能读取学校绑定信息/);
   assert.equal(prompts[0].token, undefined);
   assert.equal(prompts[0].otpUrl, undefined);
   assert.deepEqual(saved, []);
