@@ -54,6 +54,12 @@ export interface CampusRoom {
   level: number;
 }
 
+export interface CampusClassroomMatch {
+  campus: CampusMap;
+  place: CampusPlace;
+  room?: CampusRoom;
+}
+
 export function projectCampusLocation(bounds: number[], latitude: number, longitude: number): number[] {
   const north = bounds[0];
   const west = bounds[1];
@@ -128,4 +134,70 @@ export function matchesCampusPlace(place: CampusPlace, query: string): boolean {
   if (!key) return true;
   return [place.name, place.mapName || '', place.number || ''].concat(place.aliases || [], place.keywords || [])
     .some((value: string) => value.toLowerCase().includes(key)) || findCampusRoom(place, key) !== undefined;
+}
+
+export function courseClassroomQuery(location: string): string {
+  const query = location.trim();
+  if (!/[\u4e00-\u9fff0-9０-９]/.test(query) ||
+    /^(无|暂无|无教室|未安排|无地点)$|线上|网课|在线|网络授课|待定|腾讯会议|慕课/.test(query)) return '';
+  return query;
+}
+
+function classroomKey(value: string): string {
+  return value.normalize('NFKC').toUpperCase().replace(/[\s·.\-—_()【】\[\]，,：:/@]+/g, '')
+    .replace(/十[一二三]?/g, (match: string) => String(10 + Math.max(0, '零一二三'.indexOf(match[1] || '零'))))
+    .replace(/[零一二三四五六七八九]/g, (digit: string) => String('零一二三四五六七八九'.indexOf(digit)));
+}
+
+export function findCourseClassrooms(campuses: CampusMap[], location: string): CampusClassroomMatch[] {
+  const key = classroomKey(courseClassroomQuery(location));
+  if (!key) return [];
+  const named = campuses.filter((campus: CampusMap) => key.includes(classroomKey(campus.name)));
+  const rooms: CampusClassroomMatch[] = [];
+  const buildings: CampusClassroomMatch[] = [];
+  for (const campus of named.length > 0 ? named : campuses) {
+    const query = key.replace(classroomKey(campus.name), '').replace(/校区/g, '')
+      .replace(/^教室(?=\d)/, '').replace(/(\d)(?:教室|实验室|报告厅|会议室|机房|室)$/, '$1');
+    if (!query) continue;
+    for (const place of campus.buildings) {
+      const number = place.number || '';
+      const names = [place.name, place.mapName || ''].concat(place.aliases || []);
+      if (number && place.category === 'teaching') {
+        names.push(`教${number}楼`, `第${number}教学楼`, `${number}号教学楼`, `教${number}`);
+      }
+      const label = names.map(classroomKey).filter((name: string) => name && query.startsWith(name))
+        .sort((a: string, b: string) => b.length - a.length)[0];
+      const suffix = label ? query.substring(label.length) : query;
+      // 教务地点可能同时给出楼栋、分区和完整门牌，例如“教一楼三区13108”。
+      const zone = suffix.match(/^([0-9A-Z])区/);
+      let code = suffix.replace(/区/g, '');
+      const zonePrefix = zone && number ? number + zone[1] : '';
+      if (zonePrefix && suffix.substring(2).startsWith(zonePrefix) && suffix.length === zonePrefix.length + 5) {
+        code = suffix.substring(2);
+      }
+      const exact = findCampusRoom(place, code);
+      const codes: CampusRoom[] = [];
+      if (exact) codes.push(exact);
+      else if (/^(?:[0-9A-Z])?[1-9]\d{2}$/.test(code)) {
+        const plan = place.floorPlan;
+        if (plan) {
+          for (let level = 1; level <= plan.floors; level++) {
+            for (const shape of plan.shapes) {
+              for (const door of roomCodes(shape, level)) {
+                if (door.toUpperCase().endsWith(code) && !codes.some((room: CampusRoom) => room.code === door)) {
+                  codes.push({ code: door, level });
+                }
+              }
+            }
+          }
+        }
+      }
+      for (const room of codes) rooms.push({ campus, place, room });
+      if (codes.length === 0 && ((label && (!code || /^[0-9A-Z]{0,3}[1-9]\d{2}$/.test(code))) ||
+        (number && code.startsWith(number) && /^[0-9A-Z]?[1-9]\d{2}$/.test(code.substring(number.length))))) {
+        buildings.push({ campus, place });
+      }
+    }
+  }
+  return rooms.length > 0 ? rooms : buildings;
 }

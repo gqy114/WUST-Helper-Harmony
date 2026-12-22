@@ -48,8 +48,40 @@ test('定位按墨卡托投影贴合底图边界，校区以外不画定位点',
   assert.deepEqual(model.projectCampusLocation(bounds, 30.35, 114.25), []);
 });
 
+test('课表地点支持校区、教学楼别名和分区完整门牌', () => {
+  const campuses = fixture();
+  campuses[0].buildings[0].floorPlan.shapes = [{ rect: [0, 0, 10, 20], rooms: '13#08', levels: '123' }];
+  for (const location of ['黄家湖校区 教一楼三区13108', '恒大楼三区208', '１３２０８室']) {
+    const results = model.findCourseClassrooms(campuses, location);
+    assert.equal(results.length, 1, location);
+    const [match] = results;
+    assert.equal(match.campus.id, 'huangjiahu');
+    assert.equal(match.place.id, 'teaching-1');
+    assert.deepEqual(match.room, { code: location.includes('13108') ? '13108' : '13208',
+      level: location.includes('13108') ? 1 : 2 });
+  }
+});
+
+test('同名楼栋保留跨校区候选，未收录门牌只定位楼栋', () => {
+  const campuses = fixture();
+  campuses.push({ ...campuses[0], id: 'qingshan', name: '青山',
+    buildings: [{ ...campuses[0].buildings[0], floorPlan: undefined }] });
+  assert.deepEqual(model.findCourseClassrooms(campuses, '教1-999').map(match => match.campus.id),
+    ['huangjiahu', 'qingshan']);
+  const [match] = model.findCourseClassrooms(campuses, '青山校区教一楼999');
+  assert.equal(match.campus.id, 'qingshan');
+  assert.equal(match.room, undefined);
+  assert.deepEqual(model.findCourseClassrooms(campuses, '不存在的教学楼999'), []);
+  for (const location of ['  ', '线上授课', '腾讯会议', '待定', '—']) {
+    assert.equal(model.courseClassroomQuery(location), '');
+    assert.deepEqual(model.findCourseClassrooms(campuses, location), []);
+  }
+});
+
 test('校验后端最新发布索引样本', { skip: !process.env.WUST_CAMPUS_MAP_FIXTURE }, async () => {
   const real = model.parseCampusMap(await readFile(process.env.WUST_CAMPUS_MAP_FIXTURE, 'utf8'));
   assert.deepEqual(real.map(campus => campus.id).sort(), ['hongshan', 'huangjiahu', 'qingshan']);
   assert.ok(real.flatMap(campus => campus.buildings).some(place => !!place.floorPlan));
+  const rooms = model.findCourseClassrooms(real, '黄家湖校区教一楼三区13108');
+  assert.ok(rooms.some(match => match.room?.code === '13108' && match.room.level === 1));
 });
