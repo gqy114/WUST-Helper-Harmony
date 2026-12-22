@@ -36,6 +36,7 @@
     "pages/common/WebPage",
     "pages/campus/grade/ScholarshipCalculatorPage",
     "pages/campus/grade/ChartStatisticsPage",
+    "pages/campus/grade/CourseGradeStatsPage",
     "pages/countdown/CountdownPage",
     "pages/main/ElectricityPage",
     "pages/campus/ClassroomQueryPage",

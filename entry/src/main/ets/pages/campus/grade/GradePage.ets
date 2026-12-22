@@ -540,6 +540,10 @@ struct GradePage {
           .onClick(() => this.closeMoreMenu())
 
         Column() {
+          this.menuItem('课程成绩统计', () => {
+            this.closeMoreMenu();
+            router.pushUrl({ url: 'pages/campus/grade/CourseGradeStatsPage' });
+          })
           this.menuItem('图表统计', () => {
             this.closeMoreMenu();
             setTimeout(() => {
