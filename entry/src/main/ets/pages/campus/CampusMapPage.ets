@@ -116,7 +116,7 @@ struct CampusMapPage {
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.store = new CampusMapStore(context.filesDir);
-    const params = router.getParams() as CampusMapParams | undefined;
+    const params = this.getUIContext().getRouter().getParams() as CampusMapParams | undefined;
     this.pendingClassroom = courseClassroomQuery(params?.classroom ?? '');
     if (this.pendingClassroom) {
       // 自动选中地点前先加载当前账号的最近记录。
