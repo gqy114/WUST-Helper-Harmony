@@ -26,6 +26,7 @@ export interface PlatformSpec {
   name: string;
   subtitle: string;
   supported: boolean;
+  websiteOnly?: boolean;
   loginUrl: string;
   cookieDomains: string[];
   requiredCookies: string[];
@@ -52,8 +53,9 @@ export const HOMEWORK_PLATFORMS: PlatformSpec[] = [
   {
     id: PLATFORM_ZHIHUISHU,
     name: '智慧树',
-    subtitle: '开发中...',
+    subtitle: '打开官网',
     supported: false,
+    websiteOnly: true,
     loginUrl: 'https://login.zhihuishu.com/?origin=zhs',
     cookieDomains: [
       'www.zhihuishu.com', 'login.zhihuishu.com', 'passport.zhihuishu.com',
