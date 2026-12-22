@@ -1,9 +1,10 @@
 import { router, promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { CampusHomeApi, EvaluationBatch, EvaluationCourse, EvaluationForm, EvaluationQuestion, EvaluationOption }
+import { CampusHomeApi, EvaluationBatch, EvaluationCourse, EvaluationForm, EvaluationQuestion, EvaluationOption, EvaluationPlan }
   from '../../net/CampusHomeApi';
 import { isEvaluationBatchOpen, pendingEvaluationCount } from '../../model/TeachingEvaluation';
 import { TeachingEvaluationReminder } from '../../service/TeachingEvaluationReminder';
+import { AppStorage } from '../../store/AppStorage';
 
 const ACCENT: string = '#107D5D';
 const TOOLBAR: string = '#1BBF86';
@@ -23,6 +24,8 @@ struct TeachingEvaluationPage {
   @State private busy: boolean = false;
   @State private message: string = '';
   @State private submitUncertain: boolean = false;
+  @State private selectedCourses: string[] = [];
+  @State private batchComment: string = '';
 
   aboutToAppear(): void { this.loadBatches(); }
 
@@ -49,9 +52,11 @@ struct TeachingEvaluationPage {
     this.course = undefined;
     this.form = undefined;
     this.courses = [];
-    this.submitUncertain = false;
     try {
       this.courses = await CampusHomeApi.evaluation<EvaluationCourse[]>('courses', { batchQuery: batch.query });
+      this.submitUncertain = false;
+      this.selectedCourses = [];
+      this.batchComment = '';
     } catch (e) { this.message = (e as Error).message || '课程加载失败'; }
     finally { this.busy = false; }
   }
@@ -87,6 +92,9 @@ struct TeachingEvaluationPage {
     } else if (this.batch) {
       this.batch = undefined;
       this.courses = [];
+      this.selectedCourses = [];
+      this.batchComment = '';
+      this.submitUncertain = false;
     } else router.back();
   }
 
@@ -98,6 +106,84 @@ struct TeachingEvaluationPage {
   }
 
   private completed(course: EvaluationCourse): boolean { return course.submitted === true; }
+
+  private selectable(course: EvaluationCourse): boolean { return !!course.query && !this.completed(course); }
+
+  private async fillHighest(): Promise<void> {
+    const batch = this.batch;
+    const course = this.course;
+    if (this.busy || this.submitUncertain || !batch || !course || !isEvaluationBatchOpen(batch) ||
+      !this.selectable(course)) return;
+    this.busy = true;
+    this.message = '';
+    try {
+      const plan = await CampusHomeApi.evaluation<EvaluationPlan>('plan', {
+        batchQuery: batch.query, courseQuery: course.query
+      });
+      this.answers = plan.answers;
+      this.message = '已填写推荐选项，请检查后再提交。';
+    } catch (e) { this.message = (e as Error).message || '暂时无法填写推荐选项'; }
+    finally { this.busy = false; }
+  }
+
+  private async submitSelected(highest: boolean): Promise<void> {
+    const batch = this.batch;
+    if (this.busy || this.submitUncertain || !batch || !isEvaluationBatchOpen(batch)) return;
+    const targets = this.courses.filter((course: EvaluationCourse) =>
+      this.selectable(course) && this.selectedCourses.includes(course.query));
+    if (!targets.length) return;
+    let template: Record<string, string> | undefined;
+    if (!highest) {
+      if (!this.form?.questions.length) return;
+      const mapped: Record<string, string> = {};
+      for (const question of this.form.questions) {
+        const label = question.options.find((option: EvaluationOption) => option.id === this.answers[question.id])?.label;
+        if (!label || Object.keys(mapped).includes(question.title)) {
+          this.message = '请填完当前表单，并确认各评价指标可唯一对应。';
+          return;
+        }
+        mapped[question.title] = label;
+      }
+      template = mapped;
+    }
+    const comment = (highest ? this.batchComment : this.comment).trim();
+    if (!highest && this.form?.commentRequired && !comment) {
+      this.message = '请填写评价建议';
+      return;
+    }
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    this.busy = true;
+    let done = 0;
+    let started = false;
+    try {
+      const choice = await promptAction.showDialog({
+        title: '批量提交评价',
+        message: `将${highest ? '按学校规则选择最高可提交分数' : '按当前表单的选项和评价建议'}提交 ${targets.length} 门课程的评价。提交后无法修改，遇到失败会停止。`,
+        buttons: [{ text: '取消', color: '#666666' }, { text: '确认提交', color: ACCENT }]
+      });
+      if (choice.index !== 1) return;
+      for (const item of targets) {
+        if (!storage.isSessionCurrent(epoch) || !isEvaluationBatchOpen(batch)) throw new Error('账号或批次状态已变化');
+        this.message = `正在提交 ${done + 1} / ${targets.length} · ${item.name}`;
+        started = true;
+        const result = await CampusHomeApi.evaluation<EvaluationCourse>('submit', {
+          batchQuery: batch.query, courseQuery: item.query, template, comment, highest
+        });
+        if (!result.submitted) throw new Error('学校未确认本门课程的提交结果');
+        done++;
+        this.courses = this.courses.map((course: EvaluationCourse) => course.query === item.query ? result : course);
+        this.selectedCourses = this.selectedCourses.filter((query: string) => query !== item.query);
+      }
+      this.course = undefined;
+      this.form = undefined;
+      this.message = `已提交 ${done} 门课程的评价`;
+      TeachingEvaluationReminder.check(this.getUIContext().getHostContext() as common.UIAbilityContext, true);
+    } catch (e) {
+      this.submitUncertain = started;
+      if (started) this.message = `已确认提交 ${done} 门。${(e as Error).message || '批量提交中断'}。请先刷新课程列表核对结果。`;
+    } finally { this.busy = false; }
+  }
 
   private choose(question: EvaluationQuestion, option: EvaluationOption): void {
     const updated: Record<string, string> = {};
@@ -270,6 +356,12 @@ struct TeachingEvaluationPage {
                 .enabled(!this.busy && !this.submitUncertain && !this.completed(this.course)).height(100)
                 .onChange((text: string) => { this.comment = text; })
               if (this.batch && isEvaluationBatchOpen(this.batch) && !this.completed(this.course)) {
+                Button('填写最高分选项').enabled(!this.busy && !this.submitUncertain)
+                  .onClick(() => { this.fillHighest(); })
+                if (this.selectedCourses.length) {
+                  Button(`按当前表单提交所选 ${this.selectedCourses.length} 门`)
+                    .enabled(!this.busy && !this.submitUncertain).onClick(() => { this.submitSelected(false); })
+                }
                 Button('提交评价').backgroundColor(ACCENT).enabled(!this.busy && !this.submitUncertain)
                   .onClick(() => { this.confirm(); })
               }
@@ -283,9 +375,35 @@ struct TeachingEvaluationPage {
               this.stat(this.courses.length - pendingEvaluationCount(this.courses), '已提交')
             }.width('100%').padding({ top: 14, bottom: 14 }).backgroundColor(CARD).borderRadius(10)
             this.section('课程列表', `共 ${this.courses.length} 门`)
+            if (this.batch && isEvaluationBatchOpen(this.batch) &&
+              this.courses.some((course: EvaluationCourse) => this.selectable(course))) {
+              Row({ space: 10 }) {
+                Button('全选待评价').onClick(() => {
+                  this.selectedCourses = this.courses.filter((course: EvaluationCourse) => this.selectable(course))
+                    .map((course: EvaluationCourse) => course.query);
+                })
+                Button('清空选择').onClick(() => { this.selectedCourses = []; })
+              }.enabled(!this.busy && !this.submitUncertain)
+              if (this.selectedCourses.length) {
+                TextInput({ text: this.batchComment, placeholder: '统一评价建议（学校要求时必填）' })
+                  .enabled(!this.busy && !this.submitUncertain).onChange((value: string) => { this.batchComment = value; })
+                Button(`最高分批量提交（${this.selectedCourses.length} 门）`).backgroundColor(ACCENT)
+                  .enabled(!this.busy && !this.submitUncertain).onClick(() => { this.submitSelected(true); })
+              }
+            }
             if (!this.busy && !this.message && !this.courses.length) Text('该批次没有可显示的课程')
             ForEach(this.courses, (course: EvaluationCourse) => {
-              this.courseCard(course, isEvaluationBatchOpen(this.batch!))
+              Row({ space: 8 }) {
+                if (isEvaluationBatchOpen(this.batch!) && this.selectable(course)) {
+                  Checkbox().select(this.selectedCourses.includes(course.query))
+                    .accessibilityText(`选择${course.name}`).enabled(!this.busy && !this.submitUncertain)
+                    .onChange((checked: boolean) => {
+                      const others = this.selectedCourses.filter((query: string) => query !== course.query);
+                      this.selectedCourses = checked ? others.concat([course.query]) : others;
+                    })
+                }
+                Column() { this.courseCard(course, isEvaluationBatchOpen(this.batch!)) }.layoutWeight(1)
+              }.width('100%')
             }, (course: EvaluationCourse, index: number) =>
               index + ':' + course.query + ':' + this.completed(course) + ':' + (course.score || ''))
           } else {
