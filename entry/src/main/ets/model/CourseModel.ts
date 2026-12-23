@@ -18,6 +18,10 @@ export interface CourseData {
   /** 仅由独立物理实验页面写入，普通课表刷新时用于保留这些一次性课程。 */
   isPhysicalExperiment?: boolean;
   physicalDate?: string;
+  /** 教学班号（对应 Android CourseBean.classNo）。 */
+  classNo?: string;
+  /** 用户手动添加或编辑的课程；教务处刷新时会保留（对应 Android isDefault=IS_MYSELF）。 */
+  isCustom?: boolean;
 }
 
 /**
@@ -127,6 +131,50 @@ export function courseWeekSpans(weekRanges: string): CourseWeekSpan[] {
     }
   }
   return spans;
+}
+
+/** 把周次范围展开为周次列表（用于手动编辑课程的周次多选）。 */
+export function courseWeekNumbers(weekRanges: string): number[] {
+  const spans: CourseWeekSpan[] = courseWeekSpans(weekRanges);
+  const weeks: number[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    for (let week = spans[i].startWeek; week <= spans[i].endWeek; week++) {
+      if (weeks.indexOf(week) < 0) weeks.push(week);
+    }
+  }
+  weeks.sort((left: number, right: number) => left - right);
+  return weeks;
+}
+
+/** 把周次列表压缩为 "1-4,6-8" 形式；非法/重复周次会被忽略。 */
+export function weekRangesFromNumbers(weeks: number[]): string {
+  const sortedWeeks: number[] = [];
+  for (let i = 0; i < weeks.length; i++) {
+    const week: number = Math.floor(weeks[i]);
+    if (week >= 1 && week <= TOTAL_WEEKS && sortedWeeks.indexOf(week) < 0) sortedWeeks.push(week);
+  }
+  sortedWeeks.sort((left: number, right: number) => left - right);
+  const ranges: string[] = [];
+  let rangeStart: number = 0;
+  let rangeEnd: number = 0;
+  let open: boolean = false;
+  for (let k = 0; k < sortedWeeks.length; k++) {
+    const currentWeek: number = sortedWeeks[k];
+    if (open && currentWeek === rangeEnd + 1) {
+      rangeEnd = currentWeek;
+      continue;
+    }
+    if (open) {
+      ranges.push(rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}-${rangeEnd}`);
+    }
+    rangeStart = currentWeek;
+    rangeEnd = currentWeek;
+    open = true;
+  }
+  if (open) {
+    ranges.push(rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}-${rangeEnd}`);
+  }
+  return ranges.join(',');
 }
 
 export interface CourseArchive {

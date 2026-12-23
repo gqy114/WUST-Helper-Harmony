@@ -913,6 +913,135 @@ export class AppStorage {
     });
   }
 
+  // ── 手动添加/编辑的课程（按账号 + 学期隔离） ──
+
+  private async customCoursesKey(studentId: string, semester: string): Promise<string> {
+    return `customCourses_${encodeURIComponent(studentId)}_${encodeURIComponent(semester)}`;
+  }
+
+  private isSameCourseForEdit(left: CourseData, right: CourseData): boolean {
+    return left.courseName === right.courseName &&
+      (left.teacher || '') === (right.teacher || '') &&
+      (left.location || '') === (right.location || '') &&
+      (left.classNo || '') === (right.classNo || '') &&
+      left.dayOfWeek === right.dayOfWeek &&
+      left.startPeriod === right.startPeriod &&
+      left.endPeriod === right.endPeriod &&
+      (left.weekRanges || '') === (right.weekRanges || '') &&
+      (left.isCustom === true) === (right.isCustom === true);
+  }
+
+  /** 读取当前账号、当前学期手动添加/编辑的课程。 */
+  async getCustomCourses(): Promise<CourseData[]> {
+    const sid = (await this.getStudentId()).trim();
+    const semester = (await this.getSemester()).trim();
+    if (!sid || !semester) return [];
+    return this.getStoredCourses(await this.customCoursesKey(sid, semester));
+  }
+
+  /**
+   * 手动添加（original=null）或编辑课程：同步更新按学期的自定义课程与当前课表。
+   * 只允许在“我的课表”中操作；切号/切学期后返回 false。
+   */
+  async saveCustomCourse(course: CourseData, original: CourseData | null = null): Promise<boolean> {
+    const sessionEpoch = this.sessionEpoch;
+    const dataEpoch = this.courseDataEpoch;
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (!this.isSessionCurrent(sessionEpoch) || !this.isCourseDataCurrent(dataEpoch)) return false;
+      if (await this.getCurrentArchiveId() !== 'mine' || !this.isCourseDataCurrent(dataEpoch)) return false;
+      const sid = (await this.getStudentId()).trim();
+      const semester = (await this.getSemester()).trim();
+      if (!sid || !semester || !this.isCourseDataCurrent(dataEpoch)) return false;
+      const customKey = await this.customCoursesKey(sid, semester);
+      const custom = await this.getStoredCourses(customKey);
+      const nextCustom: CourseData[] = [];
+      let customReplaced = false;
+      for (let i = 0; i < custom.length; i++) {
+        if (original && !customReplaced && this.isSameCourseForEdit(custom[i], original)) {
+          nextCustom.push(course);
+          customReplaced = true;
+        } else {
+          nextCustom.push(custom[i]);
+        }
+      }
+      if (!customReplaced) nextCustom.push(course);
+      const current = await this.readCurrentCoursesUnlocked('mine');
+      const nextCurrent: CourseData[] = [];
+      let replaced = false;
+      for (let i = 0; i < current.length; i++) {
+        if (original && !replaced && this.isSameCourseForEdit(current[i], original)) {
+          nextCurrent.push(course);
+          replaced = true;
+        } else {
+          nextCurrent.push(current[i]);
+        }
+      }
+      if (original && !replaced) return false;
+      if (!original) nextCurrent.push(course);
+      if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      await this.putStr(customKey, JSON.stringify(nextCustom));
+      if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      this.courseCacheMarker = `manual_${Date.now()}`;
+      await this.putStr('currentCourses', JSON.stringify(nextCurrent));
+      return this.isCourseDataCurrent(dataEpoch);
+    });
+  }
+
+  /** 删除当前课表中的一条课程；自定义课程和实验课会同步清理各自缓存。 */
+  async deleteCourseFromCurrent(course: CourseData): Promise<boolean> {
+    const sessionEpoch = this.sessionEpoch;
+    const dataEpoch = this.courseDataEpoch;
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (!this.isSessionCurrent(sessionEpoch) || !this.isCourseDataCurrent(dataEpoch)) return false;
+      if (await this.getCurrentArchiveId() !== 'mine' || !this.isCourseDataCurrent(dataEpoch)) return false;
+      const current = await this.readCurrentCoursesUnlocked('mine');
+      let index = -1;
+      for (let i = 0; i < current.length; i++) {
+        if (this.isSameCourseForEdit(current[i], course)) { index = i; break; }
+      }
+      if (index < 0) return false;
+      const target = current[index];
+      const next = current.slice();
+      next.splice(index, 1);
+      if (this.isPhysicalExperimentCourse(target)) {
+        const experiments = await this.readPhysicalExperimentCoursesUnlocked('mine');
+        const kept: CourseData[] = [];
+        let removedExperiment = false;
+        for (let i = 0; i < experiments.length; i++) {
+          if (!removedExperiment && this.isSameCourseForEdit(experiments[i], target)) {
+            removedExperiment = true;
+            continue;
+          }
+          kept.push(experiments[i]);
+        }
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+        await this.writePhysicalExperimentCoursesUnlocked(kept, 'mine', dataEpoch);
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      }
+      if (target.isCustom) {
+        const sid = (await this.getStudentId()).trim();
+        const semester = (await this.getSemester()).trim();
+        if (!sid || !semester) return false;
+        const customKey = await this.customCoursesKey(sid, semester);
+        const custom = await this.getStoredCourses(customKey);
+        const nextCustom: CourseData[] = [];
+        let removedCustom = false;
+        for (let i = 0; i < custom.length; i++) {
+          if (!removedCustom && this.isSameCourseForEdit(custom[i], target)) {
+            removedCustom = true;
+            continue;
+          }
+          nextCustom.push(custom[i]);
+        }
+        await this.putStr(customKey, JSON.stringify(nextCustom));
+      }
+      if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      this.courseCacheMarker = `manual_remove_${Date.now()}`;
+      await this.putStr('currentCourses', JSON.stringify(next));
+      return this.isCourseDataCurrent(dataEpoch);
+    });
+  }
+
   async getWidgetSchedule(formId: string = '', ownOnly: boolean = false): Promise<WidgetSchedule> {
     const epoch = this.courseDataEpoch;
     const empty: WidgetSchedule = {
