@@ -7,7 +7,7 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 
 const source = (path) => readFile(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
 
-async function loadWaterApi() {
+async function loadWaterApi(handler = async () => '{}', status = 200) {
   const calls = [];
   const context = createContext({ console, encodeURIComponent, JSON, Date });
   const http = new SyntheticModule(['HttpRequest'], function () {
