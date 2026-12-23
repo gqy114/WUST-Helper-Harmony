@@ -1,5 +1,5 @@
 import { promptAction } from '@kit.ArkUI';
-import { CampusHomeApi, LaundryBuilding, LaundryMachine, LaundryShop, Washer } from '../../net/CampusHomeApi';
+import { CampusHomeApi, LaundryBuilding, LaundryShop, Washer } from '../../net/CampusHomeApi';
 import { LaundryFavorite, LaundryFavorites, isLaundryEndpointUnsupported, laundryBuildingKey, migrateLaundryFavorites,
   removeLegacyFavorite, syncLaundryFallback } from '../../model/LaundryFavorites';
 import { RouterUtil } from '../../utils/RouterUtil';
@@ -7,10 +7,18 @@ import { AppStorage } from '../../store/AppStorage';
 
 const BUILDINGS_KEY: string = 'watchedLaundryBuildings';
 const LEGACY_KEY: string = 'watchedLaundryMachines';
-const ACCENT: string = '#087854';
+const ACCENT: string = '#12A46B';
 const TOOLBAR: string = '#1BBF86';
 const MINT: string = '#E6F5EE';
 const MUTED: Resource = $r('sys.color.ohos_id_color_text_secondary');
+const PAGE_BG: string = '#F5F5F5';
+const CARD_BG: string = '#FFFFFF';
+const TITLE_TEXT: string = '#222222';
+const MUTED_TEXT: string = '#8C8C8C';
+const BUSY_BG: string = '#F0F0F0';
+const BUSY_TEXT: string = '#666666';
+const CANCEL_BG: string = '#F26B5B';
+const NEXT_BG: string = '#58C232';
 
 interface ShopSnapshot {
   shopId: string;
@@ -19,6 +27,12 @@ interface ShopSnapshot {
 
 interface ShopOption {
   value: string;
+}
+
+interface ShopGroup {
+  shopId: string;
+  shopName: string;
+  items: LaundryFavorite[];
 }
 
 @Entry
@@ -33,6 +47,8 @@ struct LaundryPage {
   @State private busy: boolean = true;
   @State private refreshingShop: string = '';
   @State private picking: boolean = false;
+  @State private pickedShopId: string = '';
+  @State private pickedBuilding: string = '';
   @State private message: string = '';
   /** 楼栋接口不可用时回退到旧版「按洗衣机关注」。 */
   @State private legacyMode: boolean = false;
@@ -277,12 +293,20 @@ struct LaundryPage {
     this.picking = true;
     this.shop = undefined;
     this.choices = [];
+    this.pickedShopId = '';
+    this.pickedBuilding = '';
     this.message = '';
-    if (this.shops.length) return;
+    if (this.shops.length) {
+      this.pickedShopId = this.shops[0].id;
+      return;
+    }
     this.busy = true;
     try {
       const shops = await CampusHomeApi.shops();
-      if (this.current()) this.shops = shops;
+      if (this.current()) {
+        this.shops = shops;
+        if (!this.pickedShopId && shops.length) this.pickedShopId = shops[0].id;
+      }
     } catch (error) {
       if (this.current() && !this.fallbackToLegacy(error as Error)) {
         this.message = (error as Error).message || '洗衣点加载失败';
@@ -304,6 +328,8 @@ struct LaundryPage {
       if (!this.current() || this.shop?.id !== shop.id) return;
       this.updateSnapshot(shop.id, buildings);
       this.choices = buildings;
+      const first = buildings.find((row: LaundryBuilding) => !this.added(row));
+      this.pickedBuilding = first ? first.building : '';
     } catch (error) {
       if (this.current() && !this.fallbackToLegacy(error as Error)) {
         this.message = (error as Error).message || '楼栋加载失败';
@@ -327,10 +353,75 @@ struct LaundryPage {
       if (this.current()) {
         this.picking = false;
         this.shop = undefined;
+        this.pickedShopId = '';
+        this.pickedBuilding = '';
       }
     } catch { this.message = '楼栋保存失败，请重试'; }
     finally { this.busy = false; }
     this.drainPending();
+  }
+
+  private nextStep(): void {
+    if (this.busy || !this.current()) return;
+    if (!this.shop) {
+      const shop = this.shops.find((item: LaundryShop) => item.id === this.pickedShopId);
+      if (shop) this.selectShop(shop);
+      return;
+    }
+    const item = this.choices.find((row: LaundryBuilding) =>
+      row.building === this.pickedBuilding && !this.added(row));
+    if (item) this.addBuilding(item);
+  }
+
+  private nextEnabled(): boolean {
+    if (this.busy || !this.current()) return false;
+    if (!this.shop) return this.shops.some((item: LaundryShop) => item.id === this.pickedShopId);
+    return this.choices.some((row: LaundryBuilding) => row.building === this.pickedBuilding && !this.added(row));
+  }
+
+  private cancelPicker(): void {
+    if (this.busy) return;
+    this.back();
+  }
+
+  private groups(): ShopGroup[] {
+    const list: ShopGroup[] = [];
+    this.favorites.buildings.forEach((item: LaundryFavorite) => {
+      const group = list.find((entry: ShopGroup) => entry.shopId === item.shopId);
+      if (group) group.items.push(item);
+      else list.push({ shopId: item.shopId, shopName: item.shopName, items: [item] });
+    });
+    return list;
+  }
+
+  private groupAvailable(group: ShopGroup): number {
+    return group.items.reduce((sum: number, item: LaundryFavorite) =>
+      sum + (this.status(item)?.availableCount ?? 0), 0);
+  }
+
+  private groupTotal(group: ShopGroup): number {
+    return group.items.reduce((sum: number, item: LaundryFavorite) =>
+      sum + (this.status(item)?.totalCount ?? 0), 0);
+  }
+
+  private groupLoaded(group: ShopGroup): boolean {
+    return group.items.some((item: LaundryFavorite) => !!this.status(item));
+  }
+
+  /** 还没有拿到状态的楼栋数量：用于区分“数据缺失”和“确实没设备”。 */
+  private groupMissing(group: ShopGroup): number {
+    return group.items.filter((item: LaundryFavorite) => !this.status(item)).length;
+  }
+
+  /**
+   * 楼栋状态：未取到状态 → 状态未知；设备台数为 0 → 暂无设备；
+   * 有空闲 → 空闲；否则使用中。不能把“暂无设备”也算成使用中。
+   */
+  private buildingState(item: LaundryFavorite): string {
+    const status = this.status(item);
+    if (!status) return '状态未知';
+    if (status.totalCount <= 0) return '暂无设备';
+    return status.availableCount > 0 ? '空闲' : '使用中';
   }
 
   private async remove(item: LaundryFavorite): Promise<void> {
@@ -360,8 +451,11 @@ struct LaundryPage {
       this.message = '';
       if (this.shop) {
         this.shop = undefined;
+        this.choices = [];
+        this.pickedBuilding = '';
       } else {
         this.picking = false;
+        this.pickedShopId = '';
         this.drainPending();
       }
     } else {
@@ -386,109 +480,149 @@ struct LaundryPage {
         Image($r('app.media.ic_arrow_left')).width(24).height(24).fillColor(Color.White)
       }.width(44).height(48).justifyContent(FlexAlign.Center).accessibilityText('返回')
         .onClick(() => this.back())
-      Text(this.picking ? (this.shop ? '选择楼栋' : '选择洗衣点') : '洗衣机')
-        .fontSize(20).fontWeight(FontWeight.Bold).fontColor(Color.White).layoutWeight(1)
-      if (!this.picking) {
-        if (this.legacyMode) {
-          Row() {
-            Image($r('app.media.refresh')).width(24).height(24).fillColor(Color.White)
-          }.width(48).height(48).justifyContent(FlexAlign.Center).accessibilityText('刷新')
-            .enabled(!this.busy).onClick(() => { this.refreshLegacy(); })
-        } else {
-          Text('+').fontSize(31).fontColor(Color.White).textAlign(TextAlign.Center).width(48).height(48)
-            .accessibilityText('添加楼栋').enabled(!this.busy).onClick(() => this.openPicker())
-        }
+      Text('洗衣机').fontSize(20).fontWeight(FontWeight.Bold).fontColor(Color.White).layoutWeight(1)
+      if (this.legacyMode) {
+        Row() {
+          Image($r('app.media.refresh')).width(24).height(24).fillColor(Color.White)
+        }.width(48).height(48).justifyContent(FlexAlign.Center).accessibilityText('刷新')
+          .enabled(!this.busy).onClick(() => { this.refreshLegacy(); })
+      } else {
+        Text('+').fontSize(30).fontWeight(FontWeight.Regular).fontColor(Color.White)
+          .textAlign(TextAlign.Center).width(48).height(48)
+          .accessibilityText('添加楼栋').enabled(!this.busy).onClick(() => this.openPicker())
       }
     }.height(56).width('100%').padding({ left: 8, right: 8 }).backgroundColor(TOOLBAR)
   }
 
   @Builder
-  private machineTile(machine: LaundryMachine) {
+  private buildingChip(item: LaundryFavorite) {
     Row({ space: 6 }) {
-      Circle().width(6).height(6).fill(machine.status === 10 ? '#1BBF86' : (machine.status === 20 ? '#B67528' : '#777777'))
-      Text(machine.name).fontSize(13).fontWeight(FontWeight.Medium).fontColor('#233631')
-        .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(machine.statusText || '状态未知').fontSize(12).fontColor(machine.status === 10 ? ACCENT : '#625846')
-    }.width('48.5%').constraintSize({ minHeight: 46 }).padding({ left: 10, right: 10, top: 8, bottom: 8 })
-      .margin({ bottom: 8 }).borderRadius(9)
-      .backgroundColor(machine.status === 10 ? MINT : (machine.status === 20 ? '#FFF1DC' : '#EDF0EF'))
+      Circle().width(6).height(6).fill(this.buildingState(item) === '空闲' ? TOOLBAR :
+        (this.buildingState(item) === '暂无设备' ? '#C0C0C0' : '#9A9A9A'))
+      Text(item.building).fontSize(14).fontWeight(FontWeight.Medium)
+        .fontColor(this.buildingState(item) === '空闲' ? ACCENT :
+          (this.buildingState(item) === '状态未知' ? '#A8A8A8' : BUSY_TEXT))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+      Text(this.buildingState(item)).fontSize(12).fontWeight(FontWeight.Medium)
+        .fontColor(this.buildingState(item) === '空闲' ? ACCENT :
+          (this.buildingState(item) === '状态未知' ? '#B0B0B0' : '#8A8A8A'))
+    }.width('48.5%').height(42).padding({ left: 12, right: 10 }).borderRadius(8)
+      .margin({ bottom: 8 })
+      .backgroundColor(this.buildingState(item) === '空闲' ? MINT :
+        (this.buildingState(item) === '状态未知' ? '#F7F7F7' : BUSY_BG))
+      .accessibilityText(item.shopName + ' ' + item.building + '，点击移除')
+      .onClick(() => this.remove(item))
   }
 
   @Builder
-  private buildingCard(item: LaundryFavorite) {
-    Column({ space: 12 }) {
-      Row({ space: 8 }) {
-        Column({ space: 6 }) {
-          Text(item.shopName + ' ' + item.building).fontSize(16).fontWeight(FontWeight.Bold)
-            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .accessibilityText(item.shopName + ' ' + item.building + '，点击移除').onClick(() => this.remove(item))
-          if (this.status(item)) {
-            Row({ space: 8 }) {
-              Text(`${this.status(item)?.availableCount} 台空闲`).fontSize(12).fontColor(ACCENT)
-                .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(10).backgroundColor(MINT)
-              Text(`共 ${this.status(item)?.totalCount} 台`).fontSize(12).fontColor(MUTED)
-            }
-          }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Button(this.refreshingShop === item.shopId ? '刷新中' : '刷新')
-          .height(34).fontSize(13).fontColor(ACCENT).backgroundColor(MINT).enabled(!this.busy)
-          .onClick(() => this.refresh(item.shopId))
-      }.width('100%')
-      if (this.failures.includes(item.shopId)) {
-        Text('刷新失败，请重试').fontSize(12).fontColor(MUTED).width('100%')
-      }
-      if (this.status(item)?.machines?.length) {
-        Divider().color('#E8EEEB')
-        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
-          ForEach(this.status(item)?.machines || [], (machine: LaundryMachine) => {
-            this.machineTile(machine)
-          }, (machine: LaundryMachine, index: number) => `${index}:${machine.id}:${machine.name}:${machine.status}:${machine.statusText}`)
+  private shopCard(group: ShopGroup) {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Text(group.shopName).fontSize(17).fontWeight(FontWeight.Bold).fontColor(TITLE_TEXT)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Button(this.refreshingShop === group.shopId ? '刷新中' : '刷新')
+          .height(34).fontSize(14).fontWeight(FontWeight.Medium).fontColor(ACCENT)
+          .backgroundColor(MINT).borderRadius(17).padding({ left: 16, right: 16 })
+          .enabled(!this.busy).onClick(() => this.refresh(group.shopId))
+      }.width('100%').alignItems(VerticalAlign.Center)
+      if (this.groupLoaded(group)) {
+        Row({ space: 8 }) {
+          Text(`${this.groupAvailable(group)} 台空闲`).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor(ACCENT).padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .borderRadius(10).backgroundColor(MINT)
+          Text(this.groupMissing(group) > 0
+            ? `共 ${this.groupTotal(group)} 台（${this.groupMissing(group)} 个楼栋未获取）`
+            : `共 ${this.groupTotal(group)} 台`).fontSize(12).fontColor(MUTED_TEXT)
         }.width('100%')
-      } else if (!this.failures.includes(item.shopId)) {
-        Text(this.refreshingShop === item.shopId ? '正在查询洗衣机状态…' : '暂无洗衣机状态')
-          .fontSize(13).fontColor(MUTED).width('100%')
       }
-    }.width('100%').padding(16).borderRadius(12).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('sys.color.ohos_id_color_background'))
+      if (this.failures.includes(group.shopId)) {
+        Text('刷新失败，请重试').fontSize(12).fontColor(MUTED_TEXT).width('100%')
+      }
+      Divider().color('#EEEEEE')
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+        ForEach(group.items, (item: LaundryFavorite) => {
+          this.buildingChip(item)
+        }, (item: LaundryFavorite) => laundryBuildingKey(item.shopId, item.building) + ':' + this.buildingState(item))
+      }.width('100%')
+      if (!this.groupLoaded(group) && !this.failures.includes(group.shopId)) {
+        Text(this.refreshingShop === group.shopId ? '正在查询洗衣机状态…' : '暂无洗衣机状态')
+          .fontSize(13).fontColor(MUTED_TEXT).width('100%')
+      }
+    }.width('100%').padding(16).borderRadius(12).alignItems(HorizontalAlign.Start).backgroundColor(CARD_BG)
   }
 
   @Builder
-  private picker() {
-    Scroll() {
-      Column({ space: 10 }) {
-        if (this.shop) Text(this.shop.name).fontSize(15).fontWeight(FontWeight.Medium).width('100%')
-        if (this.busy) LoadingProgress().width(26).height(26).color(ACCENT)
-        if (this.message) {
-          Text(this.message).fontSize(13).fontColor(MUTED).width('100%')
-          Button('重试').backgroundColor(TOOLBAR).onClick(() => {
-            if (this.shop) this.selectShop(this.shop);
-            else this.openPicker();
-          })
-        } else if (!this.busy && (this.shop ? !this.choices.length : !this.shops.length)) {
-          Text(this.shop ? '暂无可添加楼栋' : '暂无可用洗衣点').fontSize(14).fontColor(MUTED)
-        }
-        if (this.shop) {
-          ForEach(this.choices, (item: LaundryBuilding) => {
-            Button(this.added(item) ? item.building + ' · 已添加' : item.building)
-              .width('100%').fontColor(ACCENT).backgroundColor(MINT).enabled(!this.busy && !this.added(item))
-              .onClick(() => this.addBuilding(item))
-          }, (item: LaundryBuilding) => laundryBuildingKey(item.shopId, item.building))
+  private pickerDialog() {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('rgba(0, 0, 0, 0.35)')
+        .hitTestBehavior(HitTestMode.Block).onClick(() => {})
+      Column() {
+        Text(this.shop ? '选择楼栋' : '选择洗衣点')
+          .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.Center)
+          .margin({ top: 26, bottom: 6 })
+        if (this.busy) {
+          LoadingProgress().width(30).height(30).color(TOOLBAR).margin({ top: 30, bottom: 30 })
+        } else if (this.message) {
+          Text(this.message).fontSize(14).fontColor(MUTED_TEXT).textAlign(TextAlign.Center)
+            .padding({ left: 24, right: 24 }).margin({ top: 14 })
+          Button('重试').height(38).fontSize(14).fontColor(Color.White).backgroundColor(TOOLBAR)
+            .borderRadius(8).margin({ top: 14 }).onClick(() => {
+              if (this.shop) this.selectShop(this.shop);
+              else this.openPicker();
+            })
+        } else if (this.shop ? !this.choices.length : !this.shops.length) {
+          Text(this.shop ? '暂无可添加楼栋' : '暂无可用洗衣点').fontSize(15).fontColor(MUTED_TEXT)
+            .textAlign(TextAlign.Center).margin({ top: 30, bottom: 22 })
+        } else if (this.shop) {
+          Scroll() {
+            Column() {
+              ForEach(this.choices, (item: LaundryBuilding) => {
+                Text(this.added(item) ? item.building + '（已添加）' : item.building)
+                  .fontSize(17)
+                  .fontWeight(this.pickedBuilding === item.building ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.pickedBuilding === item.building ? ACCENT : (this.added(item) ? '#C0C0C0' : '#8A8A8A'))
+                  .textAlign(TextAlign.Center).width('100%')
+                  .padding({ left: 20, right: 20, top: 11, bottom: 11 })
+                  .enabled(!this.added(item))
+                  .onClick(() => { if (!this.added(item)) this.pickedBuilding = item.building; })
+              }, (item: LaundryBuilding) => laundryBuildingKey(item.shopId, item.building) + ':' +
+                this.added(item) + ':' + (this.pickedBuilding === item.building))
+            }.width('100%')
+          }.width('100%').constraintSize({ maxHeight: 280 }).scrollBar(BarState.Off)
         } else {
-          ForEach(this.shops, (item: LaundryShop) => {
-            Button(item.name).width('100%').fontColor(ACCENT).backgroundColor(MINT)
-              .enabled(!this.busy).onClick(() => this.selectShop(item))
-          }, (item: LaundryShop) => item.id)
+          Scroll() {
+            Column() {
+              ForEach(this.shops, (item: LaundryShop) => {
+                Text(item.name).fontSize(17)
+                  .fontWeight(this.pickedShopId === item.id ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.pickedShopId === item.id ? ACCENT : '#8A8A8A')
+                  .textAlign(TextAlign.Center).width('100%')
+                  .padding({ left: 20, right: 20, top: 11, bottom: 11 })
+                  .onClick(() => { this.pickedShopId = item.id; })
+              }, (item: LaundryShop) => item.id + ':' + (this.pickedShopId === item.id))
+            }.width('100%')
+          }.width('100%').constraintSize({ maxHeight: 300 }).scrollBar(BarState.Off)
         }
-      }.width('100%').padding(14).alignItems(HorizontalAlign.Start)
-    }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+        Row({ space: 20 }) {
+          Button('取消').height(46).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Color.White)
+            .backgroundColor(CANCEL_BG).borderRadius(8).layoutWeight(1)
+            .enabled(!this.busy)
+            .onClick(() => this.cancelPicker())
+          Button(this.shop ? '添加' : '下一步').height(46).fontSize(17).fontWeight(FontWeight.Bold)
+            .fontColor(Color.White).backgroundColor(NEXT_BG).borderRadius(8).layoutWeight(1)
+            .opacity(this.nextEnabled() ? 1 : 0.5).enabled(this.nextEnabled())
+            .onClick(() => this.nextStep())
+        }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 26 })
+      }.width('86%').constraintSize({ maxWidth: 360 }).backgroundColor(CARD_BG).borderRadius(16)
+    }.width('100%').height('100%').alignContent(Alignment.Center)
   }
 
   @Builder
   private legacyBoard() {
     Scroll() {
       Column({ space: 12 }) {
-        Text('楼栋状态接口暂不可用，已切换为按洗衣机关注').fontSize(13).fontColor(MUTED).width('100%')
-        if (this.message) Text(this.message).fontSize(13).fontColor(MUTED).width('100%')
+        Text('楼栋状态接口暂不可用，已切换为按洗衣机关注').fontSize(13).fontColor(MUTED_TEXT).width('100%')
+        if (this.message) Text(this.message).fontSize(13).fontColor(MUTED_TEXT).width('100%')
         if (this.shops.length) {
           Select(this.shops.map((item: LaundryShop): ShopOption => ({ value: item.name })))
             .value(this.shops[this.legacySelected]?.name ?? '选择楼栋')
@@ -506,28 +640,26 @@ struct LaundryPage {
             Row() {
               Column({ space: 4 }) {
                 Text(item.machineName).fontWeight(FontWeight.Bold)
-                Text(item.shopName + ' · ' + this.legacyState(item)).fontSize(13).fontColor(MUTED)
+                Text(item.shopName + ' · ' + this.legacyState(item)).fontSize(13).fontColor(MUTED_TEXT)
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               Button('取消关注').enabled(!this.busy).onClick(() => this.saveLegacy(this.legacySaved.filter(
                 (other: Washer) => other.shopId !== item.shopId || other.machineName !== item.machineName)))
-            }.width('100%').padding(12).borderRadius(12)
-              .backgroundColor($r('sys.color.ohos_id_color_background'))
+            }.width('100%').padding(12).borderRadius(12).backgroundColor(CARD_BG)
           }, (item: Washer) => item.shopId + ':' + item.machineName + ':' + this.legacyState(item))
         } else {
-          Text('选择楼栋后可关注空闲洗衣机').fontSize(14).fontColor(MUTED).width('100%')
+          Text('选择楼栋后可关注空闲洗衣机').fontSize(14).fontColor(MUTED_TEXT).width('100%')
         }
         if (this.legacySelected >= 0) {
           Text('当前空闲').fontWeight(FontWeight.Bold).width('100%')
           if (!this.busy && !this.message && !this.legacyAvailable.length) {
-            Text('此楼栋暂无空闲洗衣机').fontSize(14).fontColor(MUTED)
+            Text('此楼栋暂无空闲洗衣机').fontSize(14).fontColor(MUTED_TEXT)
           }
           ForEach(this.legacyAvailable, (name: string) => {
             Row() {
               Text(name).fontSize(15).layoutWeight(1)
               Button('关注').fontSize(14).fontColor(Color.White).backgroundColor(TOOLBAR)
                 .enabled(!this.busy).onClick(() => this.followLegacy(name))
-            }.width('100%').padding(12).borderRadius(12)
-              .backgroundColor($r('sys.color.ohos_id_color_background'))
+            }.width('100%').padding(12).borderRadius(12).backgroundColor(CARD_BG)
           }, (name: string) => name)
         }
       }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
@@ -537,22 +669,24 @@ struct LaundryPage {
   @Builder
   private board() {
     if (!this.favorites.buildings.length && !this.favorites.legacy.length) {
-      Column({ space: 16 }) {
-        if (this.busy) LoadingProgress().width(28).height(28).color(ACCENT)
+      Column({ space: 18 }) {
+        if (this.busy) LoadingProgress().width(28).height(28).color(TOOLBAR)
         else {
-          if (this.message) Text(this.message).fontSize(14).fontColor(MUTED).textAlign(TextAlign.Center)
-          Text('还没有添加楼栋').fontSize(15).fontWeight(FontWeight.Medium).fontColor(MUTED)
-          Button('添加楼栋').fontSize(16).fontWeight(FontWeight.Bold).height(48).width(124)
-            .backgroundColor(TOOLBAR).borderRadius(10).onClick(() => this.openPicker())
+          if (this.message) Text(this.message).fontSize(14).fontColor(MUTED_TEXT).textAlign(TextAlign.Center)
+          Text('还没有添加楼栋').fontSize(16).fontColor('#757575')
+          Button('添加楼栋').fontSize(17).fontWeight(FontWeight.Bold).fontColor(Color.White)
+            .height(48).width(132).backgroundColor(TOOLBAR).borderRadius(10)
+            .onClick(() => this.openPicker())
         }
       }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(16)
     } else {
       Scroll() {
         Column({ space: 12 }) {
-          if (this.message) Text(this.message).fontSize(13).fontColor(MUTED).width('100%')
-          ForEach(this.favorites.buildings, (item: LaundryFavorite) => {
-            this.buildingCard(item)
-          }, (item: LaundryFavorite) => laundryBuildingKey(item.shopId, item.building))
+          if (this.message) Text(this.message).fontSize(13).fontColor(MUTED_TEXT).width('100%')
+          ForEach(this.groups(), (group: ShopGroup) => {
+            this.shopCard(group)
+          }, (group: ShopGroup) => group.shopId + ':' +
+            group.items.map((item: LaundryFavorite) => item.building + '=' + this.buildingState(item)).join(','))
           if (this.favorites.legacy.length) {
             Column({ space: 8 }) {
               Text('待匹配的旧关注').fontSize(15).fontWeight(FontWeight.Bold).width('100%')
@@ -561,14 +695,14 @@ struct LaundryPage {
                   Text(item.shopName + ' · ' + item.machineName).fontSize(13).layoutWeight(1)
                   Button('重试').fontColor(ACCENT).backgroundColor(MINT).height(30).enabled(!this.busy)
                     .onClick(() => this.refresh(item.shopId))
-                  Button('取消关注').fontColor(MUTED).backgroundColor('#EDF0EF').height(30).enabled(!this.busy)
+                  Button('取消关注').fontColor(MUTED_TEXT).backgroundColor(BUSY_BG).height(30).enabled(!this.busy)
                     .onClick(() => this.removeLegacy(item))
                 }.width('100%')
               }, (item: Washer) => laundryBuildingKey(item.shopId, item.machineName))
-            }.width('100%').padding(14).borderRadius(12).backgroundColor($r('sys.color.ohos_id_color_background'))
+            }.width('100%').padding(14).borderRadius(12).backgroundColor(CARD_BG)
           }
           if (this.favorites.buildings.length) {
-            Text('点击楼栋名称可移除该楼栋').fontSize(12).fontColor(MUTED).width('100%').textAlign(TextAlign.Center)
+            Text('点击楼栋名称可移除该楼栋').fontSize(12).fontColor(MUTED_TEXT).width('100%').textAlign(TextAlign.Center)
           }
         }.width('100%').padding(14).alignItems(HorizontalAlign.Start)
       }.width('100%').layoutWeight(1).align(Alignment.TopStart)
@@ -576,11 +710,13 @@ struct LaundryPage {
   }
 
   build() {
-    Column() {
-      this.laundryHeader()
-      if (this.picking && !this.legacyMode) this.picker()
-      else if (this.legacyMode) this.legacyBoard()
-      else this.board()
-    }.width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+    Stack() {
+      Column() {
+        this.laundryHeader()
+        if (this.legacyMode) this.legacyBoard()
+        else this.board()
+      }.width('100%').height('100%').backgroundColor(PAGE_BG)
+      if (this.picking && !this.legacyMode) this.pickerDialog()
+    }.width('100%').height('100%')
   }
 }
