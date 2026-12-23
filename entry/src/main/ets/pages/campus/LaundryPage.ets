@@ -1,7 +1,8 @@
-import { promptAction, router } from '@kit.ArkUI';
+import { promptAction } from '@kit.ArkUI';
 import { CampusHomeApi, LaundryBuilding, LaundryMachine, LaundryShop, Washer } from '../../net/CampusHomeApi';
 import { LaundryFavorite, LaundryFavorites, isLaundryEndpointUnsupported, laundryBuildingKey, migrateLaundryFavorites,
   removeLegacyFavorite, syncLaundryFallback } from '../../model/LaundryFavorites';
+import { RouterUtil } from '../../utils/RouterUtil';
 import { AppStorage } from '../../store/AppStorage';
 
 const BUILDINGS_KEY: string = 'watchedLaundryBuildings';
@@ -364,13 +365,17 @@ struct LaundryPage {
         this.drainPending();
       }
     } else {
-      router.back();
+      RouterUtil.back();
     }
   }
 
   onBackPress(): boolean {
-    if (!this.picking) return false;
-    this.back();
+    if (this.picking) {
+      this.back();
+      return true;
+    }
+    if (RouterUtil.canGoBack()) return false;
+    RouterUtil.back();
     return true;
   }
 

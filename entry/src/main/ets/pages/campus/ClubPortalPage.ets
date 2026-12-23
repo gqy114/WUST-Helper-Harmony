@@ -1,7 +1,7 @@
-import { router } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { CampusHomeApi, Club, CLUB_SITE } from '../../net/CampusHomeApi';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
+import { RouterUtil } from '../../utils/RouterUtil';
 
 @Entry
 @Component
@@ -43,7 +43,7 @@ struct ClubPortalPage {
 
   private back(): void {
     if (this.detail) this.load();
-    else router.back();
+    else RouterUtil.back();
   }
 
   private openPortal(): void {
