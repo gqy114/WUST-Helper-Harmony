@@ -71,7 +71,7 @@ test('校园 WiFi 顶栏与系统返回都走根页面兜底', async () => {
 test('共用实心顶栏的校园工具页同样接入根页面兜底', async () => {
   for (const file of ['CampusMapPage.ets']) {
     const page = await source(`pages/campus/${file}`);
-    assert.match(page, /back: \(\) => RouterUtil\.back\(\)/, `${file} 顶栏返回未兜底`);
+    assert.match(page, /if \(!this\.onBackPress\(\)\) RouterUtil\.back\(\)/, `${file} 顶栏返回未兜底`);
     assert.doesNotMatch(page, /router\.back\(\)/, `${file} 仍直接调用 router.back()`);
   }
   const club = await source('pages/campus/ClubPortalPage.ets');

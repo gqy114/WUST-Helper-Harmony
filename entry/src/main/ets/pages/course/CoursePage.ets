@@ -14,6 +14,7 @@ import { DynamicScheduleApi } from '../../net/DynamicScheduleApi';
 import { CourseStore } from '../../store/CourseStore';
 import { WeekSelector } from '../../components/WeekSelector';
 import { CourseDetailCard } from '../../components/CourseDetailCard';
+import { courseClassroomQuery } from '../../model/CampusMap';
 import { CourseCalendar } from '../../components/CourseCalendar';
 import { CourseMoreMenu } from '../../components/CourseMoreMenu';
 import { CampusPicker } from '../../components/CampusPicker';
@@ -847,7 +848,17 @@ export struct CoursePage {
         Swiper() {
           ForEach(this.detailCourseList, (detailCourse: CourseData) => {
             Row() {
-              CourseDetailCard({ course: detailCourse, inWeek: isCourseInWeek(detailCourse, this.currentWeek) })
+              CourseDetailCard({
+                course: detailCourse,
+                inWeek: isCourseInWeek(detailCourse, this.currentWeek),
+                showLocationAction: !!courseClassroomQuery(detailCourse.location),
+                onLocationTap: () => {
+                  router.pushUrl({
+                    url: 'pages/campus/CampusMapPage',
+                    params: { classroom: courseClassroomQuery(detailCourse.location) }
+                  }).catch(() => promptAction.showToast({ message: '校园地图暂时无法打开，请重试' }));
+                }
+              })
                 .width('76%')
             }
             .width('100%').height('100%')
