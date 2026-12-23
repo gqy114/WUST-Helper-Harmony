@@ -42,7 +42,8 @@ export class HttpRequest {
       targets = [{ url, index: backupMatch ? 1 : 0 }];
     } else {
       const path = url.substring(matched.length);
-      const first = HttpRequest.preferredBackend;
+      // 调用方显式传入备用节点地址时从该节点开始；否则从当前首选节点开始故障切换。
+      const first = backupMatch ? 1 : HttpRequest.preferredBackend;
       const second = first === 0 ? 1 : 0;
       targets = [
         { url: `${HttpRequest.BACKENDS[first]}${path}`, index: first },

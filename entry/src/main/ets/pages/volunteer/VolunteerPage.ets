@@ -50,6 +50,7 @@ export struct VolunteerPage {
   @State private loadingData: boolean = false;
   @State private dataError: string = '';
   @State private registeringId: string = '';
+  private loadPending: boolean = false;
 
   aboutToAppear(): void { this.load(); }
 
@@ -60,7 +61,10 @@ export struct VolunteerPage {
     const userName: string = (await storage.getUserName()).trim();
     const usableUserName: boolean = userName.length > 0 && userName !== '木有设置' && userName !== '未设置昵称';
     this.name = realName || (usableUserName ? userName : '');
-    if (this.loadingData) return;
+    if (this.loadingData) {
+      this.loadPending = true;
+      return;
+    }
     this.loadingData = true;
     this.dataError = '';
     try {
@@ -87,6 +91,10 @@ export struct VolunteerPage {
       promptAction.showToast({ message: this.dataError, duration: 2200 });
     } finally {
       this.loadingData = false;
+      if (this.loadPending) {
+        this.loadPending = false;
+        this.load();
+      }
     }
   }
 

@@ -62,6 +62,7 @@ test('本科课表复用同会话同学期的在途请求，返回后仍可重�
 async function createService(scenario) {
   const writes = [];
   const resets = [];
+  const courseCalls = [];
   let epoch = 0;
   let switched = false;
   let marker = '';
@@ -77,10 +78,18 @@ async function createService(scenario) {
         ? 'shared_test' : 'mine',
       getToken: async () => 'token',
       getIsGraduate: async () => false,
-      getSemester: async () => '2026-2027-1',
+      getSemester: async () => {
+        if (scenario === 'switch-after-semester') {
+          switched = true;
+          epoch += 1;
+        }
+        return '2026-2027-1';
+      },
       getPassword: async () => 'pwd',
       getTermStartDate: async () => '2026-08-31',
+      getAccountTermStartDate: async () => '2026-08-31',
       setTermStartDate: async () => {},
+      setAccountTermStartDate: async () => {},
       setCurrentCourses: async (list, writeMarker) => {
         if (scenario === 'switch-during-write') {
           // 模拟写入期间用户切号：版本号先变，写入随后落盘
@@ -104,13 +113,17 @@ async function createService(scenario) {
         return true;
       },
     };
-    this.setExport('AppStorage', { getInstance: () => instance });
+    this.setExport('AppStorage', {
+      getInstance: () => instance,
+      isTermStartForSemester: () => true,
+    });
   });
   const session = new SyntheticModule(['TeachingSessionService'], function () {
     this.setExport('TeachingSessionService', { ensureSession: async () => true });
   });
   const courseApi = new SyntheticModule(['CourseApi'], function () {
     const fetchCourses = async () => {
+      courseCalls.push(1);
       if (scenario === 'shared-during-request') switched = true;
       if (scenario === 'switch-during-request') {
         switched = true;
@@ -146,7 +159,7 @@ async function createService(scenario) {
     throw new Error(`Unexpected import: ${name}`);
   });
   await service.evaluate();
-  return { writes, resets, service: service.namespace.LaunchPrefetchService, context };
+  return { writes, resets, courseCalls, service: service.namespace.LaunchPrefetchService, context };
 }
 
 test('预取期间切换账号/学期时不写课表缓存', async () => {
@@ -197,4 +210,13 @@ test('选中共享档案时启动或预取在途都不覆盖共享课表', async
     assert.equal(writes.length, 0);
     assert.equal(service.coursePrefetchedRecently('old-sid', false, '2026-2027-1'), false);
   }
+});
+
+test('读取学期后切号时，不再用新账号凭据发起课表请求', async () => {
+  const { writes, courseCalls, service } = await createService('switch-after-semester');
+  service.start();
+  await service.awaitPrefetch(3000);
+  assert.equal(courseCalls.length, 0, '切号后不应继续在旧预取任务里请求课表');
+  assert.equal(writes.length, 0);
+  assert.equal(service.coursePrefetchedRecently('old-sid', false, '2026-2027-1'), false);
 });

@@ -34,7 +34,16 @@ export class AppUpdateService {
   checkManually(context: common.UIAbilityContext): Promise<AppUpdateResult> {
     this.automaticStarted = true;
     if (!this.pending) this.context = undefined;
-    return this.check(context);
+    return this.check(context).then((result: AppUpdateResult) => {
+      // 手动检查时如果刚好退出后台，保留 context 以便重新进入前台再试；
+      // 否则 automaticStarted 永远为 true，启动自动检查再也不会恢复。
+      if (result === AppUpdateResult.DEFERRED) {
+        this.context = context;
+        this.automaticStarted = false;
+        this.startAutomatic();
+      }
+      return result;
+    });
   }
 
   private startAutomatic(): void {

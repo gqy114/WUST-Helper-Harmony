@@ -83,6 +83,7 @@ test('头像接口返回 401 时只重试一次，保存服务器返回的头像
   await uploader.uploadAvatar(new ArrayBuffer(4), 'sid', 7);
   assert.deepEqual(tokens, ['old', 'new']);
   assert.deepEqual(saved, [[7, 'sid', 'https://example.test/avatar.jpg']]);
+  assert.ok(uploader.profileVersion > 0, '头像保存后应更新 profileVersion，通知我的页刷新');
 });
 
 test('上传业务失败或成功响应缺少地址时保留原头像', async () => {
