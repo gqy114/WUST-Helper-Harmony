@@ -21,6 +21,7 @@ export struct CourseMoreMenu {
     { icon: $r('app.media.calendar'), text: '切换课表档案', hasCheckbox: false },
     { icon: $r('app.media.schedule_settings'), text: '课表与日程', hasCheckbox: false },
     { icon: $r('app.media.set_background'), text: '背景与字体', hasCheckbox: false },
+    { icon: $r('app.media.add'), text: '添加课程', hasCheckbox: false },
   ];
 
   build() {
