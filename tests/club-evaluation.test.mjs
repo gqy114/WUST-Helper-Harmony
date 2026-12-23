@@ -16,7 +16,7 @@ async function pageMethods(path, names, stubs) {
 
 test('批量评教失败后停在失败项，已完成的选项移除并要求刷新', async () => {
   const attempted = [];
-  const Page = await pageMethods('pages/campus/TeachingEvaluationPage.ets', ['submitSelected'], {
+  const Page = await pageMethods('pages/campus/TeachingEvaluationPage.ets', ['submitSelected', 'submittedCourse'], {
     AppStorage: { getInstance: () => ({ getSessionEpoch: () => 1, isSessionCurrent: () => true }) },
     promptAction: { showDialog: async () => ({ index: 1 }) },
     isEvaluationBatchOpen: () => true,
