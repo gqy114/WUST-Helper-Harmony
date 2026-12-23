@@ -26,12 +26,12 @@ export struct ClubSpacePanel {
   aboutToAppear(): void { this.active = true; this.load(); }
   aboutToDisappear(): void { this.active = false; }
 
-  private async load(append: boolean = false): Promise<void> {
+  private async load(append: boolean = false, refreshSpace: boolean = false): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     this.notice = '';
     try {
-      if (!this.space) this.space = await ClubSpaceApi.space(this.clubId);
+      if (!this.space || refreshSpace) this.space = await ClubSpaceApi.space(this.clubId);
       if (!this.active) return;
       if (this.tab === 0) {
         const cursor = append ? this.posts[this.posts.length - 1]?.id ?? 0 : 0;
@@ -189,7 +189,7 @@ export struct ClubSpacePanel {
           if (this.editor === 'claim') this.composer()
         }
       }
-      if (!this.post) Button('刷新社团空间').enabled(!this.busy).onClick(() => { this.load(); })
+      if (!this.post) Button('刷新社团空间').enabled(!this.busy).onClick(() => { this.load(false, true); })
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }

@@ -134,7 +134,7 @@ struct TeachingEvaluationPage {
     if (!targets.length) return;
     let template: Record<string, string> | undefined;
     if (!highest) {
-      if (!this.form?.questions.length) return;
+      if (!this.form?.questions.length || !this.validateOptions(this.form)) return;
       const mapped: Record<string, string> = {};
       for (const question of this.form.questions) {
         const label = question.options.find((option: EvaluationOption) => option.id === this.answers[question.id])?.label;
@@ -172,7 +172,7 @@ struct TeachingEvaluationPage {
         });
         if (!result.submitted) throw new Error('学校未确认本门课程的提交结果');
         done++;
-        this.courses = this.courses.map((course: EvaluationCourse) => course.query === item.query ? result : course);
+        this.courses = this.courses.map((course: EvaluationCourse) => course.query === item.query ? this.submittedCourse(course, result) : course);
         this.selectedCourses = this.selectedCourses.filter((query: string) => query !== item.query);
       }
       this.course = undefined;
@@ -181,7 +181,8 @@ struct TeachingEvaluationPage {
       TeachingEvaluationReminder.check(this.getUIContext().getHostContext() as common.UIAbilityContext, true);
     } catch (e) {
       this.submitUncertain = started;
-      if (started) this.message = `已确认提交 ${done} 门。${(e as Error).message || '批量提交中断'}。请先刷新课程列表核对结果。`;
+      if (!started) this.message = (e as Error).message || '批量提交未开始';
+      else this.message = `已确认提交 ${done} 门。${(e as Error).message || '批量提交中断'}。请先刷新课程列表核对结果。`;
     } finally { this.busy = false; }
   }
 
@@ -190,6 +191,29 @@ struct TeachingEvaluationPage {
     Object.keys(this.answers).forEach((id: string) => { updated[id] = this.answers[id]; });
     updated[question.id] = option.id;
     this.answers = updated;
+  }
+
+  private submittedCourse(item: EvaluationCourse, result: EvaluationCourse): EvaluationCourse {
+    return { query: result.query || item.query, name: item.name, teacher: item.teacher, category: item.category,
+      score: result.score || item.score, evaluated: true, submitted: true };
+  }
+
+  private validateOptions(form: EvaluationForm): boolean {
+    const counts: number[] = [];
+    for (const question of form.questions) {
+      const index = question.options.findIndex((option: EvaluationOption) => option.id === this.answers[question.id]);
+      if (index < 0) {
+        this.message = '请完成所有评价项';
+        return false;
+      }
+      counts[index] = (counts[index] ?? 0) + 1;
+      if ((form.sameOptionForbidden && form.questions.length > 1 && counts[index] === form.questions.length) ||
+        ((form.maxSameOptionCount ?? 0) > 0 && counts[index] > form.maxSameOptionCount!)) {
+        this.message = '所选档位超过学校规定的重复选择数量，请调整后提交';
+        return false;
+      }
+    }
+    return true;
   }
 
   private async confirm(): Promise<void> {
@@ -206,20 +230,7 @@ struct TeachingEvaluationPage {
       this.message = '请填写评价建议';
       return;
     }
-    const counts: number[] = [];
-    for (const question of form.questions) {
-      const index = question.options.findIndex((option: EvaluationOption) => option.id === this.answers[question.id]);
-      if (index < 0) {
-        this.message = '请完成所有评价项';
-        return;
-      }
-      counts[index] = (counts[index] ?? 0) + 1;
-      if ((form.sameOptionForbidden && form.questions.length > 1 && counts[index] === form.questions.length) ||
-        ((form.maxSameOptionCount ?? 0) > 0 && counts[index] > form.maxSameOptionCount!)) {
-        this.message = '所选档位超过学校规定的重复选择数量，请调整后提交';
-        return;
-      }
-    }
+    if (!this.validateOptions(form)) return;
     this.busy = true;
     let submitted = false;
     try {
@@ -230,14 +241,9 @@ struct TeachingEvaluationPage {
       const result = await CampusHomeApi.evaluation<EvaluationCourse>('submit', {
         batchQuery: batch.query, courseQuery: course.query, answers: this.answers, comment: this.comment.trim()
       });
-      this.courses = this.courses.map((item: EvaluationCourse) => {
-        if (item.query !== course.query) return item;
-        const updated: EvaluationCourse = {
-          query: result.query || item.query, name: item.name, teacher: item.teacher,
-          category: item.category, score: result.score || item.score, evaluated: true, submitted: true
-        };
-        return updated;
-      });
+      this.courses = this.courses.map((item: EvaluationCourse) =>
+        item.query === course.query ? this.submittedCourse(item, result) : item);
+      this.selectedCourses = this.selectedCourses.filter((query: string) => query !== course.query);
       this.course = undefined;
       this.form = undefined;
       this.message = '已提交评价';
