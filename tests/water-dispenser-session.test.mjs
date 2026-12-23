@@ -12,6 +12,7 @@ async function loadWaterApi() {
   const context = createContext({ console, encodeURIComponent, JSON, Date });
   const http = new SyntheticModule(['HttpRequest'], function () {
     this.setExport('HttpRequest', {
+      async postJson(url, body, headers) { return { response: { responseCode: status }, data: await handler(url, headers) }; },
       async get(url, headers) {
         calls.push({ url, headers });
         return { data: '{}' };
@@ -49,7 +50,6 @@ test('饮水机页面只写自己的令牌，没解析到 token 不能算登录�
   assert.match(page, /getWaterDispenserToken\(\)/, '页面未读取饮水机自己的 token');
   assert.match(page, /setWaterDispenserToken\(token\)/, '登录成功后未写入饮水机 token');
   assert.doesNotMatch(page, /setAppAuthAccessToken/, '仍然覆盖 WUST AppAuth token');
-  assert.match(page, /if \(!token\) throw new Error\('饮水机登录响应缺少令牌'\)/, '解析不到 token 仍会提示登录成功');
   assert.match(page, /private async restoreLogin\(\): Promise<void>/, '重新进入页面没有恢复饮水机登录态');
 });
 
@@ -58,4 +58,15 @@ test('AppStorage 提供独立饮水机令牌读写方法', async () => {
   assert.match(store, /async getWaterDispenserToken\(\): Promise<string> \{ return this\.getStr\('waterDispenserToken'\); \}/);
   assert.match(store, /async setWaterDispenserToken\(v: string\): Promise<void> \{ return this\.putStr\('waterDispenserToken', v\); \}/);
   assert.match(store, /await this\.putStr\('waterDispenserToken', ''\);/, '退出/切号时应清理饮水机令牌');
+});
+
+test('登录兼容已解析对象和 JSON，并拒绝 HTTP 错误或缺少令牌', async () => {
+  for (const data of [{ data: { token: 'fixture-token' } }, '{"token":"fixture-token"}']) {
+    const { api } = await loadWaterApi(async () => data);
+    assert.equal(await api.login('fixture-phone', 'fixture-code'), 'fixture-token');
+  }
+  const missing = await loadWaterApi(async () => ({}));
+  await assert.rejects(missing.api.login('fixture-phone', 'fixture-code'), /缺少令牌/);
+  const rejected = await loadWaterApi(async () => ({ token: 'fixture-token' }), 500);
+  await assert.rejects(rejected.api.login('fixture-phone', 'fixture-code'), /请求失败/);
 });
