@@ -1,4 +1,4 @@
-import { router } from '@kit.ArkUI';
+import { RouterUtil } from '../../utils/RouterUtil';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import {
@@ -113,6 +113,14 @@ struct CampusMapPage {
   }
 
   /** 最近查看按账号隔离，避免切换账号后看到上一位用户的记录。 */
+  onBackPress(): boolean {
+    if (this.campusMenuVisible) this.campusMenuVisible = false;
+    else if (this.sheetOpen) this.closeSheet();
+    else if (this.level > 0) this.level = 0;
+    else return false;
+    return true;
+  }
+
   private async recentStorageKey(): Promise<string> {
     try {
       const sid = await AppStorage.getInstance().getStudentId();
@@ -125,9 +133,9 @@ struct CampusMapPage {
   private async loadRecent(): Promise<void> {
     try {
       const key = await this.recentStorageKey();
+      this.recentKey = key;
       const raw = await AppStorage.getInstance().getSettingString(key, '[]');
       const items = JSON.parse(raw) as RecentPlace[];
-      this.recentKey = key;
       if (Array.isArray(items)) {
         this.recent = items.filter((item: RecentPlace) =>
           !!item && !!item.campusId && !!item.placeId && !!item.name).slice(0, RECENT_LIMIT);
@@ -139,7 +147,8 @@ struct CampusMapPage {
 
   private saveRecent(next: RecentPlace[]): void {
     this.recent = next;
-    const key = this.recentKey || (RECENT_KEY + ':guest');
+    const key = this.recentKey;
+    if (!key) return;
     AppStorage.getInstance().setSettingString(key, JSON.stringify(next)).catch(() => {});
   }
 
@@ -363,10 +372,12 @@ struct CampusMapPage {
       this.saveRecent(this.recent.filter((entry: RecentPlace) =>
         entry.campusId !== item.campusId || entry.placeId !== item.placeId));
       this.notice = '该校区已不在当前地图中';
+      this.closeSheet();
       return;
     }
     if (this.campusId !== item.campusId) {
       await this.openCampus(item.campusId);
+      if (this.campusId !== item.campusId) return;
     }
     const place = this.allPlaces().find((candidate: CampusPlace) => candidate.id === item.placeId);
     if (place) {
@@ -491,7 +502,6 @@ struct CampusMapPage {
     const pool = selectedPlace && !filtered.some((place: CampusPlace) => place.id === selectedPlace.id)
       ? filtered.concat([selectedPlace]) : filtered;
     const candidates: CampusPlace[] = pool.filter((place: CampusPlace) => {
-      if (this.selected?.id === place.id) return true;
       if (!zoomed && (place.category === 'dorm' || place.category === 'dining' || place.category === 'service')) {
         return false;
       }
@@ -570,7 +580,7 @@ struct CampusMapPage {
       Row() {
         Image($r('app.media.ic_arrow_left')).width(24).height(24).fillColor('#222222')
       }.width(48).height(48).justifyContent(FlexAlign.Center).accessibilityText('返回')
-        .onClick(() => router.back())
+        .onClick(() => { if (!this.onBackPress()) RouterUtil.back(); })
       Row() {
         Row({ space: 4 }) {
           Text((this.currentCampus()?.name || '') + '校区').fontSize(16).fontWeight(FontWeight.Bold)
