@@ -7,14 +7,14 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 
 const source = (path) => readFile(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
 
-async function loadWaterApi() {
+async function loadWaterApi(handler = async () => '{}') {
   const calls = [];
   const context = createContext({ console, encodeURIComponent, JSON, Date });
   const http = new SyntheticModule(['HttpRequest'], function () {
     this.setExport('HttpRequest', {
       async get(url, headers) {
         calls.push({ url, headers });
-        return { data: '{}' };
+        return { data: await handler(url, headers) };
       },
     });
   }, { context });
@@ -58,4 +58,38 @@ test('AppStorage 提供独立饮水机令牌读写方法', async () => {
   assert.match(store, /async getWaterDispenserToken\(\): Promise<string> \{ return this\.getStr\('waterDispenserToken'\); \}/);
   assert.match(store, /async setWaterDispenserToken\(v: string\): Promise<void> \{ return this\.putStr\('waterDispenserToken', v\); \}/);
   assert.match(store, /await this\.putStr\('waterDispenserToken', ''\);/, '退出/切号时应清理饮水机令牌');
+});
+
+test('饮水机余额解析 aw 钱包的 total / 现金 / 赠款与名称', async () => {
+  const { api } = await loadWaterApi(async () => JSON.stringify({
+    code: 0,
+    data: { aw: { olCash: '12.5', olGift: 2, total: '14.50', ep: { name: '寝室水卡' } } },
+  }));
+  const wallet = await api.walletSummary();
+  assert.deepEqual({ ...wallet }, { name: '寝室水卡', cash: 12.5, gift: 2, total: 14.5 });
+});
+
+test('饮水机余额缺少 aw 时取 eps[0]，total 缺失则用现金+赠款', async () => {
+  const { api } = await loadWaterApi(async () => JSON.stringify({
+    code: 200,
+    data: { eps: [{ olCash: '3.2', olGift: '1.3', ep: { name: '备用钱包' } }] },
+  }));
+  const wallet = await api.walletSummary();
+  assert.equal(wallet.name, '备用钱包');
+  assert.equal(wallet.cash, 3.2);
+  assert.equal(wallet.gift, 1.3);
+  assert.equal(wallet.total, 4.5);
+});
+
+test('饮水机余额业务失败/非 JSON 时抛错，页面显示占位而非假 0 元', async () => {
+  const failed = await loadWaterApi(async () => JSON.stringify({ code: 401, msg: '登录已过期' }));
+  await assert.rejects(failed.api.walletSummary(), /登录已过期/);
+  const broken = await loadWaterApi(async () => 'not-json');
+  await assert.rejects(broken.api.walletSummary(), /解析失败/);
+
+  const pageSource = await source('pages/main/WaterDispenserPage.ets');
+  assert.match(pageSource, /WaterDispenserApi\.walletSummary\(\)/);
+  assert.match(pageSource, /this\.balance = `¥\$\{wallet\.total\.toFixed\(2\)\}`/);
+  assert.doesNotMatch(pageSource, /this\.balance = '¥0\.00'/, '加载成功/失败都不应写死 0 元');
+  assert.match(pageSource, /this\.balance = '--'/);
 });
