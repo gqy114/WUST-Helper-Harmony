@@ -75,14 +75,33 @@ export class LaunchPrefetchService {
     }
   }
 
+  /** 预取上下文仍是我的账号、我的档案、同一学期。 */
+  private static async contextStillCurrent(storage: AppStorage, epoch: number, sid: string): Promise<boolean> {
+    if (storage.getCourseDataEpoch() !== epoch) return false;
+    if ((await storage.getStudentId()).trim() !== sid) return false;
+    return await storage.getCurrentArchiveId() === 'mine';
+  }
+
+  private static sameCourse(left: CourseData, right: CourseData): boolean {
+    return left.courseName === right.courseName &&
+      (left.teacher || '') === (right.teacher || '') &&
+      (left.location || '') === (right.location || '') &&
+      (left.classNo || '') === (right.classNo || '') &&
+      left.dayOfWeek === right.dayOfWeek &&
+      left.startPeriod === right.startPeriod &&
+      left.endPeriod === right.endPeriod &&
+      (left.weekRanges || '') === (right.weekRanges || '');
+  }
+
   /** 预算课表：写进本地存档，课表页 mount 后立刻有数据。 */
   private static async prefetchCourse(storage: AppStorage): Promise<void> {
     // 先同步记下版本号，再读账号/学期：期间任何切号或切学期都会让它对不上。
     const epoch = storage.getCourseDataEpoch();
-    const expectedSid = await storage.getStudentId();
-    if (!expectedSid || await storage.getCurrentArchiveId() !== 'mine') return;
+    const expectedSid = (await storage.getStudentId()).trim();
+    if (!expectedSid || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
     const expectedGraduate = await storage.getIsGraduate();
     const semester = (await storage.getSemester()) || LaunchPrefetchService.semesterFallback();
+    if (!(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
 
     let token = (await storage.getToken()).trim();
     if (!token) {
@@ -90,13 +109,14 @@ export class LaunchPrefetchService {
       await TeachingSessionService.ensureSession(true);
       token = (await storage.getToken()).trim();
     }
-    if (!token) return;
+    if (!token || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
 
     let list: CourseData[] = [];
     try {
       if (expectedGraduate) {
+        if (!(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
         const pwd = await storage.getPassword();
-        if (!pwd) return;
+        if (!pwd || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
         const result = await CourseApi.getGraduateCourseTable(expectedSid, pwd);
         if (!LaunchPrefetchService.isOk(result.code)) return;
         list = result.data ?? [];
@@ -108,7 +128,21 @@ export class LaunchPrefetchService {
     } catch {
       return;
     }
-    if (list.length === 0 || await storage.getCurrentArchiveId() !== 'mine') return;
+    if (list.length === 0 || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
+    // 手动添加/编辑的课程按学期保存在单独列表中，预取覆盖 currentCourses 前必须合并回来。
+    try {
+      const custom: CourseData[] = await storage.getCustomCourses();
+      if (!(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
+      for (let i = 0; i < custom.length; i++) {
+        let exists = false;
+        for (let j = 0; j < list.length; j++) {
+          if (LaunchPrefetchService.sameCourse(list[j], custom[i])) { exists = true; break; }
+        }
+        if (!exists) list.push(custom[i]);
+      }
+    } catch {
+      // 读取自定义课程失败不影响预取的教务课表。
+    }
 
     // 写入前用内存版本号做一次同步校验：账号或学期在这期间被切换过就丢弃结果。
     if (storage.getCourseDataEpoch() !== epoch) {
@@ -139,16 +173,27 @@ export class LaunchPrefetchService {
     CourseReminderService.refreshInBackground();
     console.info(TAG, `prefetched ${list.length} courses`);
 
-    // 学期起始日决定当前周次，缓存里没有时顺手补上。
+    // 学期起始日决定当前周次，按账号/学期缓存，避免把上学期的日期带到新学期。
     try {
-      const cached = await storage.getTermStartDate();
+      let cached = await storage.getAccountTermStartDate(expectedSid, semester);
+      if (!cached) {
+        const legacy = await storage.getTermStartDate();
+        if (legacy && AppStorage.isTermStartForSemester(legacy, semester)) {
+          await storage.setAccountTermStartDate(expectedSid, semester, legacy);
+          cached = legacy;
+        }
+      }
       if (!cached) {
         const term = await CourseApi.getTermStartDate(token);
         if (LaunchPrefetchService.isOk(term.code) && term.data && term.data.year > 0) {
           const month = term.data.month < 10 ? `0${term.data.month}` : `${term.data.month}`;
           const day = term.data.day < 10 ? `0${term.data.day}` : `${term.data.day}`;
-          await storage.setTermStartDate(`${term.data.year}-${month}-${day}`);
-          CourseReminderService.refreshInBackground();
+          const value = `${term.data.year}-${month}-${day}`;
+          if (!(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
+          if (AppStorage.isTermStartForSemester(value, semester)) {
+            await storage.setAccountTermStartDate(expectedSid, semester, value);
+            CourseReminderService.refreshInBackground();
+          }
         }
       }
     } catch {

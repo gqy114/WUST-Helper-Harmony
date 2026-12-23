@@ -156,7 +156,7 @@ export class AppStorage {
     if (!sid) return;
     // 和资料写入共享队列，避免迁移在读取空值后覆盖同时保存的新头像或昵称。
     const run = this.profileWriteChain.then(async (): Promise<void> => {
-      const keys: string[] = ['avatarUrl', 'userName'];
+      const keys: string[] = ['avatarUrl', 'userName', 'realName', 'college', 'major', 'classes'];
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         const migratedKey = `profileScopedMigrated_${key}`;
@@ -408,6 +408,8 @@ export class AppStorage {
       await this.putNum('token_last_use_time', 0);
       await this.putNum('appAuthExpiresAt', 0);
       await this.putNum('appAuthRefreshExpiresAt', 0);
+      // 饮水机使用独立账户（慧生活798），退出时一并清掉它的令牌。
+      await this.putStr('waterDispenserToken', '');
       await this.resetCourseCache();
     };
     const run = this.accountWriteChain.then(clear, clear);
@@ -450,6 +452,7 @@ export class AppStorage {
         await this.putStr('physicalExperimentPassword', '');
         await this.putStr('appAuthAccessToken', '');
         await this.putStr('appAuthRefreshToken', '');
+        await this.putStr('waterDispenserToken', '');
       }
       // 先由旧账号认领旧全局资料；不能等切号后才由新账号第一次读取触发迁移。
       await this.claimLegacyProfileForAccount(await this.getStudentId());
@@ -507,20 +510,24 @@ export class AppStorage {
 
   // ── 用户信息 ──
 
-  async getRealName(): Promise<string> { return this.getStr('realName'); }
-  async setRealName(v: string): Promise<void> { return this.putStr('realName', v); }
+  async getRealName(): Promise<string> { return this.getProfileValue('realName'); }
+  async setRealName(v: string): Promise<void> { await this.setProfileValue('realName', v); }
   async getUserName(): Promise<string> { return this.getProfileValue('userName'); }
   async setUserName(v: string): Promise<void> { await this.setProfileValue('userName', v); }
-  async getCollege(): Promise<string> { return this.getStr('college'); }
-  async setCollege(v: string): Promise<void> { return this.putStr('college', v); }
-  async getMajor(): Promise<string> { return this.getStr('major'); }
-  async setMajor(v: string): Promise<void> { return this.putStr('major', v); }
+  async getCollege(): Promise<string> { return this.getProfileValue('college'); }
+  async setCollege(v: string): Promise<void> { await this.setProfileValue('college', v); }
+  async getMajor(): Promise<string> { return this.getProfileValue('major'); }
+  async setMajor(v: string): Promise<void> { await this.setProfileValue('major', v); }
   async getAvatarUrl(): Promise<string> { return this.getProfileValue('avatarUrl'); }
   async setAvatarUrl(v: string): Promise<void> { await this.setProfileValue('avatarUrl', v); }
-  async getClasses(): Promise<string> { return this.getStr('classes'); }
-  async setClasses(v: string): Promise<void> { return this.putStr('classes', v); }
+  async getClasses(): Promise<string> { return this.getProfileValue('classes'); }
+  async setClasses(v: string): Promise<void> { await this.setProfileValue('classes', v); }
 
   // ── App Auth ──
+
+  // ── 饮水机（慧生活798）独立会话：不能复用 WUST AppAuth 槽位 ──
+  async getWaterDispenserToken(): Promise<string> { return this.getStr('waterDispenserToken'); }
+  async setWaterDispenserToken(v: string): Promise<void> { return this.putStr('waterDispenserToken', v); }
 
   async getAppAuthAccessToken(): Promise<string> { return this.getStr('appAuthAccessToken'); }
 
@@ -717,6 +724,8 @@ export class AppStorage {
       weekRanges: course.weekRanges,
       color: course.color,
       isPhysicalExperiment: true,
+      isCustom: course.isCustom,
+      classNo: course.classNo,
       physicalDate: course.physicalDate
     };
   }
@@ -903,6 +912,143 @@ export class AppStorage {
     return this.enqueueCourseWrite(async () => {
       const archiveId = await this.getCurrentArchiveId();
       return this.readCurrentCoursesUnlocked(archiveId);
+    });
+  }
+
+  // ── 手动添加/编辑的课程（按账号 + 学期隔离） ──
+
+  private async customCoursesKey(studentId: string, semester: string): Promise<string> {
+    return `customCourses_${encodeURIComponent(studentId)}_${encodeURIComponent(semester)}`;
+  }
+
+  private isSameCourseForEdit(left: CourseData, right: CourseData): boolean {
+    return left.courseName === right.courseName &&
+      (left.teacher || '') === (right.teacher || '') &&
+      (left.location || '') === (right.location || '') &&
+      (left.classNo || '') === (right.classNo || '') &&
+      left.dayOfWeek === right.dayOfWeek &&
+      left.startPeriod === right.startPeriod &&
+      left.endPeriod === right.endPeriod &&
+      (left.weekRanges || '') === (right.weekRanges || '') &&
+      (left.isCustom === true) === (right.isCustom === true);
+  }
+
+  /** 读取当前账号、当前学期手动添加/编辑的课程。 */
+  async getCustomCourses(): Promise<CourseData[]> {
+    const sid = (await this.getStudentId()).trim();
+    const semester = (await this.getSemester()).trim();
+    if (!sid || !semester) return [];
+    return this.getStoredCourses(await this.customCoursesKey(sid, semester));
+  }
+
+  /**
+   * 手动添加（original=null）或编辑课程：同步更新按学期的自定义课程与当前课表。
+   * 只允许在“我的课表”中操作；切号/切学期后返回 false。
+   */
+  async saveCustomCourse(course: CourseData, original: CourseData | null = null): Promise<boolean> {
+    const sessionEpoch = this.sessionEpoch;
+    const dataEpoch = this.courseDataEpoch;
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (!this.isSessionCurrent(sessionEpoch) || !this.isCourseDataCurrent(dataEpoch)) return false;
+      if (await this.getCurrentArchiveId() !== 'mine' || !this.isCourseDataCurrent(dataEpoch)) return false;
+      const sid = (await this.getStudentId()).trim();
+      const semester = (await this.getSemester()).trim();
+      if (!sid || !semester || !this.isCourseDataCurrent(dataEpoch)) return false;
+      const customKey = await this.customCoursesKey(sid, semester);
+      const custom = await this.getStoredCourses(customKey);
+      const nextCustom: CourseData[] = [];
+      let customReplaced = false;
+      for (let i = 0; i < custom.length; i++) {
+        if (original && !customReplaced && this.isSameCourseForEdit(custom[i], original)) {
+          nextCustom.push(course);
+          customReplaced = true;
+        } else {
+          nextCustom.push(custom[i]);
+        }
+      }
+      if (!customReplaced) nextCustom.push(course);
+      const current = await this.readCurrentCoursesUnlocked('mine');
+      const nextCurrent: CourseData[] = [];
+      let replaced = false;
+      for (let i = 0; i < current.length; i++) {
+        if (original && !replaced && this.isSameCourseForEdit(current[i], original)) {
+          nextCurrent.push(course);
+          replaced = true;
+        } else {
+          nextCurrent.push(current[i]);
+        }
+      }
+      if (original && !replaced) return false;
+      if (!original) nextCurrent.push(course);
+      if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      if (original && this.isPhysicalExperimentCourse(original)) {
+        const experiments = await this.readPhysicalExperimentCoursesUnlocked('mine');
+        const updated = experiments.filter((item: CourseData) => !this.isSamePhysicalExperiment(item, original));
+        updated.push(this.normalizePhysicalExperiment(course));
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+        await this.writePhysicalExperimentCoursesUnlocked(updated, 'mine', dataEpoch);
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      }
+      await this.putStr(customKey, JSON.stringify(nextCustom));
+      if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      this.courseCacheMarker = `manual_${Date.now()}`;
+      await this.putStr('currentCourses', JSON.stringify(nextCurrent));
+      return this.isCourseDataCurrent(dataEpoch);
+    });
+  }
+
+  /** 删除当前课表中的一条课程；自定义课程和实验课会同步清理各自缓存。 */
+  async deleteCourseFromCurrent(course: CourseData): Promise<boolean> {
+    const sessionEpoch = this.sessionEpoch;
+    const dataEpoch = this.courseDataEpoch;
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (!this.isSessionCurrent(sessionEpoch) || !this.isCourseDataCurrent(dataEpoch)) return false;
+      if (await this.getCurrentArchiveId() !== 'mine' || !this.isCourseDataCurrent(dataEpoch)) return false;
+      const current = await this.readCurrentCoursesUnlocked('mine');
+      let index = -1;
+      for (let i = 0; i < current.length; i++) {
+        if (this.isSameCourseForEdit(current[i], course)) { index = i; break; }
+      }
+      if (index < 0) return false;
+      const target = current[index];
+      const next = current.slice();
+      next.splice(index, 1);
+      if (this.isPhysicalExperimentCourse(target)) {
+        const experiments = await this.readPhysicalExperimentCoursesUnlocked('mine');
+        const kept: CourseData[] = [];
+        let removedExperiment = false;
+        for (let i = 0; i < experiments.length; i++) {
+          if (!removedExperiment && this.isSamePhysicalExperiment(experiments[i], target)) {
+            removedExperiment = true;
+            continue;
+          }
+          kept.push(experiments[i]);
+        }
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+        await this.writePhysicalExperimentCoursesUnlocked(kept, 'mine', dataEpoch);
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      }
+      if (target.isCustom) {
+        const sid = (await this.getStudentId()).trim();
+        const semester = (await this.getSemester()).trim();
+        if (!sid || !semester) return false;
+        const customKey = await this.customCoursesKey(sid, semester);
+        const custom = await this.getStoredCourses(customKey);
+        const nextCustom: CourseData[] = [];
+        let removedCustom = false;
+        for (let i = 0; i < custom.length; i++) {
+          if (!removedCustom && this.isSameCourseForEdit(custom[i], target)) {
+            removedCustom = true;
+            continue;
+          }
+          nextCustom.push(custom[i]);
+        }
+        await this.putStr(customKey, JSON.stringify(nextCustom));
+      }
+      if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      this.courseCacheMarker = `manual_remove_${Date.now()}`;
+      await this.putStr('currentCourses', JSON.stringify(next));
+      return this.isCourseDataCurrent(dataEpoch);
     });
   }
 
@@ -1206,8 +1352,13 @@ export class AppStorage {
     });
   }
 
-  async getCachedGrades(): Promise<string> { return this.getStr('cachedGrades', ''); }
-  async setCachedGrades(value: string): Promise<void> { return this.putStr('cachedGrades', value); }
+  /** 成绩缓存按学号隔离，切号后不能读到上一账号的成绩。 */
+  private async scopedGradesKey(): Promise<string> {
+    const sid = (await this.getStudentId()).trim();
+    return `cachedGrades_${sid || 'guest'}`;
+  }
+  async getCachedGrades(): Promise<string> { return this.getStr(await this.scopedGradesKey(), ''); }
+  async setCachedGrades(value: string): Promise<void> { return this.putStr(await this.scopedGradesKey(), value); }
 
   async getSettingBool(key: string, defaultValue: boolean): Promise<boolean> {
     return this.getBool(key, defaultValue);

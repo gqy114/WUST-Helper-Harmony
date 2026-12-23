@@ -21,9 +21,17 @@ import { CampusPicker } from '../../components/CampusPicker';
 import { SemesterPicker } from '../../components/SemesterPicker';
 import { WeekAdjustPicker } from '../../components/WeekAdjustPicker';
 import { CourseData, isCourseInWeek, getTimeSlotsByCampus, ScheduleSettings, DEFAULT_SETTINGS } from '../../model/CourseModel';
+import { sameCourseContent } from '../../model/CourseEditModel';
 import { router, promptAction } from '@kit.ArkUI';
 
 const TAG = 'CoursePage';
+
+interface CourseEditRouteParams {
+  mode: string;
+  courseJson?: string;
+  dayOfWeek?: number;
+  startPeriod?: number;
+}
 
 const mockCourseList: CourseData[] = [
   { courseName: '高等数学', teacher: '张老师', location: '教1-203', dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weekRanges: '1-16', color: '#FD999A' },
@@ -85,6 +93,7 @@ export struct CoursePage {
 
   private async onCourseDataVersionChanged(): Promise<void> {
     await this.loadCurrentArchiveCourses();
+    this.refreshKey = this.refreshKey + 1;
     // 切换档案可能换了学期：优先使用档案自己的开学日期，但不改 App 当前学期。
     const storage = PreferenceStorage.getInstance();
     const archiveId = await storage.getCurrentArchiveId();
@@ -95,7 +104,6 @@ export struct CoursePage {
       : await storage.getSharedArchiveTermStartDate(archiveId);
     if (this.applyTermStartDateFromString(cached)) {
       await this.syncActualWeekWithClock(true);
-      this.refreshKey = this.refreshKey + 1;
     }
   }
 
@@ -499,6 +507,15 @@ export struct CoursePage {
         for (let i = 0; i < savedCourses.length; i++) {
           if (savedCourses[i].isPhysicalExperiment) list.push(savedCourses[i]);
         }
+        // 手动添加/编辑的课程保存在按学期隔离的列表里，每次刷新教务处课表都合并回来。
+        const customCourses = await s.getCustomCourses();
+        for (let i = 0; i < customCourses.length; i++) {
+          let exists = false;
+          for (let j = 0; j < list.length; j++) {
+            if (sameCourseContent(list[j], customCourses[i], false)) { exists = true; break; }
+          }
+          if (!exists) list.push(customCourses[i]);
+        }
         if (dataEpoch !== s.getCourseDataEpoch()) return false;
         await s.setCurrentCourses(list, undefined, 'mine');
         if (dataEpoch !== s.getCourseDataEpoch()) return false;
@@ -601,6 +618,14 @@ export struct CoursePage {
     const currentCourses = await storage.getCurrentCourses();
     if (await storage.getCurrentArchiveId() !== archiveId) return false;
     if (currentCourses.length === 0 && archiveId === 'mine') {
+      // 删掉最后一门课后缓存为空，也必须把内存里的旧课表清掉，不能继续显示已删除的课程。
+      if (this.store.courses.length > 0) {
+        this.store.setCourses([]);
+        this.allCourseList = [];
+        this.applyOnlyThisWeekFilter();
+        this.empty = true;
+        this.filterVisibleCourses();
+      }
       return false;
     }
     this.store.setCourses(currentCourses);
@@ -665,6 +690,8 @@ export struct CoursePage {
     this.store.setCurrentWeek(week);
     this.currentWeek = week;
     this.updateWeekDates();
+    // 开启「只显示本周」时 courseList 是上一周过滤后的结果，切周后必须重新过滤。
+    this.applyOnlyThisWeekFilter();
     console.info(TAG, `week changed to ${week}`);
   }
 
@@ -744,6 +771,67 @@ export struct CoursePage {
     });
   }
 
+  private openCourseEditor(course: CourseData | null, dayOfWeek: number = 0, startPeriod: number = 0): void {
+    const params: CourseEditRouteParams = course
+      ? { mode: 'edit', courseJson: JSON.stringify(course) }
+      : { mode: 'add', dayOfWeek: dayOfWeek, startPeriod: startPeriod };
+    router.pushUrl({ url: 'pages/course/CourseEditPage', params: params }).catch(() => {
+      promptAction.showToast({ message: '无法打开课程编辑页', duration: 1500 });
+    });
+  }
+
+  /** 长按课表网格：Android 端在对应星期/节次打开添加课程页。 */
+  private onCalendarSlotLongPress(dayOfWeek: number, startPeriod: number): void {
+    this.openCourseEditor(null, dayOfWeek, startPeriod);
+  }
+
+  private async editTappedCourse(): Promise<void> {
+    const course: CourseData | null = this.tappedCourse;
+    if (!course) return;
+    const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
+    if (archiveId !== 'mine') {
+      promptAction.showToast({ message: '共享课表仅支持查看，不能编辑课程', duration: 1500 });
+      return;
+    }
+    animateTo({ duration: 200, curve: Curve.EaseIn }, () => {
+      this.showCourseDialog = false;
+    });
+    this.openCourseEditor(course);
+  }
+
+  private async deleteTappedCourse(): Promise<void> {
+    const course: CourseData | null = this.tappedCourse;
+    if (!course) return;
+    const archiveId = await PreferenceStorage.getInstance().getCurrentArchiveId();
+    if (archiveId !== 'mine') {
+      promptAction.showToast({ message: '共享课表仅支持查看，不能删除课程', duration: 1500 });
+      return;
+    }
+    const message: string = course.isCustom
+      ? `确认删除「${course.courseName}」吗？`
+      : `该课程为教务处课程，确认删除吗？\n删除后刷新课表可能会重新出现。`;
+    AlertDialog.show({
+      title: '删除课程',
+      message: message,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '删除', action: () => { this.removeTappedCourse(course); } }
+    });
+  }
+
+  private async removeTappedCourse(course: CourseData): Promise<void> {
+    const removed = await PreferenceStorage.getInstance().deleteCourseFromCurrent(course);
+    if (!removed) {
+      promptAction.showToast({ message: '删除失败，请稍后重试', duration: 1500 });
+      return;
+    }
+    this.showCourseDialog = false;
+    this.tappedCourse = null;
+    this.detailCourseList = [];
+    this.refreshKey = this.refreshKey + 1;
+    await this.loadCurrentArchiveCourses();
+    promptAction.showToast({ message: '课程已删除', duration: 1500 });
+  }
+
   @Builder
   private courseDetailOverlay() {
     Stack({ alignContent: Alignment.Center }) {
@@ -756,36 +844,49 @@ export struct CoursePage {
           });
         })
 
-      Swiper() {
-        ForEach(this.detailCourseList, (detailCourse: CourseData) => {
-          Row() {
-            CourseDetailCard({
-              course: detailCourse,
-              inWeek: isCourseInWeek(detailCourse, this.currentWeek),
-              showLocationAction: !!courseClassroomQuery(detailCourse.location),
-              onLocationTap: () => {
-                router.pushUrl({
-                  url: 'pages/campus/CampusMapPage',
-                  params: { classroom: courseClassroomQuery(detailCourse.location) }
-                }).catch(() => promptAction.showToast({ message: '校园地图暂时无法打开，请重试' }));
-              }
-            })
-              .width('76%')
-          }
-          .width('100%').height('100%')
-          .justifyContent(FlexAlign.Center)
-        }, (detailCourse: CourseData, index: number) => `${index}-${detailCourse.courseName}-${detailCourse.teacher}-${detailCourse.location}-${detailCourse.weekRanges}`)
+      Column() {
+        Swiper() {
+          ForEach(this.detailCourseList, (detailCourse: CourseData) => {
+            Row() {
+              CourseDetailCard({
+                course: detailCourse,
+                inWeek: isCourseInWeek(detailCourse, this.currentWeek),
+                showLocationAction: !!courseClassroomQuery(detailCourse.location),
+                onLocationTap: () => {
+                  router.pushUrl({
+                    url: 'pages/campus/CampusMapPage',
+                    params: { classroom: courseClassroomQuery(detailCourse.location) }
+                  }).catch(() => promptAction.showToast({ message: '校园地图暂时无法打开，请重试' }));
+                }
+              })
+                .width('76%')
+            }
+            .width('100%').height('100%')
+            .justifyContent(FlexAlign.Center)
+          }, (detailCourse: CourseData, index: number) => `${index}-${detailCourse.courseName}-${detailCourse.teacher}-${detailCourse.location}-${detailCourse.weekRanges}`)
+        }
+        .index(this.detailCourseIndex)
+        .loop(false)
+        .indicator(this.detailCourseList.length > 1)
+        .onChange((index: number) => {
+          this.detailCourseIndex = index;
+          this.tappedCourse = this.detailCourseList[index];
+        })
+        .width('100%').layoutWeight(1)
+        .onClick(() => {})
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.86, y: 0.86 })))
+
+        Row({ space: 14 }) {
+          Button('编辑课程').layoutWeight(1).height(48).fontSize(16).fontWeight(FontWeight.Bold)
+            .fontColor('#333333').backgroundColor('#F1F3F4').borderRadius(24)
+            .onClick(() => { this.editTappedCourse(); })
+          Button('删除课程').layoutWeight(1).height(48).fontSize(16).fontWeight(FontWeight.Bold)
+            .fontColor('#D0442F').backgroundColor('#FDECEA').borderRadius(24)
+            .onClick(() => { this.deleteTappedCourse(); })
+        }
+        .width('82%').margin({ top: 10, bottom: 8 })
       }
-      .index(this.detailCourseIndex)
-      .loop(false)
-      .indicator(this.detailCourseList.length > 1)
-      .onChange((index: number) => {
-        this.detailCourseIndex = index;
-        this.tappedCourse = this.detailCourseList[index];
-      })
-      .width('100%').height('66%')
-      .onClick(() => {})
-      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.86, y: 0.86 })))
+      .width('100%').height('78%').alignItems(HorizontalAlign.Center).onClick(() => {})
     }
     .width('100%').height('100%').transition(TransitionEffect.OPACITY)
   }
@@ -829,6 +930,10 @@ export struct CoursePage {
       router.pushUrl({ url: 'pages/course/BackgroundSetting', params: { aspect: this.backgroundAspect } });
       return;
     }
+    if (index === 7) {
+      this.openCourseEditor(null);
+      return;
+    }
     console.info('CoursePage', `more menu clicked index=${index}`);
   }
 
@@ -854,7 +959,7 @@ export struct CoursePage {
     this.showSemesterPicker = true;
   }
 
-  /** 保存所选学期并重新请求该学期课表。 */
+  /** 保存所选学期并重新请求该学期课表；请求失败时回滚，不能把旧课标成新学期。 */
   private async switchSemester(semester: string): Promise<void> {
     if (await PreferenceStorage.getInstance().getCurrentArchiveId() !== 'mine') return;
     if (!semester || semester === this.store.semester) {
@@ -870,6 +975,9 @@ export struct CoursePage {
       this.currentSemester = this.store.semester;
       return;
     }
+    const previousSemester = this.store.semester || this.currentSemester;
+    const previousStored = await s.getSemester();
+    const previousSelect = await s.getSelectSemester();
     this.currentSemester = semester;
     this.store.setSemester(semester);
     await s.setSemester(semester);
@@ -878,7 +986,17 @@ export struct CoursePage {
     this.loading = true;
     this.errorMsg = '';
     try {
-      await this.fetchCourses();
+      const loaded = await this.fetchCourses();
+      if (!loaded) {
+        // 有旧缓存时 fetchCourses 会清掉 errorMsg，必须用返回值判断；失败后恢复旧学期。
+        this.currentSemester = previousSemester;
+        this.store.setSemester(previousSemester);
+        await s.setSemester(previousStored || previousSemester);
+        await s.setSelectSemester(previousSelect || previousStored || previousSemester);
+        this.errorMsg = '切换学期失败，请检查网络后重试';
+        promptAction.showToast({ message: this.errorMsg, duration: 1500 });
+        return;
+      }
       await this.resolveSemesterStartAndRefreshWeek();
       this.refreshKey = this.refreshKey + 1;
       if (!this.errorMsg) {
@@ -1062,6 +1180,7 @@ export struct CoursePage {
         Column() {
           Text('本周暂无课程安排').fontSize(16).fontColor('#999999')
           Text('点击上方箭头切换教学周查看').fontSize(13).fontColor('#BBBBBB').margin({ top: 8 })
+          Text('长按课表空白格可添加课程').fontSize(13).fontColor('#BBBBBB').margin({ top: 8 })
         }
         .width('100%').height('100%')
         .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -1073,6 +1192,7 @@ export struct CoursePage {
           entranceKey: this.entranceKey,
           active: this.active,
           onCourseClick: (course: CourseData, relatedCourses: CourseData[]) => this.onCourseTap(course, relatedCourses),
+          onSlotLongPress: (dayOfWeek: number, startPeriod: number) => this.onCalendarSlotLongPress(dayOfWeek, startPeriod),
           courseList: this.courseList,
           weekDates: this.weekDates,
           monthLabel: this.monthLabel,

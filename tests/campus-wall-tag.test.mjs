@@ -95,3 +95,20 @@ test('非 tag 类错误不被当成别名问题吞掉', async () => {
   await assert.rejects(api.list(1, 'help'), /keyword is too long/);
   assert.equal(calls.length, 1);
 });
+
+test('详情接口遇到登录过期、HTTP 错误或空 data 时抛错，不返回空帖子', async () => {
+  const loginExpired = await loadApi(() => ({
+    response: { responseCode: 200 }, data: { code: 401, message: '登录已过期' },
+  }));
+  await assert.rejects(loginExpired.api.detail(12), /登录已过期/);
+
+  const httpError = await loadApi(() => ({
+    response: { responseCode: 502 }, data: { code: 502, message: '网关错误' },
+  }));
+  await assert.rejects(httpError.api.detail(12), /网关错误/);
+
+  const empty = await loadApi(() => ({
+    response: { responseCode: 200 }, data: { code: 200, data: null },
+  }));
+  await assert.rejects(empty.api.detail(12), /帖子不存在或已删除/);
+});

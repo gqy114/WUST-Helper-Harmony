@@ -1,4 +1,4 @@
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import abilityAccessCtrl from '@ohos.abilityAccessCtrl';
 import common from '@ohos.app.ability.common';
@@ -50,8 +50,35 @@ export struct VolunteerPage {
   @State private loadingData: boolean = false;
   @State private dataError: string = '';
   @State private registeringId: string = '';
+  private loadPending: boolean = false;
+  private hasVolunteerData: boolean = false;
 
   aboutToAppear(): void { this.load(); }
+
+  /** Android 端点击顶部姓名/学号区域进入“个人信息”；鸿蒙端此前没有这个入口。 */
+  private openProfile(): void {
+    router.pushUrl({ url: 'pages/volunteer/VolunteerProfilePage' }).catch(() => {
+      promptAction.showToast({ message: '无法打开个人信息', duration: 1500 });
+    });
+  }
+
+  /** Android 端用当前姓名、学号、已认证工时和当天日期生成证书。 */
+  private openCertificate(): void {
+    if (this.loadingData || !this.hasVolunteerData) {
+      promptAction.showToast({ message: '数据加载中，请稍后', duration: 1500 });
+      return;
+    }
+    router.pushUrl({
+      url: 'pages/volunteer/VolunteerCertificatePage',
+      params: {
+        name: this.name || '同学',
+        studentId: this.studentId || '',
+        hours: this.formatHours(this.displayedCertifiedHours())
+      }
+    }).catch(() => {
+      promptAction.showToast({ message: '无法打开证书页面', duration: 1500 });
+    });
+  }
 
   private async load(): Promise<void> {
     const storage = AppStorage.getInstance();
@@ -60,7 +87,10 @@ export struct VolunteerPage {
     const userName: string = (await storage.getUserName()).trim();
     const usableUserName: boolean = userName.length > 0 && userName !== '木有设置' && userName !== '未设置昵称';
     this.name = realName || (usableUserName ? userName : '');
-    if (this.loadingData) return;
+    if (this.loadingData) {
+      this.loadPending = true;
+      return;
+    }
     this.loadingData = true;
     this.dataError = '';
     try {
@@ -82,11 +112,16 @@ export struct VolunteerPage {
       this.participatedCount = Math.max(data.summary.participatedCount, data.logs.length);
       this.certifiedHours = Math.max(data.summary.certifiedHours, certifiedFromLogs);
       this.uncertifiedHours = Math.max(data.summary.uncertifiedHours, uncertifiedFromLogs);
+      this.hasVolunteerData = true;
     } catch (error) {
       this.dataError = this.errorMessage(error as Object, '志愿工时获取失败');
       promptAction.showToast({ message: this.dataError, duration: 2200 });
     } finally {
       this.loadingData = false;
+      if (this.loadPending) {
+        this.loadPending = false;
+        this.load();
+      }
     }
   }
 
@@ -294,10 +329,11 @@ export struct VolunteerPage {
               Column() {
                 Text(`姓名：${this.name || '未获取'}`).fontSize(22).fontWeight(FontWeight.Bold).fontColor('#333333')
                 Text(`学号：${this.studentId || '未获取'}`).fontSize(17).fontColor('#777777').margin({ top: 10 })
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                Text('个人信息 ›').fontSize(14).fontColor('#168D69').margin({ top: 8 })
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start).onClick(() => { this.openProfile(); })
               Button('生成证书').height(48).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Color.White)
                 .backgroundColor('#4DB85A').borderRadius(12)
-                .onClick(() => promptAction.showToast({ message: '暂无可生成的志愿证书', duration: 1400 }))
+                .onClick(() => { this.openCertificate(); })
             }.width('100%').alignItems(VerticalAlign.Center)
 
             Divider().color('#EEEEEE').margin({ top: 24, bottom: 20 })

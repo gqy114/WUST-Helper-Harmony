@@ -160,3 +160,65 @@ test('研究生登录先保存当前学号，再访问按账号存储的昵称',
   assert.ok(block.indexOf('this.saveLoginData(') < block.indexOf('s.getUserName()'));
   assert.ok(block.indexOf('s.getUserName()') >= 0);
 });
+
+test('姓名、学院、专业、班级也按账号隔离，旧全局资料只迁移给首个账号', async () => {
+  const { storage, db } = await loadStorage();
+  db.set('realName', JSON.stringify('A 的姓名'));
+  db.set('college', JSON.stringify('A 的学院'));
+  db.set('major', JSON.stringify('A 的专业'));
+  db.set('classes', JSON.stringify('A 的班级'));
+  await storage.setStudentId('A');
+  assert.equal(await storage.getRealName(), 'A 的姓名');
+  assert.equal(await storage.getCollege(), 'A 的学院');
+  assert.equal(await storage.getMajor(), 'A 的专业');
+  assert.equal(await storage.getClasses(), 'A 的班级');
+
+  await storage.setStudentId('B');
+  assert.equal(await storage.getRealName(), '');
+  assert.equal(await storage.getCollege(), '');
+  assert.equal(await storage.getMajor(), '');
+  assert.equal(await storage.getClasses(), '');
+  await storage.setRealName('B 的姓名');
+  await storage.setCollege('B 的学院');
+  await storage.setMajor('B 的专业');
+  await storage.setClasses('B 的班级');
+  assert.equal(await storage.getRealName(), 'B 的姓名');
+
+  await storage.setStudentId('A');
+  assert.equal(await storage.getRealName(), 'A 的姓名');
+  assert.equal(await storage.getCollege(), 'A 的学院');
+  assert.equal(await storage.getMajor(), 'A 的专业');
+  assert.equal(await storage.getClasses(), 'A 的班级');
+});
+
+test('成绩缓存按学号隔离，切号后读不到上一账号的成绩', async () => {
+  const { storage } = await loadStorage();
+  await storage.setStudentId('A');
+  await storage.setCachedGrades(JSON.stringify([{ courseName: 'A 的成绩' }]));
+  assert.equal(await storage.getCachedGrades(), JSON.stringify([{ courseName: 'A 的成绩' }]));
+  await storage.setStudentId('B');
+  assert.equal(await storage.getCachedGrades(), '');
+  await storage.setCachedGrades(JSON.stringify([{ courseName: 'B 的成绩' }]));
+  assert.equal(await storage.getCachedGrades(), JSON.stringify([{ courseName: 'B 的成绩' }]));
+  await storage.setStudentId('A');
+  assert.equal(await storage.getCachedGrades(), JSON.stringify([{ courseName: 'A 的成绩' }]));
+});
+
+test('饮水机令牌独立存储：不占用 WUST AppAuth，退出/切号时清理', async () => {
+  const { storage } = await loadStorage();
+  await storage.setStudentId('A');
+  await storage.setAppAuthAccessToken('wust-access-token');
+  await storage.setWaterDispenserToken('water-token');
+  assert.equal(await storage.getAppAuthAccessToken(), 'wust-access-token');
+  assert.equal(await storage.getWaterDispenserToken(), 'water-token');
+  await storage.clearSavedSession();
+  assert.equal(await storage.getWaterDispenserToken(), '');
+  assert.equal(await storage.getAppAuthAccessToken(), '');
+
+  await storage.setStudentId('A');
+  await storage.setAppAuthAccessToken('wust-access-token');
+  await storage.setWaterDispenserToken('water-token');
+  await storage.setStudentId('B');
+  assert.equal(await storage.getWaterDispenserToken(), '');
+  assert.equal(await storage.getAppAuthAccessToken(), '');
+});

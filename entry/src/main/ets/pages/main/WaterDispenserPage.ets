@@ -1,6 +1,7 @@
 import router from '@ohos.router';
 import { promptAction } from '@kit.ArkUI';
 import { WaterDispenserApi } from '../../net/WaterDispenserApi';
+import { AppStorage } from '../../store/AppStorage';
 
 @Entry @Component
 struct WaterDispenserPage {
@@ -15,18 +16,45 @@ struct WaterDispenserPage {
   @State private smsCode: string = '';
   @State private captchaSeed: string = '0.5';
   @State private captchaUrl: string = '';
-  private async loadWallet(): Promise<void> { try { await WaterDispenserApi.wallet(); this.balance = '¥0.00'; } catch {} }
+  private async loadWallet(): Promise<void> {
+    try {
+      const wallet = await WaterDispenserApi.walletSummary();
+      this.balance = `¥${wallet.total.toFixed(2)}`;
+      if (wallet.name) this.account = wallet.name;
+    } catch {
+      this.balance = '--';
+    }
+  }
   private async selectDevice(): Promise<void> { if (!this.deviceId.trim()) { promptAction.showToast({ message: '请先输入二维码ID', duration: 1500 }); return; } this.loading = true; try { await WaterDispenserApi.useQr(this.deviceId.trim()); await WaterDispenserApi.home(this.deviceId.trim()); promptAction.showToast({ message: '饮水机选择成功', duration: 1200 }); } catch { promptAction.showToast({ message: '设备信息获取失败', duration: 1500 }); } this.loading = false; }
   private async start(): Promise<void> { if (!this.deviceId) return; try { await WaterDispenserApi.start(this.deviceId); this.running = true; promptAction.showToast({ message: '已开始出水', duration: 1200 }); } catch { promptAction.showToast({ message: '启动失败', duration: 1500 }); } }
   private async stop(): Promise<void> { if (!this.deviceId) return; try { await WaterDispenserApi.end(this.deviceId); this.running = false; promptAction.showToast({ message: '已结束使用并结算', duration: 1200 }); } catch { promptAction.showToast({ message: '结束失败', duration: 1500 }); } }
-  aboutToAppear(): void { this.loadWallet(); this.loadCaptcha(); }
+  aboutToAppear(): void { this.restoreLogin(); this.loadCaptcha(); }
+  /** 独立会话：重新进入页面时根据饮水机自己的令牌恢复登录态。 */
+  private async restoreLogin(): Promise<void> {
+    try {
+      const token = (await AppStorage.getInstance().getWaterDispenserToken()).trim();
+      if (!token) return;
+      this.loggedIn = true;
+      await this.loadWallet();
+    } catch {}
+  }
   private loadCaptcha(): void {
     const seed: number = Math.random();
     this.captchaSeed = seed.toFixed(6);
     this.captchaUrl = `https://i.ilife798.com/api/v1/captcha/?s=${this.captchaSeed}&r=${Date.now()}`;
   }
   private async sendCode(): Promise<void> { try { await WaterDispenserApi.sendCode(this.phone, this.captcha, this.captchaSeed); promptAction.showToast({ message: '验证码已发送', duration: 1200 }); } catch { promptAction.showToast({ message: '验证码发送失败', duration: 1500 }); } }
-  private async login(): Promise<void> { try { const response: string = await WaterDispenserApi.login(this.phone, this.smsCode); const match: RegExpMatchArray | null = response.match(/\"token\"\s*:\s*\"([^\"]+)/); if (match && match[1]) { await (await import('../../store/AppStorage')).AppStorage.getInstance().setAppAuthAccessToken(match[1]); } this.loggedIn = true; this.loadWallet(); promptAction.showToast({ message: '登录成功', duration: 1200 }); } catch { promptAction.showToast({ message: '登录失败，请检查验证码', duration: 1500 }); } }
+  private async login(): Promise<void> {
+    try {
+      const token = await WaterDispenserApi.login(this.phone, this.smsCode);
+      await AppStorage.getInstance().setWaterDispenserToken(token);
+      this.loggedIn = true;
+      this.loadWallet();
+      promptAction.showToast({ message: '登录成功', duration: 1200 });
+    } catch {
+      promptAction.showToast({ message: '登录失败，请检查验证码', duration: 1500 });
+    }
+  }
   build() {
     Column() {
       Row() { Text('‹').fontSize(44).fontColor(Color.White).onClick(() => router.back()); Text('饮水机').fontSize(28).fontWeight(FontWeight.Bold).fontColor(Color.White).margin({ left: 18 }); }.width('100%').height(96).padding({ left: 24 }).backgroundColor('#20C894');

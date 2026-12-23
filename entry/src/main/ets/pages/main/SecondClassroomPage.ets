@@ -24,15 +24,28 @@ struct SecondClassroomPage {
   @State private activityTotal: number = 0;
   @State private lastSync: string = '--';
   @State private hasData: boolean = false;
+  private accountId: string = '';
+  private accountEpoch: number = 0;
 
   aboutToAppear(): void {
+    this.accountEpoch = AppStorage.getInstance().getSessionEpoch();
     this.restoreCache().then(() => this.loadSummary(false));
+  }
+
+  /** 缓存键按学号隔离，避免同设备切号后显示上一账号的学分与活动记录。 */
+  private cacheKey(base: string): string {
+    return base + ':' + (this.accountId || 'guest');
   }
 
   private async restoreCache(): Promise<void> {
     const storage = AppStorage.getInstance();
-    const raw = await storage.getSettingString(CACHE_KEY, '');
-    this.lastSync = await storage.getSettingString(SYNC_KEY, '--');
+    const sid = (await storage.getStudentId()).trim();
+    if (storage.getSessionEpoch() !== this.accountEpoch) return;
+    this.accountId = sid;
+    const raw = await storage.getSettingString(this.cacheKey(CACHE_KEY), '');
+    const sync = await storage.getSettingString(this.cacheKey(SYNC_KEY), '--');
+    if (storage.getSessionEpoch() !== this.accountEpoch) return;
+    this.lastSync = sync;
     if (!raw) return;
     try {
       this.applySummary(JSON.parse(raw) as SecondClassroomSummary);
@@ -50,18 +63,64 @@ struct SecondClassroomPage {
     this.hasData = true;
   }
 
+  /** 活动记录超过一页时逐页拉全，重复页/重复行提前结束，防止异常 totalSize 拖死页面。 */
+  private async fetchAllSummary(): Promise<SecondClassroomSummary> {
+    const pageSize = 100;
+    const maxPages = 50;
+    let first: SecondClassroomSummary | undefined = undefined;
+    const rows: SecondClassroomActivity[] = [];
+    const seen: string[] = [];
+    let totalSize = 0;
+    for (let page = 1; page <= maxPages; page++) {
+      const summary = await SecondClassroomApi.summary(page, pageSize);
+      if (!first) first = summary;
+      const batch = summary.activities?.rows || [];
+      let added = 0;
+      for (let i = 0; i < batch.length; i++) {
+        const row = batch[i];
+        const key = row.ID ? row.ID : JSON.stringify(row);
+        if (seen.indexOf(key) >= 0) continue;
+        seen.push(key);
+        rows.push(row);
+        added++;
+      }
+      totalSize = Math.max(totalSize, Number(summary.activities?.totalSize) || 0);
+      if (rows.length >= totalSize || batch.length < pageSize) break;
+      if (page > 1 && added === 0) break;
+    }
+    if (!first) throw new Error('第二课堂数据获取失败');
+    return {
+      total_credit: first.total_credit,
+      evaluation: first.evaluation,
+      modules: first.modules,
+      approved_projects: first.approved_projects,
+      rules: first.rules,
+      activities: {
+        // 异常 totalSize / 最大页数限制时只声明实际已加载条数，避免显示“共 N 条”却只有部分数据。
+        totalSize: rows.length,
+        pageNumber: 1,
+        pageSize: rows.length,
+        rows: rows,
+      },
+    };
+  }
+
   private async loadSummary(manual: boolean): Promise<void> {
+    const epoch = this.accountEpoch;
+    const accountId = this.accountId;
     if (manual) this.refreshing = true;
     else this.loading = true;
     try {
-      const summary = await SecondClassroomApi.summary(1, 100);
+      const summary = await this.fetchAllSummary();
+      const storage = AppStorage.getInstance();
+      if (storage.getSessionEpoch() !== epoch || (await storage.getStudentId()).trim() !== accountId) return;
       this.applySummary(summary);
       this.lastSync = this.formatTime(new Date());
-      const storage = AppStorage.getInstance();
-      await storage.setSettingString(CACHE_KEY, JSON.stringify(summary));
-      await storage.setSettingString(SYNC_KEY, this.lastSync);
+      await storage.setSettingString(this.cacheKey(CACHE_KEY), JSON.stringify(summary));
+      await storage.setSettingString(this.cacheKey(SYNC_KEY), this.lastSync);
       if (manual) promptAction.showToast({ message: '第二课堂数据已更新', duration: 1200 });
     } catch (error) {
+      if (AppStorage.getInstance().getSessionEpoch() !== epoch) return;
       const rawMessage = error instanceof Error ? error.message : '第二课堂数据获取失败';
       // 后端服务异常时会返回“无效的第二课堂查询请求”，对用户没有意义。
       const message = (rawMessage.indexOf('无效') >= 0 || rawMessage.indexOf('404') >= 0 ||

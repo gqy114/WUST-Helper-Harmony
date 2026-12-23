@@ -20,7 +20,7 @@ async function loadPage(path, methods, state, dependencies) {
   return Object.assign(new Page(), state);
 }
 
-async function campusPage({ detail = async () => ({ tag: 'wall' }), select, upload } = {}) {
+async function campusPage({ detail = async () => ({ id: 12, tag: 'wall' }), select, upload } = {}) {
   const replies = [];
   const page = await loadPage('campus/CampusPostDetailPage.ets',
     ['load', 'canAttachReplyImage', 'chooseReplyImages', 'removeReplyImage', 'replyToSelected', 'submitReply'],
@@ -121,7 +121,7 @@ test('只有已确认的校园墙或失物招领可以选图，其他板块可�
     let picks = 0;
     let uploads = 0;
     const { page, replies } = await campusPage({
-      detail: async () => ({ tag }),
+      detail: async () => ({ id: 12, tag }),
       select: async () => { picks++; return []; },
       upload: async () => { uploads++; return []; },
     });
@@ -155,6 +155,19 @@ test('帖子切换后丢弃迟到的选图结果', async () => {
   await picking;
   assert.equal(page.replyImages.length, 0);
   assert.equal(page.pickingReplyImages, false);
+});
+
+test('详情返回空对象或错误 id 时不能标记为已加载，避免对错误帖子回复', async () => {
+  for (const detail of [async () => ({}), async () => ({ id: 99, tag: 'wall' })]) {
+    const { page } = await campusPage({ detail });
+    await page.load();
+    assert.equal(page.loadedPostId, 0, '空/错 id 详情不应视为加载成功');
+    assert.equal(page.canAttachReplyImage(), false);
+  }
+  const { page } = await campusPage({ detail: async () => ({ id: 12, tag: 'wall' }) });
+  await page.load();
+  assert.equal(page.loadedPostId, 12);
+  assert.equal(page.canAttachReplyImage(), true);
 });
 
 test('重试较早的 AI 失败消息只替换对应气泡，保留新草稿及消息顺序', async () => {

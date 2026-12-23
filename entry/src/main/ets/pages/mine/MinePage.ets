@@ -108,6 +108,7 @@ struct MinePage {
   @State private errorMsg: string = '';
   @State private showLogoutDialog: boolean = false;
   @State private logoutAnim: boolean = false;
+  private loggingOut: boolean = false;
   @State private flowerCount: number = 0;
   @State private showFlowerRanking: boolean = false;
   @State private flowerDialogAnim: boolean = false;
@@ -260,8 +261,12 @@ struct MinePage {
 
   /** 退出登录 */
   private doLogout(): void {
+    if (this.loggingOut) return;
+    this.loggingOut = true;
     this.clearLoginState().then(() => RouterUtil.toLogin()).catch(() => {
       promptAction.showToast({ message: '本机登录信息清理失败，请重试' });
+    }).finally(() => {
+      this.loggingOut = false;
     });
   }
 

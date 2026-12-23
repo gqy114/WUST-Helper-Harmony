@@ -3,7 +3,7 @@ import abilityAccessCtrl from '@ohos.abilityAccessCtrl';
 import common from '@ohos.app.ability.common';
 import { calendarManager } from '@kit.CalendarKit';
 import { AppStorage as PreferencesStorage } from '../../store/AppStorage';
-import { CourseData, TIME_SLOTS, isCourseInWeek } from '../../model/CourseModel';
+import { CourseData, CourseTimeSlot, TIME_SLOTS, getTimeSlotsByCampus, isCourseInWeek } from '../../model/CourseModel';
 import { CourseStore } from '../../store/CourseStore';
 
 @Entry
@@ -18,6 +18,7 @@ struct ScheduleSetting {
   private currentWeek: number = 1;
   private semesterStart: Date = new Date(2025, 8, 1);
   private semester: string = '';
+  private timingSlots: CourseTimeSlot[] = TIME_SLOTS;
 
   aboutToAppear(): void {
     this.loadSettings();
@@ -34,7 +35,9 @@ struct ScheduleSetting {
     if (!this.semester) {
       this.semester = CourseStore.getInstance().semester;
     }
-    this.semesterStart = this.resolveSemesterStart(this.semester);
+    const campus = await storage.getSettingString('courseCampus', '黄家湖校区');
+    this.timingSlots = getTimeSlotsByCampus(campus);
+    this.semesterStart = await this.resolveSemesterStart(this.semester);
     const store = CourseStore.getInstance();
     this.courseList = Array.isArray(store.courses) ? [...store.courses] : [];
     this.currentWeek = store.currentWeek > 0 ? store.currentWeek : 1;
@@ -93,7 +96,36 @@ struct ScheduleSetting {
     return await manager.getCalendar();
   }
 
-  private resolveSemesterStart(semester: string): Date {
+  private async resolveSemesterStart(semester: string): Promise<Date> {
+    const storage = PreferencesStorage.getInstance();
+    try {
+      const archiveId = await storage.getCurrentArchiveId();
+      let value = '';
+      if (archiveId && archiveId !== 'mine') {
+        value = await storage.getSharedArchiveTermStartDate(archiveId);
+      } else {
+        const sid = (await storage.getStudentId()).trim();
+        value = await storage.getAccountTermStartDate(sid, semester);
+        if (!value) {
+          const legacy = await storage.getTermStartDate();
+          if (PreferencesStorage.isTermStartForSemester(legacy, semester)) {
+            value = legacy;
+            await storage.setAccountTermStartDate(sid, semester, legacy);
+          }
+        }
+      }
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+      if (match) {
+        const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        if (!isNaN(parsed.getTime())) return parsed;
+      }
+    } catch {
+      // 读取档案/账号开学日失败时回退到学期默认日期。
+    }
+    return this.defaultSemesterStart(semester);
+  }
+
+  private defaultSemesterStart(semester: string): Date {
     const parts = semester.split('-');
     const firstYear = parts.length > 0 ? Number(parts[0]) : 0;
     const term = parts.length > 2 ? parts[2] : '1';
@@ -114,9 +146,12 @@ struct ScheduleSetting {
     const monday = this.getMondayOfWeek(week);
     const courseDate = new Date(monday);
     courseDate.setDate(monday.getDate() + course.dayOfWeek - 1);
-    const slot = TIME_SLOTS[Math.floor((course.startPeriod - 1) / 2)] || TIME_SLOTS[0];
-    const startParts = slot.start.split(':');
-    const endParts = slot.end.split(':');
+    const startPeriod = Math.max(1, course.startPeriod || 1);
+    const endPeriod = Math.max(startPeriod, course.endPeriod || startPeriod);
+    const startSlot = this.timingSlots[Math.floor((startPeriod - 1) / 2)] || TIME_SLOTS[0];
+    const endSlot = this.timingSlots[Math.floor((endPeriod - 1) / 2)] || startSlot;
+    const startParts = startSlot.start.split(':');
+    const endParts = endSlot.end.split(':');
     const startTime = new Date(courseDate);
     startTime.setHours(Number(startParts[0]), Number(startParts[1]), 0, 0);
     const endTime = new Date(courseDate);

@@ -250,6 +250,7 @@ struct CampusPostDetailPage {
     try {
       const post = await CampusWallApi.detail(postId);
       if (sequence !== this.detailLoadSequence || this.postId !== postId) return;
+      if (!post || (post.id || 0) !== postId) throw new Error('详情数据异常');
       this.post = post;
       this.loadedPostId = postId;
     } catch {

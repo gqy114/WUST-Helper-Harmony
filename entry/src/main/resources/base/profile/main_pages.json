@@ -69,6 +69,9 @@
     "pages/course/PhysicalExperimentPage",
     "pages/campus/SecondHandBookPage",
     "pages/campus/SecondHandBookPublishPage",
-    "pages/campus/SecondHandBookDetailPage"
+    "pages/campus/SecondHandBookDetailPage",
+    "pages/volunteer/VolunteerProfilePage",
+    "pages/volunteer/VolunteerCertificatePage",
+    "pages/course/CourseEditPage"
   ]
 }
