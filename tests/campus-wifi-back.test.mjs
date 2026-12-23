@@ -60,7 +60,7 @@ test('读取路由状态失败时按根页面处理，仍回主页', async () =>
 test('校园 WiFi 顶栏与系统返回都走根页面兜底', async () => {
   const page = await source('pages/campus/CampusWifiPage.ets');
   assert.match(page, /import \{ RouterUtil \} from '\.\.\/\.\.\/utils\/RouterUtil'/, '未引入 RouterUtil');
-  assert.match(page, /if \(!this\.onBackPress\(\)\) RouterUtil\.back\(\)/, '顶栏返回箭头未使用根页面兜底');
+  assert.match(page, /back: \(\) => RouterUtil\.back\(\)/, '顶栏返回箭头未使用根页面兜底');
   assert.doesNotMatch(page, /router\.back\(\)/, '页面仍直接调用 router.back()');
   const onBack = page.match(/onBackPress\(\): boolean \{[\s\S]*?\n  \}/)?.[0];
   assert.ok(onBack, '缺少 onBackPress');
