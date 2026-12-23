@@ -227,6 +227,15 @@ export class VolunteerApi {
     return volunteerToken;
   }
 
+  /** 志愿资料页共用当前志愿登录态；失效后由资料接口调用 invalidateProfileSession 重新登录。 */
+  static async getProfileSessionToken(): Promise<string> {
+    return VolunteerApi.login();
+  }
+
+  static invalidateProfileSession(): void {
+    VolunteerApi.volunteerToken = '';
+  }
+
   private static async lookup(code: string, retry: boolean): Promise<VolunteerEnvelope<RawHourCodeInfo>> {
     const token: string = await VolunteerApi.login(!retry);
     const result = await HttpRequest.get<VolunteerEnvelope<RawHourCodeInfo>>(
