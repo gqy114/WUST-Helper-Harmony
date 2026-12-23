@@ -137,7 +137,7 @@ export function matchesCampusPlace(place: CampusPlace, query: string): boolean {
 }
 
 export function courseClassroomQuery(location: string): string {
-  const query = location.trim();
+  const query = (location ?? '').trim();
   if (!/[\u4e00-\u9fff0-9０-９]/.test(query) ||
     /^(无|暂无|无教室|未安排|无地点)$|线上|网课|在线|网络授课|待定|腾讯会议|慕课/.test(query)) return '';
   return query;
@@ -145,7 +145,8 @@ export function courseClassroomQuery(location: string): string {
 
 function classroomKey(value: string): string {
   return value.normalize('NFKC').toUpperCase().replace(/[\s·.\-—_()【】\[\]，,：:/@]+/g, '')
-    .replace(/十[一二三]?/g, (match: string) => String(10 + Math.max(0, '零一二三'.indexOf(match[1] || '零'))))
+    .replace(/十[一二三四五六七八九]?/g, (match: string) =>
+      String(10 + Math.max(0, '零一二三四五六七八九'.indexOf(match[1] || '零'))))
     .replace(/[零一二三四五六七八九]/g, (digit: string) => String('零一二三四五六七八九'.indexOf(digit)));
 }
 
@@ -159,7 +160,7 @@ export function findCourseClassrooms(campuses: CampusMap[], location: string): C
     const query = key.replace(classroomKey(campus.name), '').replace(/校区/g, '')
       .replace(/^教室(?=\d)/, '').replace(/(\d)(?:教室|实验室|报告厅|会议室|机房|室)$/, '$1');
     if (!query) continue;
-    for (const place of campus.buildings) {
+    for (const place of campus.buildings.concat(campus.landmarks)) {
       const number = place.number || '';
       const names = [place.name, place.mapName || ''].concat(place.aliases || []);
       if (number && place.category === 'teaching') {
@@ -193,7 +194,8 @@ export function findCourseClassrooms(campuses: CampusMap[], location: string): C
         }
       }
       for (const room of codes) rooms.push({ campus, place, room });
-      if (codes.length === 0 && ((label && (!code || /^[0-9A-Z]{0,3}[1-9]\d{2}$/.test(code))) ||
+      const keywordMatch = !label && names.concat(place.keywords || []).some((name: string) => classroomKey(name).includes(query));
+      if (codes.length === 0 && (keywordMatch || (label && (!code || /^[0-9A-Z]{0,3}[1-9]\d{2}$/.test(code))) ||
         (number && code.startsWith(number) && /^[0-9A-Z]?[1-9]\d{2}$/.test(code.substring(number.length))))) {
         buildings.push({ campus, place });
       }

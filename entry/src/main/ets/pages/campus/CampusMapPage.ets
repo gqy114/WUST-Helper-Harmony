@@ -378,6 +378,10 @@ struct CampusMapPage {
 
   private updateDirectoryQuery(query: string): void {
     this.query = query;
+    if (!query.trim()) {
+      this.classroomSearch = false;
+      this.classroomMatches = [];
+    }
     if (this.classroomSearch) this.classroomMatches = findCourseClassrooms(this.campuses, query);
   }
 
@@ -988,6 +992,7 @@ struct CampusMapPage {
       }.height(36).width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
       this.diagram()
     }.width('100%').layoutWeight(1)
+      .onAreaChange((_, area) => { this.viewportWidth = Math.max(1, Number(area.width) || 1); })
   }
 
   @Builder
