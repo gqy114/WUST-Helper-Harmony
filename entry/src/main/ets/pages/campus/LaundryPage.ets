@@ -1,3 +1,5 @@
+import { promptAction } from '@kit.ArkUI';
+import { CampusHomeApi, LaundryBuilding, LaundryShop, Washer } from '../../net/CampusHomeApi';
 import { LaundryFavorite, LaundryFavorites, isLaundryEndpointUnsupported, laundryBuildingKey, migrateLaundryFavorites,
   removeLegacyFavorite, syncLaundryFallback } from '../../model/LaundryFavorites';
 import { RouterUtil } from '../../utils/RouterUtil';
