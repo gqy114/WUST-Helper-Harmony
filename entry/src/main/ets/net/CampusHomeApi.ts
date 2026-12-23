@@ -51,12 +51,15 @@ export interface EvaluationForm {
   sameOptionForbidden?: boolean;
   maxSameOptionCount?: number;
 }
+export interface EvaluationPlan { answers: Record<string, string>; score: number; }
 interface Envelope<T> { code: number; data?: T; message?: string; }
 interface EvalRequest {
   batchQuery: string;
   courseQuery?: string;
   answers?: Record<string, string>;
   comment?: string;
+  template?: Record<string, string>;
+  highest?: boolean;
 }
 
 export async function campusJson<T>(target: string, headers: Record<string, string> = {},

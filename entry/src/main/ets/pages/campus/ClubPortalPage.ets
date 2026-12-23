@@ -1,3 +1,5 @@
+import { ClubSpacePanel } from '../../components/ClubSpacePanel';
+import { AppStorage } from '../../store/AppStorage';
 import { common, Want } from '@kit.AbilityKit';
 import { CampusHomeApi, Club, CLUB_SITE } from '../../net/CampusHomeApi';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
@@ -13,10 +15,54 @@ struct ClubPortalPage {
   @State private detail?: Club = undefined;
   @State private loading: boolean = false;
   @State private message: string = '';
+  @State private followed: number[] = [];
+  @State private showFollowed: boolean = false;
+  @State private followBusy: boolean = false;
+  @State private followKey: string = '';
+  private followEpoch: number = -1;
   private generation: number = 0;
 
-  aboutToAppear(): void { this.load(); }
+  aboutToAppear(): void { this.load(); this.loadFollowing(); }
   aboutToDisappear(): void { this.generation++; }
+  onBackPress(): boolean {
+    if (!this.detail) return false;
+    this.back();
+    return true;
+  }
+
+  private async loadFollowing(): Promise<void> {
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    try {
+      const sid = (await storage.getStudentId()).trim();
+      if (!sid || !storage.isSessionCurrent(epoch)) return;
+      const key = 'clubSpaceFollowing:' + sid;
+      const ids = JSON.parse(await storage.getSettingString(key, '[]')) as number[];
+      if (!storage.isSessionCurrent(epoch)) return;
+      this.followed = Array.isArray(ids) ? ids.filter((id: number) => Number.isSafeInteger(id) && id > 0) : [];
+      this.followKey = key;
+      this.followEpoch = epoch;
+    } catch { this.message = '暂时无法读取本机的社团关注'; }
+  }
+
+  private async toggleFollow(id: number): Promise<void> {
+    const storage = AppStorage.getInstance();
+    if (this.followBusy || !this.followKey || !storage.isSessionCurrent(this.followEpoch)) return;
+    this.followBusy = true;
+    const next = this.followed.includes(id) ? this.followed.filter((value: number) => value !== id) :
+      this.followed.concat([id]);
+    try {
+      await storage.setSettingString(this.followKey, JSON.stringify(next));
+      if (storage.isSessionCurrent(this.followEpoch)) this.followed = next;
+    } catch { this.message = '关注未保存，请重试'; }
+    finally { this.followBusy = false; }
+  }
+
+  private shownClubs(): Club[] {
+    if (this.showFollowed) return this.clubs.filter((item: Club) => this.followed.includes(item.id));
+    return this.clubs.slice().sort((a: Club, b: Club) =>
+      Number(this.followed.includes(b.id)) - Number(this.followed.includes(a.id)));
+  }
 
   private async load(club?: Club): Promise<void> {
     const generation = ++this.generation;
@@ -71,7 +117,7 @@ struct ClubPortalPage {
 
   build() {
     Column() {
-      CampusToolHeader({ title: this.detail ? '社团详情' : '社团门户', accent: '#704696',
+      CampusToolHeader({ title: this.detail ? '社团空间' : '社团门户', accent: '#704696',
         back: () => this.back(), refresh: () => { this.load(this.detail); } })
       if (!this.detail) {
         Row({ space: 8 }) {
@@ -85,6 +131,13 @@ struct ClubPortalPage {
           Select([{ value: '全部范围' }, { value: '校级' }, { value: '院级' }])
             .selected(this.level).onSelect((index: number) => { this.level = index; this.load(); })
         }.padding(12)
+        if (this.followKey) {
+          Button(this.showFollowed ? '查看全部社团' : '查看已关注').backgroundColor('#704696')
+            .onClick(() => {
+              this.showFollowed = !this.showFollowed;
+              if (this.showFollowed) { this.keyword = ''; this.type = 0; this.level = 0; this.load(); }
+            })
+        }
       }
       Scroll() {
         Column({ space: 12 }) {
@@ -92,10 +145,17 @@ struct ClubPortalPage {
           if (this.message) Text(this.message).fontSize(14)
           if (this.detail) {
             this.summary(this.detail, true)
+            if (this.followKey) {
+              Button(this.followed.includes(this.detail.id) ? '取消关注' : '关注社团').backgroundColor('#704696')
+                .enabled(!this.followBusy).onClick(() => { if (this.detail) this.toggleFollow(this.detail.id); })
+            }
+            ClubSpacePanel({ clubId: this.detail.id })
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           } else {
-            if (!this.loading && !this.message && this.clubs.length === 0) Text('没有找到符合条件的社团')
-            ForEach(this.clubs, (item: Club) => {
+            if (!this.loading && !this.message && this.shownClubs().length === 0) {
+              Text(this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
+            }
+            ForEach(this.shownClubs(), (item: Club) => {
               Column() { this.summary(item, false) }.width('100%').onClick(() => { this.load(item); })
             }, (item: Club) => String(item.id))
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
