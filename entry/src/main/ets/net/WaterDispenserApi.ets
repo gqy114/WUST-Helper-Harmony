@@ -1,10 +1,11 @@
+import { HttpRequest } from './HttpRequest';
+import { AppStorage } from '../store/AppStorage';
+
 export interface WaterWalletSummary { name: string; cash: number; gift: number; total: number; }
 interface WaterWalletEndpoint { name?: string; }
 interface WaterWallet { ep?: WaterWalletEndpoint; olCash?: number | string; olGift?: number | string; total?: number | string; }
 interface WaterWalletData { aw?: WaterWallet; eps?: WaterWallet[]; }
 interface WaterWalletEnvelope { code?: number; message?: string; msg?: string; data?: WaterWalletData; }
-import { HttpRequest } from './HttpRequest';
-import { AppStorage } from '../store/AppStorage';
 
 const BASE: string = 'https://i.ilife798.com';
 interface WaterHeaders { Accept: string; ApplicationType: string; VersionCode: string; UserAgent: string; Authorization?: string; }
