@@ -1,7 +1,7 @@
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
-import { router } from '@kit.ArkUI';
 import { geoLocationManager } from '@kit.LocationKit';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
+import { RouterUtil } from '../../utils/RouterUtil';
 import {
   CampusMap, CampusPlace, FloorShape, findCampusRoom, matchesCampusPlace, projectCampusLocation, roomCodes
 } from '../../model/CampusMap';
@@ -328,7 +328,7 @@ struct CampusMapPage {
 
   build() {
     Column() {
-      CampusToolHeader({ title: '校园地图', accent: ACCENT, back: () => router.back(), refresh: () => { this.refresh(); } })
+      CampusToolHeader({ title: '校园地图', accent: ACCENT, back: () => RouterUtil.back(), refresh: () => { this.refresh(); } })
       if (this.campuses.length === 0) {
         Column({ space: 12 }) {
           if (this.refreshing) LoadingProgress().width(36).height(36).color(ACCENT)

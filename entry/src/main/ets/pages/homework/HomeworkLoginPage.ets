@@ -33,6 +33,7 @@ struct HomeworkLoginPage {
   @State private progress: number = 0;
   @State private errorText: string = '';
   @State private submitting: boolean = false;
+  private websiteOnly: boolean = false;
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private loginUrl: string = '';
@@ -46,12 +47,13 @@ struct HomeworkLoginPage {
     const params = router.getParams() as LoginParams;
     this.platformId = params && params.platformId ? params.platformId : '';
     this.spec = findPlatform(this.platformId);
-    if (!this.spec?.supported) {
+    this.detailUrl = params?.detailUrl ?? '';
+    this.websiteOnly = this.spec?.websiteOnly === true && !this.detailUrl;
+    if (!this.spec || (!this.spec.supported && !this.websiteOnly)) {
       this.errorText = '未知的学习平台';
       this.loading = false;
       return;
     }
-    this.detailUrl = params?.detailUrl ?? '';
     if (this.detailUrl && !HomeworkHttp.isPlatformUrl(this.detailUrl, this.platformId === 'pta'
       ? 'pintia.cn' : 'chaoxing.com')) {
       this.errorText = '无法打开此学习平台地址';
@@ -60,7 +62,9 @@ struct HomeworkLoginPage {
     }
     this.title = this.detailUrl ? params?.title || '作业详情' : `登录${this.spec.name}`;
     this.loginUrl = this.spec.loginUrl;
-    this.loadAccount();
+    if (!this.websiteOnly) this.loadAccount();
+    // 平台网页较重时，打开超时后先让 Web 区域可见。
+    this.loadTimer = setTimeout(() => { this.loading = false; }, 10000);
   }
 
   private async loadAccount(): Promise<void> {
@@ -78,8 +82,6 @@ struct HomeworkLoginPage {
       this.hideLoading();
       return;
     }
-    // 页面首帧可能迟迟不结束（平台首页较重），超时后先让 Web 区域可见。
-    this.loadTimer = setTimeout(() => { this.loading = false; }, 10000);
   }
 
   aboutToDisappear(): void {
@@ -158,7 +160,7 @@ struct HomeworkLoginPage {
     const spec = this.spec;
     const account = this.account;
     const store = HomeworkStore.getInstance();
-    if (!spec || !account || this.submitting) return;
+    if (this.websiteOnly || !spec || !account || this.submitting) return;
     if (!store.isCurrent(account)) {
       promptAction.showToast({ message: '账号已切换，请重新打开平台登录页' });
       return;
@@ -202,13 +204,14 @@ struct HomeworkLoginPage {
 
       if (!this.detailUrl) {
         Row() {
-          Text('登录完成后点右上角「完成」，只保存本平台所需的登录凭据。')
+          Text(this.websiteOnly ? '此入口可打开智慧树官网，作业同步暂未开放。' :
+            '登录完成后点右上角「完成」，只保存本平台所需的登录凭据。')
             .fontSize(13).fontColor('#5F6267').layoutWeight(1).maxLines(2)
         }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor('#FFF7E6')
       }
 
       Stack() {
-        if (this.account) {
+        if (this.websiteOnly || this.account) {
           Web({ src: this.detailUrl ? 'about:blank' : this.loginUrl, controller: this.controller, incognitoMode: true })
             .onControllerAttached(() => { if (this.detailUrl) this.openDetail(); })
             .javaScriptAccess(true)
@@ -231,7 +234,7 @@ struct HomeworkLoginPage {
         if (this.errorText) {
           Column({ space: 12 }) {
             Text(this.errorText).fontSize(16).fontColor('#5F6267')
-            if (this.account) {
+            if (this.websiteOnly || this.account) {
               Button('重试').onClick(() => {
                 if (this.detailUrl) this.openDetail();
                 else this.controller.loadUrl(this.loginUrl);
