@@ -178,8 +178,18 @@ struct VolunteerProfilePage {
     this.serverIntentions = options.serverIntention;
     this.cities = options.cities;
     this.buildings = options.buildings;
+    this.nationName = this.nationName || this.nameForId(this.nations, this.nationId);
+    this.politicalOutlookName = this.politicalOutlookName || this.nameForId(this.politicalOutlooks, this.politicalOutlook);
+    this.dormitoryBuildingName = this.dormitoryBuildingName || this.nameForId(this.buildings, this.dormitoryBuilding);
+    this.provinceName = this.provinceName || this.nameForId(this.provinces, this.provinceId);
+    this.cityName = this.cityName || this.nameForId(this.cities, this.cityId);
     this.loadingCities = false;
     this.loadingBuildings = false;
+  }
+
+  private nameForId(options: VolunteerOption[], id: number): string {
+    const option = options[optionIndex(options, id)];
+    return option ? optionName(option) : '';
   }
 
   private async load(): Promise<void> {
