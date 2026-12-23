@@ -60,6 +60,8 @@ export struct CourseCalendar {
   @Prop sundayFirst: boolean = false;
   /** 课程点击回调 */
   onCourseClick?: (course: CourseData, relatedCourses: CourseData[]) => void;
+  /** 长按课表网格（空白格或已有课程）回调：dayOfWeek 为 1–7，startPeriod 为该大节起始节次。 */
+  onSlotLongPress?: (dayOfWeek: number, startPeriod: number) => void;
 
   @State private gridWidth: number = 360;
   @State private columnWidth: number = 50;
@@ -81,6 +83,12 @@ export struct CourseCalendar {
     if (this.entranceTimer === -1) return;
     clearTimeout(this.entranceTimer);
     this.entranceTimer = -1;
+  }
+
+  private notifySlotLongPress(dayOfWeek: number, startPeriod: number): void {
+    if (this.onSlotLongPress !== undefined && this.onSlotLongPress !== null) {
+      this.onSlotLongPress(dayOfWeek, startPeriod);
+    }
   }
 
   private startInitialEntrance(): void {
@@ -275,6 +283,9 @@ export struct CourseCalendar {
                   .alignItems(HorizontalAlign.Center)
                   ForEach(DAYS_7, (day: number) => {
                     Text('').width(this.columnWidth - 1).height(PERIOD_SLOT_HEIGHT)
+                      .gesture(LongPressGesture().onAction(() => {
+                        this.notifySlotLongPress(this.displayWeekday(day), slot.startPeriod);
+                      }))
                   }, (day: number) => `grid-${slot.start}-${slot.end}-${day}`)
                 }.width('100%').height(PERIOD_SLOT_HEIGHT)
                 Divider().height(0.5).color('#EEEEEE').width('100%')
@@ -311,6 +322,9 @@ export struct CourseCalendar {
                 delay: this.coursesShown ? group.entranceDelay : 0,
                 curve: this.entranceCurve
               })
+              .gesture(LongPressGesture().onAction(() => {
+                this.notifySlotLongPress(group.displayCourse.dayOfWeek, group.displayCourse.startPeriod);
+              }))
               .hitTestBehavior(this.coursesShown ? HitTestMode.Default : HitTestMode.None)
               .position({
               x: (typeof LABEL_WIDTH === 'number' ? LABEL_WIDTH : 36) +

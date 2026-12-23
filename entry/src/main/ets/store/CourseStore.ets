@@ -52,6 +52,8 @@ export class CourseStore {
         color: raw.color ?? getCourseColor(i),
         isPhysicalExperiment: raw.isPhysicalExperiment,
         physicalDate: raw.physicalDate,
+        classNo: raw.classNo,
+        isCustom: raw.isCustom,
       };
       result.push(colored);
     }

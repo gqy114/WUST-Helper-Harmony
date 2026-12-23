@@ -101,3 +101,18 @@ test('无更新、检查失败和系统弹窗失败，均返回正确反馈并�
   assert.equal(await service.checkManually({}), result.DIALOG_SHOWN);
   assert.equal(dialogs, 2);
 });
+
+test('手动检查遇到 DEFERRED 后，下次回前台仍会自动重试并弹窗', async () => {
+  let checks = 0;
+  let dialogs = 0;
+  const { service, result } = await loadService({
+    check: async () => { checks++; return { updateAvailable: 1 }; },
+    show: async () => { dialogs++; return 0; },
+  });
+  service.setForeground(false);
+  assert.equal(await service.checkManually({}), result.DEFERRED);
+  service.setForeground(true);
+  await setImmediate();
+  assert.equal(checks, 2, '回前台后应重新检查，而不是被 automaticStarted 卡住');
+  assert.equal(dialogs, 1);
+});

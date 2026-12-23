@@ -46,7 +46,15 @@ struct SchoolBusPage {
   private refreshNow(): void { const d = new Date(); this.nowMinutes = d.getHours() * 60 + d.getMinutes(); }
   private formatTime(item: BusTime): string { return item.hour + ':' + (item.minute < 10 ? '0' : '') + item.minute; }
   private firstOtherCampus(current: string): string { for (const campus of this.campuses) { if (campus !== current) return campus; } return ''; }
-  private isDeparted(item: BusTime): boolean { return this.nowMinutes >= item.hour * 60 + item.minute; }
+  private isTodaySelectedDay(): boolean {
+    const day: number = new Date().getDay();
+    const today: string = day === 0 || day === 6 ? '周末' : '工作日';
+    return this.appliedDay === today;
+  }
+  private isDeparted(item: BusTime): boolean {
+    if (!this.isTodaySelectedDay()) return false;
+    return this.nowMinutes >= item.hour * 60 + item.minute;
+  }
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
@@ -74,7 +82,8 @@ struct SchoolBusPage {
               Text('●').fontSize(16).fontColor('#D8D8D8').width(46).textAlign(TextAlign.Center);
               Text(this.formatTime(item)).fontSize(26).fontWeight(FontWeight.Bold)
                 .fontColor('#666666').layoutWeight(1);
-              Text(this.isDeparted(item) ? '已发车' : '候车').fontSize(17).fontWeight(FontWeight.Bold)
+              Text(!this.isTodaySelectedDay() ? '非今日' : (this.isDeparted(item) ? '已发车' : '候车'))
+                .fontSize(17).fontWeight(FontWeight.Bold)
                 .fontColor(this.isDeparted(item) ? '#AEB7C5' : '#F2B632').width(74).textAlign(TextAlign.End);
               Text('○').fontSize(23).fontColor(this.isDeparted(item) ? '#B8C1CF' : '#F2B632').width(34).textAlign(TextAlign.Center);
             }.width('100%').height(82).padding({ left: 34, right: 18 }).border({ width: { bottom: 1 }, color: '#EEEEEE' });

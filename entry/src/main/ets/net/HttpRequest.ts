@@ -6,7 +6,7 @@ import { AppStorage } from '../store/AppStorage';
 
 const TAG = 'HttpRequest';
 
-export type HttpMethod = 'GET' | 'POST';
+export type HttpMethod = 'GET' | 'POST' | 'PUT';
 
 export interface RequestResult<T> {
   response: http.HttpResponse;
@@ -42,7 +42,8 @@ export class HttpRequest {
       targets = [{ url, index: backupMatch ? 1 : 0 }];
     } else {
       const path = url.substring(matched.length);
-      const first = HttpRequest.preferredBackend;
+      // 调用方显式传入备用节点地址时从该节点开始；否则从当前首选节点开始故障切换。
+      const first = backupMatch ? 1 : HttpRequest.preferredBackend;
       const second = first === 0 ? 1 : 0;
       targets = [
         { url: `${HttpRequest.BACKENDS[first]}${path}`, index: first },
@@ -97,7 +98,8 @@ export class HttpRequest {
       }
 
       let requestUrl = url;
-      let requestMethod = method === 'GET' ? http.RequestMethod.GET : http.RequestMethod.POST;
+      let requestMethod = method === 'GET' ? http.RequestMethod.GET
+        : (method === 'PUT' ? http.RequestMethod.PUT : http.RequestMethod.POST);
       // 代理请求会把原始 header（可能含令牌/Cookie）打包进 body，
       // 所以要在改写之前先判断是否敏感。
       let secureRequest = HttpRequest.needsSecure(options, header);
@@ -247,6 +249,5 @@ export class HttpRequest {
     });
   }
 }
-
 
 

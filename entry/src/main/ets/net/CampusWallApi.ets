@@ -153,7 +153,7 @@ export function decodeHtmlEntities(value: string): string {
 }
 interface WallData { posts?: CampusWallPost[]; list?: CampusWallPost[]; }
 interface WallResponse { code?: number; message?: string; msg?: string; data?: WallData | CampusWallPost[]; }
-interface WallDetailResponse { code?: number; data?: CampusWallPost; }
+interface WallDetailResponse { code?: number; message?: string; msg?: string; data?: CampusWallPost; }
 interface FlowerRankingResponse { code?: number; message?: string; data?: CampusRedFlowerRanking; }
 interface ReactionData { added?: boolean; }
 interface ReactionResponse { data?: ReactionData; }
@@ -281,7 +281,20 @@ export class CampusWallApi {
 
   static async detail(id: number): Promise<CampusWallPost> {
     const response = await HttpRequest.get<WallDetailResponse>(`https://lyzyy.love:8081/api/v1/campus-wall/posts/${id}`, await CampusWallApi.headers());
-    return CampusWallApi.normalizePost(response.data.data || {});
+    const status = response.response.responseCode;
+    const body = response.data;
+    const code = body?.code;
+    const message = body?.message || body?.msg || '';
+    if (status < 200 || status >= 300) {
+      throw new Error(message || `校园社区请求失败（HTTP ${status}）`);
+    }
+    // 登录过期、帖子已删除、5xx 等都会带业务错误码或空 data，不能当成空帖子渲染。
+    if (code !== undefined && code !== 0 && code !== 200 && code !== 10000 && code !== 11000) {
+      throw new Error(message || '帖子加载失败或已删除');
+    }
+    const post = body?.data;
+    if (!post || (post.id || 0) <= 0) throw new Error(message || '帖子不存在或已删除');
+    return CampusWallApi.normalizePost(post);
   }
 
   static async postUnreadCount(tag: string, since: number): Promise<CampusUnreadCount> {

@@ -27,6 +27,7 @@ struct CampusCatPage {
   private hasLoadedSuccessfully: boolean = false;
   // 只有拿到过有效列表后，返回发布页才复用当前页面。首次加载失败需要允许重试。
   @State private refreshing: boolean = false;
+  @State private loadError: string = '';
   private listScroller: Scroller = new Scroller();
   private pendingRestoreOffset: number = -1;
   private readonly pageKey: string = 'campus-cat';
@@ -100,6 +101,7 @@ struct CampusCatPage {
     this.hasLoadedSuccessfully = false;
     this.loading = true;
     this.loadingMore = false;
+    this.loadError = '';
     this.posts = [];
     this.currentPage = 1;
     this.hasMore = true;
@@ -111,20 +113,22 @@ struct CampusCatPage {
       this.hasMore = firstPage.length >= this.pageSize;
     } catch {
       if (generation !== this.requestGeneration) return;
-      promptAction.showToast({ message: '校园猫加载失败', duration: 1500 });
+      this.loadError = '校园猫加载失败，请下拉重试';
+      this.hasMore = false;
+      promptAction.showToast({ message: this.loadError, duration: 1500 });
     }
     this.loading = false;
     this.restoreListOffset();
   }
   private async loadMore(): Promise<void> {
-    if (this.loading || this.loadingMore || !this.hasMore) return;
+    if (this.loading || this.loadingMore || !this.hasMore || this.loadError.length > 0) return;
     const generation = this.requestGeneration;
     this.loadingMore = true;
     const nextPage = this.currentPage + 1;
     try {
       const nextPosts = await CampusCatApi.list(nextPage, this.pageSize);
       if (generation !== this.requestGeneration) return;
-      this.posts = this.posts.concat(nextPosts);
+      this.posts = this.appendUniquePosts(this.posts, nextPosts);
       this.currentPage = nextPage;
       this.hasMore = nextPosts.length >= this.pageSize;
     } catch {
@@ -132,6 +136,20 @@ struct CampusCatPage {
       promptAction.showToast({ message: '加载更多失败', duration: 1200 });
     }
     this.loadingMore = false;
+  }
+  /** 页码分页期间有新帖插入时，上一页末条可能被挤到下一页，必须按 id 去重。 */
+  private appendUniquePosts(current: CampusCatPost[], incoming: CampusCatPost[]): CampusCatPost[] {
+    const result = current.slice();
+    const ids: number[] = result.map((post: CampusCatPost) => post.id || 0);
+    for (let i = 0; i < incoming.length; i++) {
+      const post = incoming[i];
+      const id = post.id || 0;
+      if (id === 0 || ids.indexOf(id) < 0) {
+        result.push(post);
+        if (id > 0) ids.push(id);
+      }
+    }
+    return result;
   }
   private matchScore(post: CampusCatPost): number { const q = this.query.trim().toLowerCase(); if (!q) return 1; const text = `${post.title || ""}${post.content || ""}${post.authorName || ""}`.toLowerCase(); let score = 0; for (let i = 0; i < q.length; i++) { if (text.includes(q.charAt(i))) score++; } return score; }
   private togglePendingTag(tag: string): void {
@@ -183,6 +201,8 @@ struct CampusCatPage {
         List({ scroller: this.listScroller }) {
         if (this.loading) {
           ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+        } else if (this.loadError.length > 0) {
+          ListItem() { Text(this.loadError).fontSize(18).fontColor('#999999').margin({ top: 36 }); }
         } else if (this.posts.length === 0) {
           ListItem() { Text('暂无校园猫信息').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
         } else if (this.visiblePosts().length === 0) {

@@ -9,7 +9,9 @@ interface RichTextRun {
 }
 
 function parseRichText(value: string): RichTextRun[] {
-  const source = decodeHtmlEntities(value || '');
+  // 先按原始源码识别标签，只对文本段解码实体。
+  // 发布时 < 会转义成 &lt;，展示时必须原样显示，不能解码后再被当成标签剥离。
+  const source = value || '';
   const runs: RichTextRun[] = [];
   const tagPattern = /<[^>]+>/g;
   let boldDepth = 0;
@@ -40,7 +42,7 @@ function parseRichText(value: string): RichTextRun[] {
 
   let match: RegExpExecArray | null = tagPattern.exec(source);
   while (match) {
-    append(source.substring(cursor, match.index));
+    append(decodeHtmlEntities(source.substring(cursor, match.index)));
     const tag = match[0].toLowerCase();
     const closing = tag.startsWith('</');
     if (/^<\/?(?:b|strong)\b/.test(tag)) boldDepth = Math.max(0, boldDepth + (closing ? -1 : 1));
@@ -51,8 +53,10 @@ function parseRichText(value: string): RichTextRun[] {
     cursor = match.index + match[0].length;
     match = tagPattern.exec(source);
   }
-  append(source.substring(cursor));
-  if (runs.length === 0) runs.push({ text: source, bold: false, italic: false, underline: false, strike: false });
+  append(decodeHtmlEntities(source.substring(cursor)));
+  if (runs.length === 0) {
+    runs.push({ text: decodeHtmlEntities(source), bold: false, italic: false, underline: false, strike: false });
+  }
   runs[0].text = runs[0].text.replace(/^\s+/, '');
   runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/\s+$/, '');
   return runs.filter((run: RichTextRun) => run.text.length > 0);
