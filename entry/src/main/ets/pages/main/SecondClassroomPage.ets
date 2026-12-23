@@ -63,13 +63,55 @@ struct SecondClassroomPage {
     this.hasData = true;
   }
 
+  /** 活动记录超过一页时逐页拉全，重复页/重复行提前结束，防止异常 totalSize 拖死页面。 */
+  private async fetchAllSummary(): Promise<SecondClassroomSummary> {
+    const pageSize = 100;
+    const maxPages = 50;
+    let first: SecondClassroomSummary | undefined = undefined;
+    const rows: SecondClassroomActivity[] = [];
+    const seen: string[] = [];
+    let totalSize = 0;
+    for (let page = 1; page <= maxPages; page++) {
+      const summary = await SecondClassroomApi.summary(page, pageSize);
+      if (!first) first = summary;
+      const batch = summary.activities?.rows || [];
+      let added = 0;
+      for (let i = 0; i < batch.length; i++) {
+        const row = batch[i];
+        const key = row.ID ? row.ID : JSON.stringify(row);
+        if (seen.indexOf(key) >= 0) continue;
+        seen.push(key);
+        rows.push(row);
+        added++;
+      }
+      totalSize = Math.max(totalSize, Number(summary.activities?.totalSize) || 0);
+      if (rows.length >= totalSize || batch.length < pageSize) break;
+      if (page > 1 && added === 0) break;
+    }
+    if (!first) throw new Error('第二课堂数据获取失败');
+    return {
+      total_credit: first.total_credit,
+      evaluation: first.evaluation,
+      modules: first.modules,
+      approved_projects: first.approved_projects,
+      rules: first.rules,
+      activities: {
+        // 异常 totalSize / 最大页数限制时只声明实际已加载条数，避免显示“共 N 条”却只有部分数据。
+        totalSize: rows.length,
+        pageNumber: 1,
+        pageSize: rows.length,
+        rows: rows,
+      },
+    };
+  }
+
   private async loadSummary(manual: boolean): Promise<void> {
     const epoch = this.accountEpoch;
     const accountId = this.accountId;
     if (manual) this.refreshing = true;
     else this.loading = true;
     try {
-      const summary = await SecondClassroomApi.summary(1, 100);
+      const summary = await this.fetchAllSummary();
       const storage = AppStorage.getInstance();
       if (storage.getSessionEpoch() !== epoch || (await storage.getStudentId()).trim() !== accountId) return;
       this.applySummary(summary);

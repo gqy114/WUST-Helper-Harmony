@@ -80,13 +80,20 @@ struct CampusCatDetailPage {
     this.sending = true;
     try {
       await CampusCatApi.reply(this.postId, content);
-      CommunityNavigationStore.getInstance().markCatPostUpdated(this.postId);
-      this.replyText = '';
+    } catch {
+      promptAction.showToast({ message: '评论失败，请稍后重试', duration: 1500 });
+      this.sending = false;
+      return;
+    }
+    // 评论已经发送成功：后续刷新失败不能提示“评论失败”，否则用户会重复发送。
+    CommunityNavigationStore.getInstance().markCatPostUpdated(this.postId);
+    this.replyText = '';
+    try {
       this.comments = await CampusCatApi.comments(this.postId);
       this.post.commentCount = this.comments.length;
       promptAction.showToast({ message: '评论成功', duration: 1000 });
     } catch {
-      promptAction.showToast({ message: '评论失败，请稍后重试', duration: 1500 });
+      promptAction.showToast({ message: '评论已发送，评论列表刷新失败', duration: 1500 });
     }
     this.sending = false;
   }

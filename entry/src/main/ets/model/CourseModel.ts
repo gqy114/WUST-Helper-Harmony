@@ -18,6 +18,10 @@ export interface CourseData {
   /** 仅由独立物理实验页面写入，普通课表刷新时用于保留这些一次性课程。 */
   isPhysicalExperiment?: boolean;
   physicalDate?: string;
+  /** 教学班号（对应 Android CourseBean.classNo）。 */
+  classNo?: string;
+  /** 用户手动添加或编辑的课程；教务处刷新时会保留（对应 Android isDefault=IS_MYSELF）。 */
+  isCustom?: boolean;
 }
 
 /**
@@ -81,6 +85,96 @@ export function isCourseInWeek(course: CourseData, week: number): boolean {
     }
   }
   return false;
+}
+
+export interface CourseWeekSpan {
+  startWeek: number;
+  endWeek: number;
+}
+
+/**
+ * 把 "1-16" / "1,3,5,7-16" / "1-16单" 这类周次字符串展开成连续区间，
+ * 供空教室占用上报等只需要起止周的接口使用。
+ * 空串或非法内容返回空数组，不臆造 1-25 周。
+ */
+export function courseWeekSpans(weekRanges: string): CourseWeekSpan[] {
+  let text = (weekRanges || '').split(' ').join('');
+  text = text.split('周').join('').split('第').join('');
+  if (text.length === 0) return [];
+  const weeks: number[] = [];
+  const parts: string[] = text.split(',');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.length === 0) continue;
+    const dash = part.indexOf('-');
+    if (dash > 0) {
+      const start = parseInt(part.substring(0, dash));
+      const end = parseInt(part.substring(dash + 1));
+      if (isNaN(start) || isNaN(end) || start > end) continue;
+      for (let week = Math.max(1, start); week <= Math.min(TOTAL_WEEKS, end); week++) {
+        if (part.indexOf('单') >= 0 && week % 2 === 0) continue;
+        if (part.indexOf('双') >= 0 && week % 2 === 1) continue;
+        if (weeks.indexOf(week) < 0) weeks.push(week);
+      }
+    } else {
+      const week = parseInt(part);
+      if (!isNaN(week) && week >= 1 && week <= TOTAL_WEEKS && weeks.indexOf(week) < 0) weeks.push(week);
+    }
+  }
+  weeks.sort((left: number, right: number) => left - right);
+  const spans: CourseWeekSpan[] = [];
+  for (let i = 0; i < weeks.length; i++) {
+    if (i > 0 && weeks[i] === weeks[i - 1] + 1) {
+      spans[spans.length - 1].endWeek = weeks[i];
+    } else {
+      spans.push({ startWeek: weeks[i], endWeek: weeks[i] });
+    }
+  }
+  return spans;
+}
+
+/** 把周次范围展开为周次列表（用于手动编辑课程的周次多选）。 */
+export function courseWeekNumbers(weekRanges: string): number[] {
+  const spans: CourseWeekSpan[] = courseWeekSpans(weekRanges);
+  const weeks: number[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    for (let week = spans[i].startWeek; week <= spans[i].endWeek; week++) {
+      if (weeks.indexOf(week) < 0) weeks.push(week);
+    }
+  }
+  weeks.sort((left: number, right: number) => left - right);
+  return weeks;
+}
+
+/** 把周次列表压缩为 "1-4,6-8" 形式；非法/重复周次会被忽略。 */
+export function weekRangesFromNumbers(weeks: number[]): string {
+  const sortedWeeks: number[] = [];
+  for (let i = 0; i < weeks.length; i++) {
+    const week: number = Math.floor(weeks[i]);
+    if (week >= 1 && week <= TOTAL_WEEKS && sortedWeeks.indexOf(week) < 0) sortedWeeks.push(week);
+  }
+  sortedWeeks.sort((left: number, right: number) => left - right);
+  const ranges: string[] = [];
+  let rangeStart: number = 0;
+  let rangeEnd: number = 0;
+  let open: boolean = false;
+  for (let k = 0; k < sortedWeeks.length; k++) {
+    const currentWeek: number = sortedWeeks[k];
+    if (open && currentWeek === rangeEnd + 1) {
+      rangeEnd = currentWeek;
+      continue;
+    }
+    if (open) {
+      ranges.push(rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}-${rangeEnd}`);
+    }
+    rangeStart = currentWeek;
+    rangeEnd = currentWeek;
+    open = true;
+  }
+  if (open) {
+    ranges.push(rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}-${rangeEnd}`);
+  }
+  return ranges.join(',');
 }
 
 export interface CourseArchive {

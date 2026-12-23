@@ -178,6 +178,7 @@ struct LoginPage {
   private courseFinished: boolean = false;
   private loginTimer?: number;
   private courseTimer?: number;
+  private navigationTimer?: number;
   private semester: number = 1;
   private isPageAlive: boolean = false;
   private semesterStr: string = "";
@@ -484,7 +485,9 @@ struct LoginPage {
         promptAction.showToast({ message: '登录成功，准备跳转', duration: 1500 });
         this.clearTimers();
         console.info(TAG, 'navigating to MainPage');
-        setTimeout(() => {
+        this.navigationTimer = setTimeout(() => {
+          this.navigationTimer = undefined;
+          if (!this.isPageAlive || attempt !== this.loginAttempt) return;
           router.pushUrl({ url: 'pages/main/MainPage' }).catch((err: Error) => {
             console.error(TAG, 'pushUrl failed: ' + JSON.stringify(err));
           });
@@ -876,9 +879,17 @@ private async fetchUserInfo(_sid: string): Promise<void> {
     }
   }
 
+  private clearNavigationTimer(): void {
+    if (this.navigationTimer !== undefined && this.navigationTimer !== null) {
+      clearTimeout(this.navigationTimer);
+      this.navigationTimer = undefined;
+    }
+  }
+
   private clearTimers(): void {
     this.clearLoginTimer();
     this.clearCourseTimer();
+    this.clearNavigationTimer();
   }
 
   // ══════════ 工具方法 ══════════

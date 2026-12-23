@@ -16,7 +16,15 @@ struct WaterDispenserPage {
   @State private smsCode: string = '';
   @State private captchaSeed: string = '0.5';
   @State private captchaUrl: string = '';
-  private async loadWallet(): Promise<void> { try { await WaterDispenserApi.wallet(); this.balance = '¥0.00'; } catch {} }
+  private async loadWallet(): Promise<void> {
+    try {
+      const wallet = await WaterDispenserApi.walletSummary();
+      this.balance = `¥${wallet.total.toFixed(2)}`;
+      if (wallet.name) this.account = wallet.name;
+    } catch {
+      this.balance = '--';
+    }
+  }
   private async selectDevice(): Promise<void> { if (!this.deviceId.trim()) { promptAction.showToast({ message: '请先输入二维码ID', duration: 1500 }); return; } this.loading = true; try { await WaterDispenserApi.useQr(this.deviceId.trim()); await WaterDispenserApi.home(this.deviceId.trim()); promptAction.showToast({ message: '饮水机选择成功', duration: 1200 }); } catch { promptAction.showToast({ message: '设备信息获取失败', duration: 1500 }); } this.loading = false; }
   private async start(): Promise<void> { if (!this.deviceId) return; try { await WaterDispenserApi.start(this.deviceId); this.running = true; promptAction.showToast({ message: '已开始出水', duration: 1200 }); } catch { promptAction.showToast({ message: '启动失败', duration: 1500 }); } }
   private async stop(): Promise<void> { if (!this.deviceId) return; try { await WaterDispenserApi.end(this.deviceId); this.running = false; promptAction.showToast({ message: '已结束使用并结算', duration: 1200 }); } catch { promptAction.showToast({ message: '结束失败', duration: 1500 }); } }

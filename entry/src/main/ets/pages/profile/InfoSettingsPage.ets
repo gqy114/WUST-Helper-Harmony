@@ -294,6 +294,8 @@ struct InfoSettingsPage {
       throw new Error('account changed');
     }
     this.avatarUrl = updatedAvatar;
+    // 与改名页一致：StorageLink 通知我的页等已挂载页面刷新头像。
+    this.profileVersion = Date.now();
   }
 
   @Builder
