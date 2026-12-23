@@ -69,6 +69,8 @@
     "pages/campus/SecondHandBookPage",
     "pages/campus/SecondHandBookPublishPage",
     "pages/campus/SecondHandBookDetailPage",
-    "pages/volunteer/VolunteerProfilePage"
+    "pages/volunteer/VolunteerProfilePage",
+    "pages/volunteer/VolunteerCertificatePage",
+    "pages/course/CourseEditPage"
   ]
 }

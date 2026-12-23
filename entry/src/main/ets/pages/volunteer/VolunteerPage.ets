@@ -51,6 +51,7 @@ export struct VolunteerPage {
   @State private dataError: string = '';
   @State private registeringId: string = '';
   private loadPending: boolean = false;
+  private hasVolunteerData: boolean = false;
 
   aboutToAppear(): void { this.load(); }
 
@@ -58,6 +59,24 @@ export struct VolunteerPage {
   private openProfile(): void {
     router.pushUrl({ url: 'pages/volunteer/VolunteerProfilePage' }).catch(() => {
       promptAction.showToast({ message: '无法打开个人信息', duration: 1500 });
+    });
+  }
+
+  /** Android 端用当前姓名、学号、已认证工时和当天日期生成证书。 */
+  private openCertificate(): void {
+    if (this.loadingData || !this.hasVolunteerData) {
+      promptAction.showToast({ message: '数据加载中，请稍后', duration: 1500 });
+      return;
+    }
+    router.pushUrl({
+      url: 'pages/volunteer/VolunteerCertificatePage',
+      params: {
+        name: this.name || '同学',
+        studentId: this.studentId || '',
+        hours: this.formatHours(this.displayedCertifiedHours())
+      }
+    }).catch(() => {
+      promptAction.showToast({ message: '无法打开证书页面', duration: 1500 });
     });
   }
 
@@ -93,6 +112,7 @@ export struct VolunteerPage {
       this.participatedCount = Math.max(data.summary.participatedCount, data.logs.length);
       this.certifiedHours = Math.max(data.summary.certifiedHours, certifiedFromLogs);
       this.uncertifiedHours = Math.max(data.summary.uncertifiedHours, uncertifiedFromLogs);
+      this.hasVolunteerData = true;
     } catch (error) {
       this.dataError = this.errorMessage(error as Object, '志愿工时获取失败');
       promptAction.showToast({ message: this.dataError, duration: 2200 });
@@ -313,7 +333,7 @@ export struct VolunteerPage {
               }.layoutWeight(1).alignItems(HorizontalAlign.Start).onClick(() => { this.openProfile(); })
               Button('生成证书').height(48).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Color.White)
                 .backgroundColor('#4DB85A').borderRadius(12)
-                .onClick(() => promptAction.showToast({ message: '暂无可生成的志愿证书', duration: 1400 }))
+                .onClick(() => { this.openCertificate(); })
             }.width('100%').alignItems(VerticalAlign.Center)
 
             Divider().color('#EEEEEE').margin({ top: 24, bottom: 20 })
