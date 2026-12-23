@@ -24,15 +24,28 @@ struct SecondClassroomPage {
   @State private activityTotal: number = 0;
   @State private lastSync: string = '--';
   @State private hasData: boolean = false;
+  private accountId: string = '';
+  private accountEpoch: number = 0;
 
   aboutToAppear(): void {
+    this.accountEpoch = AppStorage.getInstance().getSessionEpoch();
     this.restoreCache().then(() => this.loadSummary(false));
+  }
+
+  /** 缓存键按学号隔离，避免同设备切号后显示上一账号的学分与活动记录。 */
+  private cacheKey(base: string): string {
+    return base + ':' + (this.accountId || 'guest');
   }
 
   private async restoreCache(): Promise<void> {
     const storage = AppStorage.getInstance();
-    const raw = await storage.getSettingString(CACHE_KEY, '');
-    this.lastSync = await storage.getSettingString(SYNC_KEY, '--');
+    const sid = (await storage.getStudentId()).trim();
+    if (storage.getSessionEpoch() !== this.accountEpoch) return;
+    this.accountId = sid;
+    const raw = await storage.getSettingString(this.cacheKey(CACHE_KEY), '');
+    const sync = await storage.getSettingString(this.cacheKey(SYNC_KEY), '--');
+    if (storage.getSessionEpoch() !== this.accountEpoch) return;
+    this.lastSync = sync;
     if (!raw) return;
     try {
       this.applySummary(JSON.parse(raw) as SecondClassroomSummary);
@@ -51,17 +64,21 @@ struct SecondClassroomPage {
   }
 
   private async loadSummary(manual: boolean): Promise<void> {
+    const epoch = this.accountEpoch;
+    const accountId = this.accountId;
     if (manual) this.refreshing = true;
     else this.loading = true;
     try {
       const summary = await SecondClassroomApi.summary(1, 100);
+      const storage = AppStorage.getInstance();
+      if (storage.getSessionEpoch() !== epoch || (await storage.getStudentId()).trim() !== accountId) return;
       this.applySummary(summary);
       this.lastSync = this.formatTime(new Date());
-      const storage = AppStorage.getInstance();
-      await storage.setSettingString(CACHE_KEY, JSON.stringify(summary));
-      await storage.setSettingString(SYNC_KEY, this.lastSync);
+      await storage.setSettingString(this.cacheKey(CACHE_KEY), JSON.stringify(summary));
+      await storage.setSettingString(this.cacheKey(SYNC_KEY), this.lastSync);
       if (manual) promptAction.showToast({ message: '第二课堂数据已更新', duration: 1200 });
     } catch (error) {
+      if (AppStorage.getInstance().getSessionEpoch() !== epoch) return;
       const rawMessage = error instanceof Error ? error.message : '第二课堂数据获取失败';
       // 后端服务异常时会返回“无效的第二课堂查询请求”，对用户没有意义。
       const message = (rawMessage.indexOf('无效') >= 0 || rawMessage.indexOf('404') >= 0 ||

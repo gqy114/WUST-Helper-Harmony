@@ -700,10 +700,37 @@ struct MainPage {
 
   // ═══════════════════════════════════════════════ Tab 切换 & 双击退出═══════════════════════════════════════════════
 
+  /**
+   * 当前可见的底部 Tab（按 Tabs 子节点顺序）。
+   * 隐藏志愿者/校园 Tab 后子节点索引会前移，不能直接把子节点 index 当逻辑 TabIndex。
+   */
+  private visibleTabs(): TabIndex[] {
+    const tabs: TabIndex[] = [TabIndex.HOME];
+    if (this.showVolunteerTab) tabs.push(TabIndex.VOLUNTEER);
+    tabs.push(TabIndex.COURSE);
+    if (this.showCampusTab) tabs.push(TabIndex.CAMPUS);
+    tabs.push(TabIndex.MINE);
+    return tabs;
+  }
+
+  private visibleTabIndex(tab: number): number {
+    const tabs = this.visibleTabs();
+    for (let i = 0; i < tabs.length; i++) {
+      if (tabs[i] === tab) return i;
+    }
+    return 0;
+  }
+
+  private tabFromVisibleIndex(index: number): number {
+    const tabs = this.visibleTabs();
+    return index >= 0 && index < tabs.length ? tabs[index] : TabIndex.HOME;
+  }
+
   private onTabChange(index: number): void {
-    if (index !== this.currentTab) this.refreshCatEasterEgg();
-    this.currentTab = index;
-    console.info(TAG, `tab → ${index} ${TAB_LABELS[index] ?? ''}`);
+    const tab = this.tabFromVisibleIndex(index);
+    if (tab !== this.currentTab) this.refreshCatEasterEgg();
+    this.currentTab = tab;
+    console.info(TAG, `tab → ${tab} ${TAB_LABELS[tab] ?? ''}`);
   }
 
   private switchToTab(tab: TabIndex): void {
@@ -753,7 +780,7 @@ struct MainPage {
     Stack({ alignContent: Alignment.BottomEnd }) {
       Tabs({
         barPosition: BarPosition.End,
-        index: this.currentTab,
+        index: this.visibleTabIndex(this.currentTab),
         controller: this.tabsController,
       }) {
         // ── Tab 0：主页 ──
@@ -793,9 +820,9 @@ struct MainPage {
       .width('100%')
       .height('100%')
       .onChange((index: number) => {
-        this.currentTab = index;
+        this.currentTab = this.tabFromVisibleIndex(index);
         // 底部 Tab 切回首页时，补一次失败轮播图重试（页面不会重新走 onPageShow）。
-        if (index === TabIndex.HOME && this.homeBanners.length > 0 &&
+        if (this.currentTab === TabIndex.HOME && this.homeBanners.length > 0 &&
           this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)))) {
           BannerImageLoader.clearFailures();
           this.loadBannerPixels();

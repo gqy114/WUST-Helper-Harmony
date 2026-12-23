@@ -156,7 +156,7 @@ export class AppStorage {
     if (!sid) return;
     // 和资料写入共享队列，避免迁移在读取空值后覆盖同时保存的新头像或昵称。
     const run = this.profileWriteChain.then(async (): Promise<void> => {
-      const keys: string[] = ['avatarUrl', 'userName'];
+      const keys: string[] = ['avatarUrl', 'userName', 'realName', 'college', 'major', 'classes'];
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         const migratedKey = `profileScopedMigrated_${key}`;
@@ -408,6 +408,8 @@ export class AppStorage {
       await this.putNum('token_last_use_time', 0);
       await this.putNum('appAuthExpiresAt', 0);
       await this.putNum('appAuthRefreshExpiresAt', 0);
+      // 饮水机使用独立账户（慧生活798），退出时一并清掉它的令牌。
+      await this.putStr('waterDispenserToken', '');
       await this.resetCourseCache();
     };
     const run = this.accountWriteChain.then(clear, clear);
@@ -450,6 +452,7 @@ export class AppStorage {
         await this.putStr('physicalExperimentPassword', '');
         await this.putStr('appAuthAccessToken', '');
         await this.putStr('appAuthRefreshToken', '');
+        await this.putStr('waterDispenserToken', '');
       }
       // 先由旧账号认领旧全局资料；不能等切号后才由新账号第一次读取触发迁移。
       await this.claimLegacyProfileForAccount(await this.getStudentId());
@@ -507,20 +510,24 @@ export class AppStorage {
 
   // ── 用户信息 ──
 
-  async getRealName(): Promise<string> { return this.getStr('realName'); }
-  async setRealName(v: string): Promise<void> { return this.putStr('realName', v); }
+  async getRealName(): Promise<string> { return this.getProfileValue('realName'); }
+  async setRealName(v: string): Promise<void> { await this.setProfileValue('realName', v); }
   async getUserName(): Promise<string> { return this.getProfileValue('userName'); }
   async setUserName(v: string): Promise<void> { await this.setProfileValue('userName', v); }
-  async getCollege(): Promise<string> { return this.getStr('college'); }
-  async setCollege(v: string): Promise<void> { return this.putStr('college', v); }
-  async getMajor(): Promise<string> { return this.getStr('major'); }
-  async setMajor(v: string): Promise<void> { return this.putStr('major', v); }
+  async getCollege(): Promise<string> { return this.getProfileValue('college'); }
+  async setCollege(v: string): Promise<void> { await this.setProfileValue('college', v); }
+  async getMajor(): Promise<string> { return this.getProfileValue('major'); }
+  async setMajor(v: string): Promise<void> { await this.setProfileValue('major', v); }
   async getAvatarUrl(): Promise<string> { return this.getProfileValue('avatarUrl'); }
   async setAvatarUrl(v: string): Promise<void> { await this.setProfileValue('avatarUrl', v); }
-  async getClasses(): Promise<string> { return this.getStr('classes'); }
-  async setClasses(v: string): Promise<void> { return this.putStr('classes', v); }
+  async getClasses(): Promise<string> { return this.getProfileValue('classes'); }
+  async setClasses(v: string): Promise<void> { await this.setProfileValue('classes', v); }
 
   // ── App Auth ──
+
+  // ── 饮水机（慧生活798）独立会话：不能复用 WUST AppAuth 槽位 ──
+  async getWaterDispenserToken(): Promise<string> { return this.getStr('waterDispenserToken'); }
+  async setWaterDispenserToken(v: string): Promise<void> { return this.putStr('waterDispenserToken', v); }
 
   async getAppAuthAccessToken(): Promise<string> { return this.getStr('appAuthAccessToken'); }
 
@@ -1206,8 +1213,13 @@ export class AppStorage {
     });
   }
 
-  async getCachedGrades(): Promise<string> { return this.getStr('cachedGrades', ''); }
-  async setCachedGrades(value: string): Promise<void> { return this.putStr('cachedGrades', value); }
+  /** 成绩缓存按学号隔离，切号后不能读到上一账号的成绩。 */
+  private async scopedGradesKey(): Promise<string> {
+    const sid = (await this.getStudentId()).trim();
+    return `cachedGrades_${sid || 'guest'}`;
+  }
+  async getCachedGrades(): Promise<string> { return this.getStr(await this.scopedGradesKey(), ''); }
+  async setCachedGrades(value: string): Promise<void> { return this.putStr(await this.scopedGradesKey(), value); }
 
   async getSettingBool(key: string, defaultValue: boolean): Promise<boolean> {
     return this.getBool(key, defaultValue);

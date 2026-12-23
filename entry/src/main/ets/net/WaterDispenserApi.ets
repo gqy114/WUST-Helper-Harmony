@@ -5,7 +5,9 @@ const BASE: string = 'https://i.ilife798.com';
 interface WaterHeaders { Accept: string; ApplicationType: string; VersionCode: string; UserAgent: string; Authorization?: string; }
 export class WaterDispenserApi {
   private static async request(path: string, method: 'GET' | 'POST' = 'GET', body?: Record<string, string>): Promise<string> {
-    const token: string = (await AppStorage.getInstance().getAppAuthAccessToken()).trim();
+    // 慧生活798 与武科大助手是独立账户体系，必须使用自己的令牌，
+    // 不能读取/覆盖 WUST AppAuth 槽位。
+    const token: string = (await AppStorage.getInstance().getWaterDispenserToken()).trim();
     const headers: Record<string, string> = {}; headers.Accept = 'application/json'; headers.ApplicationType = '1,1'; headers.VersionCode = '31006'; headers['User-Agent'] = 'Android_ilife798_3.1.6_minimal';
     if (token.length > 0) headers.Authorization = token;
     const result = await HttpRequest.get<string>(BASE + path, headers);

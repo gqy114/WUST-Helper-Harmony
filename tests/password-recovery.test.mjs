@@ -130,6 +130,8 @@ test('identity, SMS, and new password flow advances only after each successful s
   page.captchaCode = 'abcd';
   await page.verifyIdentity();
   assert.equal(page.stage, 1);
+  assert.equal(page.maskedPhone, '138****0000', '脱敏手机号应保留用于展示');
+  assert.equal(page.phone, '', '脱敏手机号不能预填进提交字段');
   assert.equal(page.captchaImage, '');
   page.phone = '13800000000';
   page.smsCaptchaCode = 'ab12';

@@ -11,6 +11,8 @@ struct PasswordRecoveryPage {
   @State private captchaCode: string = '';
   @State private captchaImage: string = '';
   @State private phone: string = '';
+  /** 学校返回的脱敏手机号，只用于展示，不能预填进提交字段。 */
+  @State private maskedPhone: string = '';
   @State private smsCaptchaCode: string = '';
   @State private smsCaptchaImage: string = '';
   @State private smsCode: string = '';
@@ -45,6 +47,7 @@ struct PasswordRecoveryPage {
     this.confirmPassword = '';
     this.studentName = '';
     this.idCard = '';
+    this.maskedPhone = '';
   }
 
   onBackPress(): boolean { return this.busy; }
@@ -84,6 +87,7 @@ struct PasswordRecoveryPage {
     this.newPassword = '';
     this.confirmPassword = '';
     this.phone = '';
+    this.maskedPhone = '';
     this.stopCountdown();
     try {
       const data: RecoveryCaptcha = await PasswordRecoveryApi.captcha();
@@ -119,6 +123,8 @@ struct PasswordRecoveryPage {
     this.smsCode = '';
     this.newPassword = '';
     this.confirmPassword = '';
+    this.phone = '';
+    this.maskedPhone = '';
     // 正在处理的请求会先释放 busy，否则 loadCaptcha 会直接返回，页面停在空白第一步。
     this.busy = false;
     this.loadCaptcha();
@@ -156,7 +162,8 @@ struct PasswordRecoveryPage {
       const data: RecoveryIdentity = await PasswordRecoveryApi.identity(this.recoveryId,
         this.studentId.trim(), this.studentName.trim(), this.idCard.trim(), this.captchaCode.trim());
       this.studentId = data.account || this.studentId.trim();
-      this.phone = data.masked_phone || '';
+      this.maskedPhone = data.masked_phone || '';
+      this.phone = '';
       this.captchaCode = '';
       this.captchaImage = '';
       this.stage = 1;
@@ -320,8 +327,8 @@ struct PasswordRecoveryPage {
               .backgroundColor('#20C894').enabled(!this.busy).onClick(() => this.verifyIdentity())
           } else if (this.stage === 1) {
             Text('验证绑定手机').fontSize(20).fontWeight(FontWeight.Bold).width('100%')
-            Text(`验证码将发送到${this.phone || '学校绑定的手机号'}`).fontSize(14).fontColor('#777777')
-              .width('100%').margin({ top: 12 })
+            Text(this.maskedPhone ? `验证码将发送到 ${this.maskedPhone}` : '请输入学校绑定的手机号')
+              .fontSize(14).fontColor('#777777').width('100%').margin({ top: 12 })
             this.field('绑定的手机号', this.phone, (value: string) => { this.phone = value; })
             Row() {
               TextInput({ text: this.smsCaptchaCode, placeholder: '图形验证码' }).layoutWeight(1).height(48)
