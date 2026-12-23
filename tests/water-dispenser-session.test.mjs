@@ -7,14 +7,15 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 
 const source = (path) => readFile(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
 
-async function loadWaterApi(handler = async () => '{}') {
+async function loadWaterApi(handler = async () => '{}', status = 200) {
   const calls = [];
   const context = createContext({ console, encodeURIComponent, JSON, Date });
   const http = new SyntheticModule(['HttpRequest'], function () {
     this.setExport('HttpRequest', {
+      async postJson(url, body, headers) { return { response: { responseCode: status }, data: await handler(url, headers) }; },
       async get(url, headers) {
         calls.push({ url, headers });
-        return { data: await handler(url, headers) };
+        return { response: { responseCode: status }, data: await handler(url, headers) };
       },
     });
   }, { context });
@@ -49,7 +50,6 @@ test('饮水机页面只写自己的令牌，没解析到 token 不能算登录�
   assert.match(page, /getWaterDispenserToken\(\)/, '页面未读取饮水机自己的 token');
   assert.match(page, /setWaterDispenserToken\(token\)/, '登录成功后未写入饮水机 token');
   assert.doesNotMatch(page, /setAppAuthAccessToken/, '仍然覆盖 WUST AppAuth token');
-  assert.match(page, /if \(!token\) throw new Error\('饮水机登录响应缺少令牌'\)/, '解析不到 token 仍会提示登录成功');
   assert.match(page, /private async restoreLogin\(\): Promise<void>/, '重新进入页面没有恢复饮水机登录态');
 });
 
@@ -61,7 +61,7 @@ test('AppStorage 提供独立饮水机令牌读写方法', async () => {
 });
 
 test('饮水机余额解析 aw 钱包的 total / 现金 / 赠款与名称', async () => {
-  const { api } = await loadWaterApi(async () => JSON.stringify({
+  const { api } = await loadWaterApi(async () => ({
     code: 0,
     data: { aw: { olCash: '12.5', olGift: 2, total: '14.50', ep: { name: '寝室水卡' } } },
   }));
@@ -92,4 +92,20 @@ test('饮水机余额业务失败/非 JSON 时抛错，页面显示占位而非�
   assert.match(pageSource, /this\.balance = `¥\$\{wallet\.total\.toFixed\(2\)\}`/);
   assert.doesNotMatch(pageSource, /this\.balance = '¥0\.00'/, '加载成功/失败都不应写死 0 元');
   assert.match(pageSource, /this\.balance = '--'/);
+});
+
+test('登录兼容已解析对象和 JSON，并拒绝 HTTP 错误或缺少令牌', async () => {
+  for (const data of [{ data: { token: 'fixture-token' } }, '{"token":"fixture-token"}']) {
+    const { api } = await loadWaterApi(async () => data);
+    assert.equal(await api.login('fixture-phone', 'fixture-code'), 'fixture-token');
+  }
+  const missing = await loadWaterApi(async () => ({}));
+  await assert.rejects(missing.api.login('fixture-phone', 'fixture-code'), /缺少令牌/);
+  const rejected = await loadWaterApi(async () => ({ token: 'fixture-token' }), 500);
+  await assert.rejects(rejected.api.login('fixture-phone', 'fixture-code'), /请求失败/);
+});
+
+test('饮水机钱包拒绝 HTTP 错误', async () => {
+  const { api } = await loadWaterApi(async () => ({}), 502);
+  await assert.rejects(api.walletSummary(), /请求失败/);
 });

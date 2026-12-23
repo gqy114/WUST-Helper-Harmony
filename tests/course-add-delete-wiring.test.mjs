@@ -11,7 +11,7 @@ const source = (path) => readFile(new URL(root + path, import.meta.url), 'utf8')
 test('课表网格支持长按：空白格和已有课程都会上报星期与起始节次', async () => {
   const page = await source('components/CourseCalendar.ets');
   assert.match(page, /onSlotLongPress\?: \(dayOfWeek: number, startPeriod: number\) => void;/);
-  assert.match(page, /LongPressGesture\(\)\.onAction\(\(\) => \{\s*this\.notifySlotLongPress\(day, slot\.startPeriod\);/,
+  assert.match(page, /LongPressGesture\(\)\.onAction\(\(\) => \{\s*this\.notifySlotLongPress\(this\.displayWeekday\(day\), slot\.startPeriod\);/,
     '空白格没有长按手势');
   assert.match(page, /LongPressGesture\(\)\.onAction\(\(\) => \{\s*this\.notifySlotLongPress\(group\.displayCourse\.dayOfWeek, group\.displayCourse\.startPeriod\);/,
     '已有课程块没有长按手势');
@@ -40,7 +40,7 @@ test('课程详情浮层增加编辑/删除按钮，删除前确认且共享课�
 test('refresh 时合并按学期的自定义课程；删除最后一门后同步清空内存旧课表', async () => {
   const page = await source('pages/course/CoursePage.ets');
   assert.match(page, /const customCourses = await s\.getCustomCourses\(\);/);
-  assert.match(page, /if \(sameCourseContent\(list\[j\], customCourses\[i\]\)\) \{ exists = true; break; \}/);
+  assert.match(page, /if \(sameCourseContent\(list\[j\], customCourses\[i\], false\)\) \{ exists = true; break; \}/);
   assert.match(page, /if \(currentCourses\.length === 0 && archiveId === 'mine'\) \{[\s\S]{0,300}?this\.store\.setCourses\(\[\]\);[\s\S]{0,200}?this\.empty = true;/);
 });
 
