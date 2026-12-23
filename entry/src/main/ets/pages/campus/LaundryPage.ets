@@ -550,6 +550,7 @@ struct LaundryPage {
   private pickerDialog() {
     Stack() {
       Column().width('100%').height('100%').backgroundColor('rgba(0, 0, 0, 0.35)')
+        .hitTestBehavior(HitTestMode.Block).onClick(() => {})
       Column() {
         Text(this.shop ? '选择楼栋' : '选择洗衣点')
           .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333333').textAlign(TextAlign.Center)
@@ -579,7 +580,8 @@ struct LaundryPage {
                   .padding({ left: 20, right: 20, top: 11, bottom: 11 })
                   .enabled(!this.added(item))
                   .onClick(() => { if (!this.added(item)) this.pickedBuilding = item.building; })
-              }, (item: LaundryBuilding) => laundryBuildingKey(item.shopId, item.building) + ':' + this.added(item))
+              }, (item: LaundryBuilding) => laundryBuildingKey(item.shopId, item.building) + ':' +
+                this.added(item) + ':' + (this.pickedBuilding === item.building))
             }.width('100%')
           }.width('100%').constraintSize({ maxHeight: 280 }).scrollBar(BarState.Off)
         } else {
@@ -599,6 +601,7 @@ struct LaundryPage {
         Row({ space: 20 }) {
           Button('取消').height(46).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Color.White)
             .backgroundColor(CANCEL_BG).borderRadius(8).layoutWeight(1)
+            .enabled(!this.busy)
             .onClick(() => this.cancelPicker())
           Button(this.shop ? '添加' : '下一步').height(46).fontSize(17).fontWeight(FontWeight.Bold)
             .fontColor(Color.White).backgroundColor(NEXT_BG).borderRadius(8).layoutWeight(1)
