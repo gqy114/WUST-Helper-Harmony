@@ -136,9 +136,9 @@ struct CourseGradeStatsPage {
         ForEach(group.teachers, (item: CourseGradeStat) => {
           Divider()
           this.teacher(item)
-        }, (item: CourseGradeStat) => item.teacherName)
+        }, (item: CourseGradeStat, index: number) => `${index}:${item.teacherName}`)
       }.width('100%').padding(16).backgroundColor(SURFACE).borderRadius(16)
-    }, (group: CourseGradeGroup) => group.courseName)
+    }, (group: CourseGradeGroup) => `${this.conditions}:${this.sortIndex}:${group.courseName}`)
   }
 
   build() {

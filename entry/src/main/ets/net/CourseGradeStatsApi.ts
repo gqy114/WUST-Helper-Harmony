@@ -23,11 +23,12 @@ export class CourseGradeStatsApi {
     if (!sid || !storage.isSessionCurrent(epoch)) throw new Error('请先登录武科大助手');
 
     let token = await storage.getAppAuthAccessTokenForSession(epoch, sid);
+    const hadToken = !!token;
     if (!token) token = await CourseGradeStatsApi.restoreToken(storage, epoch, sid);
     const url = DEVICE_LOGIN_BASE + '/api/v1/experimental/course-grade-stats?' + params;
     let result = await CourseGradeStatsApi.request(url, token);
     if (!storage.isSessionCurrent(epoch)) throw new Error('账号已切换，请重新查询');
-    if (result.code === 401) {
+    if (result.code === 401 && hadToken) {
       token = await CourseGradeStatsApi.restoreToken(storage, epoch, sid);
       result = await CourseGradeStatsApi.request(url, token);
       if (!storage.isSessionCurrent(epoch)) throw new Error('账号已切换，请重新查询');
