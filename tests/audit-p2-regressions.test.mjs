@@ -117,3 +117,8 @@ test('显式传入备用节点时从备用节点开始，标识主节点仍按�
     'http://port.happylandmc.cc:52144/api/test', 'https://lyzyy.love:8081/api/test',
   ]);
 });
+
+test('培养方案表格横向 colSpan 至少按实际列数分配宽度', async () => {
+  const page = await source('pages/campus/TrainingPlanPage.ets');
+  assert.match(page, /\.layoutWeight\(Math\.max\(1, cell\.colSpan \|\| 1\)\)/, '列合并单元格仍固定占 1 列');
+});

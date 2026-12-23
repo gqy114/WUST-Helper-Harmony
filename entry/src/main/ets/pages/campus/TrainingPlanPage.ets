@@ -91,7 +91,7 @@ struct TrainingPlanPage {
               .fontSize(cell.header ? 13 : 13)
               .fontWeight(cell.header ? FontWeight.Bold : FontWeight.Normal)
               .fontColor(cell.header ? '#333333' : '#555555')
-              .layoutWeight(1)
+              .layoutWeight(Math.max(1, cell.colSpan || 1))
               .padding(8)
               .border({ width: 0.5, color: '#DDDDDD' })
           }, (cell: TrainingPlanCell, index: number) => `${index}-${this.cellText(cell)}`)
