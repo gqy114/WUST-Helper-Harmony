@@ -46,10 +46,7 @@ struct WaterDispenserPage {
   private async sendCode(): Promise<void> { try { await WaterDispenserApi.sendCode(this.phone, this.captcha, this.captchaSeed); promptAction.showToast({ message: '验证码已发送', duration: 1200 }); } catch { promptAction.showToast({ message: '验证码发送失败', duration: 1500 }); } }
   private async login(): Promise<void> {
     try {
-      const response: string = await WaterDispenserApi.login(this.phone, this.smsCode);
-      const match: RegExpMatchArray | null = response.match(/\"token\"\s*:\s*\"([^\"]+)/);
-      const token = match && match[1] ? match[1] : '';
-      if (!token) throw new Error('饮水机登录响应缺少令牌');
+      const token = await WaterDispenserApi.login(this.phone, this.smsCode);
       await AppStorage.getInstance().setWaterDispenserToken(token);
       this.loggedIn = true;
       this.loadWallet();
