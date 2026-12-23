@@ -2,7 +2,8 @@ import { RouterUtil } from '../../utils/RouterUtil';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import {
-  CampusMap, CampusPlace, FloorShape, findCampusRoom, matchesCampusPlace, projectCampusLocation, roomCodes
+  CampusClassroomMatch, CampusMap, CampusPlace, CampusRoom, FloorShape, courseClassroomQuery,
+  findCampusRoom, findCourseClassrooms, matchesCampusPlace, projectCampusLocation, roomCodes
 } from '../../model/CampusMap';
 import { CampusMapStore } from '../../service/CampusMapStore';
 import { AppStorage } from '../../store/AppStorage';
@@ -10,6 +11,10 @@ import { AppStorage } from '../../store/AppStorage';
 interface Category {
   id: string;
   label: string;
+}
+
+interface CampusMapParams {
+  classroom?: string;
 }
 
 interface RecentPlace {
@@ -95,6 +100,10 @@ struct CampusMapPage {
   @State private sheetOpen: boolean = false;
   @State private campusMenuVisible: boolean = false;
   @State private recent: RecentPlace[] = [];
+  @State private classroomSearch: boolean = false;
+  @State private classroomMatches: CampusClassroomMatch[] = [];
+  private pendingClassroom: string = '';
+  private pendingCenter: boolean = false;
   private recentKey: string = '';
   private startZoom: number = 1;
   private startX: number = 0;
@@ -107,9 +116,21 @@ struct CampusMapPage {
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.store = new CampusMapStore(context.filesDir);
+    const params = this.getUIContext().getRouter().getParams() as CampusMapParams | undefined;
+    this.pendingClassroom = courseClassroomQuery(params?.classroom ?? '');
+    if (this.pendingClassroom) {
+      // 自动选中地点前先加载当前账号的最近记录。
+      this.loadRecent().then(() => this.loadMap());
+    } else {
+      this.loadMap();
+      this.loadRecent();
+    }
+  }
+
+  private loadMap(): void {
+    if (!this.store) return;
     this.install(this.store.cached());
     this.refresh();
-    this.loadRecent();
   }
 
   /** 最近查看按账号隔离，避免切换账号后看到上一位用户的记录。 */
@@ -166,13 +187,32 @@ struct CampusMapPage {
     const old = this.currentCampus();
     this.campuses = campuses;
     const current = this.currentCampus() || campuses[0];
-    if (old?.image !== current.image || !this.imageUri) {
+    if (this.pendingClassroom) {
+      const query = this.pendingClassroom;
+      this.pendingClassroom = '';
+      const matches = findCourseClassrooms(campuses, query);
+      if (matches.length === 1) {
+        this.openClassroom(matches[0]);
+        return;
+      }
       this.openCampus(current.id);
-    } else if (this.selected) {
+      this.query = query;
+      this.classroomSearch = true;
+      this.classroomMatches = matches;
+      this.sheetOpen = true;
+      return;
+    }
+    if (this.campusId !== current.id) {
+      this.openCampus(current.id);
+      return;
+    }
+    if (this.classroomSearch) this.updateDirectoryQuery(this.query);
+    if (this.selected) {
       const selectedId = this.selected.id;
       this.selected = current.buildings.concat(current.landmarks).find((item: CampusPlace) => item.id === selectedId);
       if (!this.selected?.floorPlan || this.level > this.selected.floorPlan.floors) this.level = 0;
     }
+    if (old?.image !== current.image || this.imageError) this.loadCampusImage();
   }
 
   private async refresh(): Promise<void> {
@@ -199,7 +239,14 @@ struct CampusMapPage {
     this.room = '';
     this.query = '';
     this.sheetOpen = false;
+    this.classroomSearch = false;
+    this.classroomMatches = [];
+    this.pendingCenter = false;
     this.resetMap();
+    return this.loadCampusImage();
+  }
+
+  private async loadCampusImage(): Promise<void> {
     this.imageUri = '';
     this.imageError = false;
     const campus = this.currentCampus();
@@ -211,6 +258,7 @@ struct CampusMapPage {
       if (sequence !== this.imageSequence) return;
       this.imageRatio = result.ratio;
       this.imageUri = result.uri;
+      this.centerClassroom();
     } catch {
       if (sequence === this.imageSequence) this.imageError = true;
     } finally {
@@ -318,6 +366,8 @@ struct CampusMapPage {
   private closeSheet(): void {
     this.sheetOpen = false;
     this.query = '';
+    this.classroomSearch = false;
+    this.classroomMatches = [];
     try {
       this.getUIContext().getFocusController().clearFocus();
     } catch {
@@ -335,13 +385,41 @@ struct CampusMapPage {
     this.selectPlace(place);
   }
 
-  private selectPlace(place: CampusPlace): void {
+  private updateDirectoryQuery(query: string): void {
+    this.query = query;
+    if (!query.trim()) {
+      this.classroomSearch = false;
+      this.classroomMatches = [];
+    }
+    if (this.classroomSearch) this.classroomMatches = findCourseClassrooms(this.campuses, query);
+  }
+
+  private openClassroom(match: CampusClassroomMatch): void {
+    if (this.campusId !== match.campus.id) this.openCampus(match.campus.id);
+    this.category = '';
+    this.query = '';
+    this.selectPlace(match.place, match.room);
+    this.pendingCenter = true;
+    this.centerClassroom();
+  }
+
+  private centerClassroom(): void {
+    if (!this.pendingCenter || !this.selected || !this.imageUri ||
+      this.viewportWidth <= 1 || this.viewportHeight <= 1) return;
+    this.pendingCenter = false;
+    this.moveMap((0.5 - this.selected.point[0]) * this.mapWidth(), (0.5 - this.selected.point[1]) * this.mapHeight());
+  }
+
+  private selectPlace(place: CampusPlace, classroom?: CampusRoom): void {
+    this.pendingCenter = false;
     this.selected = place;
-    const room = findCampusRoom(place, this.query);
+    const room = classroom || findCampusRoom(place, this.query);
     this.room = room?.code || '';
     this.level = room?.level || 0;
     this.query = '';
     this.sheetOpen = false;
+    this.classroomSearch = false;
+    this.classroomMatches = [];
     this.campusMenuVisible = false;
     this.zoom = Math.max(2, this.zoom);
     this.moveMap((0.5 - place.point[0]) * this.mapWidth(), (0.5 - place.point[1]) * this.mapHeight());
@@ -673,7 +751,7 @@ struct CampusMapPage {
       } else if (this.imageBusy || this.refreshing) {
         LoadingProgress().color(ACCENT).width(36).height(36)
       } else if (this.imageError) {
-        Button('底图加载失败，重试').onClick(() => this.openCampus(this.campusId))
+        Button('底图加载失败，重试').onClick(() => this.loadCampusImage())
       }
 
       // 左上指南针 + 右侧悬浮工具条
@@ -752,6 +830,7 @@ struct CampusMapPage {
       this.viewportWidth = Math.max(1, Number(area.width) || 1);
       this.viewportHeight = Math.max(1, Number(area.height) || 1);
       this.moveMap(this.panX, this.panY);
+      this.centerClassroom();
     })
     .gesture(GestureGroup(GestureMode.Parallel,
       PinchGesture({ fingers: 2 })
@@ -810,7 +889,7 @@ struct CampusMapPage {
             .id('campusMapSearch')
             .fontSize(15).fontColor('#222222').placeholderColor('#999999').placeholderFont({ size: 15 })
             .backgroundColor(Color.Transparent).padding(0).height(42).layoutWeight(1)
-            .onChange((value: string) => { this.query = value; })
+            .onChange((value: string) => { this.updateDirectoryQuery(value); })
         }.layoutWeight(1).height(42).padding({ left: 14, right: 14 }).backgroundColor('#F2F4F3').borderRadius(21)
         Row({ space: 2 }) {
           Text('收起').fontSize(14).fontWeight(FontWeight.Bold).fontColor(ACCENT)
@@ -819,41 +898,58 @@ struct CampusMapPage {
           .accessibilityText('收起目录')
           .onClick(() => { this.closeSheet(); })
       }.width('100%').padding({ left: 12, right: 12, top: 14, bottom: 6 })
-      this.chipsBar()
+      if (!this.classroomSearch) this.chipsBar()
       Scroll() {
         Column() {
-          if (this.query.trim().length === 0 && this.recent.length > 0) {
-            Row() {
-              Text('最近查看').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#222222').layoutWeight(1)
-              Text('清空').fontSize(14).fontColor('#888888').onClick(() => { this.clearRecent(); })
-            }.width('100%').margin({ top: 14, bottom: 10 })
-            Scroll() {
-              Row({ space: 8 }) {
-                ForEach(this.recent, (item: RecentPlace) => {
-                  Row({ space: 4 }) {
-                    Text(item.campusName).fontSize(12).fontColor('#999999')
-                    Text(item.name).fontSize(14).fontWeight(FontWeight.Bold).fontColor('#222222')
-                  }.height(36).padding({ left: 12, right: 12 }).backgroundColor('#F2F4F3').borderRadius(18)
-                    .onClick(() => { this.openRecent(item); })
-                }, (item: RecentPlace) => item.campusId + ':' + item.placeId)
-              }
-            }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
-          }
-          ForEach(this.sections(), (section: MapSection) => {
-            Column() {
+          if (this.classroomSearch) {
+            ForEach(this.classroomMatches, (match: CampusClassroomMatch) => {
               Row() {
-                Text(section.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#222222').layoutWeight(1)
-                Text(`${section.items.length} 处`).fontSize(13).fontColor('#888888')
-              }.width('100%').margin({ top: 18, bottom: 6 })
-              ForEach(section.items, (place: CampusPlace) => {
-                this.placeRow(place)
-              }, (place: CampusPlace) => section.id + ':' + place.id)
-            }.width('100%').alignItems(HorizontalAlign.Start)
-          }, (section: MapSection) =>
-            `${section.id}:${section.items.length}:${this.query}:${this.category}`)
-          if (this.sections().length === 0) {
-            Text(this.query.trim().length > 0 ? '没有找到相关地点' : '当前校区暂无地点')
-              .fontSize(14).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 40 })
+                Column({ space: 4 }) {
+                  Text(match.room ? `${this.displayName(match.place)} · ${match.room.code}` : this.displayName(match.place))
+                    .fontSize(16).fontWeight(FontWeight.Bold).fontColor('#222222')
+                  Text(match.campus.name + '校区').fontSize(13).fontColor('#888888')
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                Image($r('app.media.ic_arrow_right')).width(18).height(18).fillColor('#BBBBBB')
+              }.width('100%').padding({ top: 10, bottom: 10 }).onClick(() => this.openClassroom(match))
+            }, (match: CampusClassroomMatch) => `${match.campus.id}:${match.place.id}:${match.room?.code ?? ''}`)
+            if (this.classroomMatches.length === 0) {
+              Text('找不到教室，可试试搜索教学楼名称或教室号。')
+                .fontSize(14).fontColor('#666666').width('100%').margin({ top: 24 })
+            }
+          } else {
+            if (this.query.trim().length === 0 && this.recent.length > 0) {
+              Row() {
+                Text('最近查看').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#222222').layoutWeight(1)
+                Text('清空').fontSize(14).fontColor('#888888').onClick(() => { this.clearRecent(); })
+              }.width('100%').margin({ top: 14, bottom: 10 })
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(this.recent, (item: RecentPlace) => {
+                    Row({ space: 4 }) {
+                      Text(item.campusName).fontSize(12).fontColor('#999999')
+                      Text(item.name).fontSize(14).fontWeight(FontWeight.Bold).fontColor('#222222')
+                    }.height(36).padding({ left: 12, right: 12 }).backgroundColor('#F2F4F3').borderRadius(18)
+                      .onClick(() => { this.openRecent(item); })
+                  }, (item: RecentPlace) => item.campusId + ':' + item.placeId)
+                }
+              }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+            }
+            ForEach(this.sections(), (section: MapSection) => {
+              Column() {
+                Row() {
+                  Text(section.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#222222').layoutWeight(1)
+                  Text(`${section.items.length} 处`).fontSize(13).fontColor('#888888')
+                }.width('100%').margin({ top: 18, bottom: 6 })
+                ForEach(section.items, (place: CampusPlace) => {
+                  this.placeRow(place)
+                }, (place: CampusPlace) => section.id + ':' + place.id)
+              }.width('100%').alignItems(HorizontalAlign.Start)
+            }, (section: MapSection) =>
+              `${section.id}:${section.items.length}:${this.query}:${this.category}`)
+            if (this.sections().length === 0) {
+              Text(this.query.trim().length > 0 ? '没有找到相关地点' : '当前校区暂无地点')
+                .fontSize(14).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 40 })
+            }
           }
         }.width('100%').padding({ left: 16, right: 16, bottom: 24 }).alignItems(HorizontalAlign.Start)
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off).align(Alignment.TopStart)
@@ -906,6 +1002,7 @@ struct CampusMapPage {
       }.height(36).width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
       this.diagram()
     }.width('100%').layoutWeight(1)
+      .onAreaChange((_, area) => { this.viewportWidth = Math.max(1, Number(area.width) || 1); })
   }
 
   @Builder

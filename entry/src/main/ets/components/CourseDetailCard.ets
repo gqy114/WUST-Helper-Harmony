@@ -11,7 +11,9 @@ export struct CourseDetailCard {
   };
   @Prop inWeek: boolean = true;
   @Prop inset: number = 0;
+  @Prop showLocationAction: boolean = false;
   onOutsideTap: () => void = () => {};
+  onLocationTap: () => void = () => {};
   @State private availableWidth: number = 0;
   @State private availableHeight: number = 0;
 
@@ -48,10 +50,20 @@ export struct CourseDetailCard {
           .minFontSize(this.scaled(16)).maxFontSize(this.scaled(26))
           .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
           .margin({ bottom: this.scaled(18) })
-        Text(this.course.location)
-          .fontSize(this.scaled(20)).fontWeight(FontWeight.Medium).fontColor('#17324D')
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ bottom: this.scaled(18) })
+        if (this.showLocationAction) {
+          Row({ space: this.scaled(4) }) {
+            Image($r('app.media.location_on')).width(this.scaled(15)).height(this.scaled(15)).fillColor('#08785B')
+            Text(this.course.location)
+              .fontSize(this.scaled(20)).fontWeight(FontWeight.Medium).fontColor('#08785B')
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          }.width('100%').margin({ bottom: this.scaled(18) })
+            .accessibilityText(`在校园地图中查看${this.course.location}`).onClick(() => this.onLocationTap())
+        } else {
+          Text(this.course.location)
+            .fontSize(this.scaled(20)).fontWeight(FontWeight.Medium).fontColor('#17324D')
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ bottom: this.scaled(18) })
+        }
         Text(this.course.teacher)
           .fontSize(this.scaled(20)).fontWeight(FontWeight.Medium).fontColor('#17324D')
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
