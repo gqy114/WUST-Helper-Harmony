@@ -16,7 +16,10 @@ export class WaterDispenserApi {
     const headers: Record<string, string> = {}; headers.Accept = 'application/json'; headers.ApplicationType = '1,1'; headers.VersionCode = '31006'; headers['User-Agent'] = 'Android_ilife798_3.1.6_minimal';
     if (token.length > 0) headers.Authorization = token;
     const result = await HttpRequest.get<string>(BASE + path, headers);
-    return result.data;
+    if (result.response.responseCode < 200 || result.response.responseCode >= 300) {
+      throw new Error('饮水机服务请求失败');
+    }
+    return typeof result.data === 'string' ? result.data : JSON.stringify(result.data);
   }
   static async captcha(seed: string): Promise<string> { const result = await HttpRequest.get<string>(`${BASE}/api/v1/captcha/?s=${encodeURIComponent(seed)}&r=${Date.now()}`); return result.data; }
   static async sendCode(phone: string, authCode: string, seed: string): Promise<string> { const result = await HttpRequest.postJson<string>(`${BASE}/api/v1/acc/login/code`, { un: phone, authCode, s: seed }, { Accept: 'application/json', ApplicationType: '1,1', VersionCode: '31006', 'User-Agent': 'Android_ilife798_3.1.6_minimal' }); return result.data; }
@@ -34,6 +37,9 @@ export class WaterDispenserApi {
       envelope = JSON.parse(raw) as WaterWalletEnvelope;
     } catch {
       throw new Error('账户余额响应解析失败');
+    }
+    if (!envelope || typeof envelope !== 'object' || !envelope.data && envelope.code === undefined) {
+      throw new Error('账户余额响应无效');
     }
     if (envelope.code !== undefined && envelope.code !== 0 && envelope.code !== 200) {
       throw new Error(envelope.message || envelope.msg || '账户余额获取失败');
