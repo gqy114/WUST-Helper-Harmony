@@ -83,6 +83,52 @@ export function isCourseInWeek(course: CourseData, week: number): boolean {
   return false;
 }
 
+export interface CourseWeekSpan {
+  startWeek: number;
+  endWeek: number;
+}
+
+/**
+ * 把 "1-16" / "1,3,5,7-16" / "1-16单" 这类周次字符串展开成连续区间，
+ * 供空教室占用上报等只需要起止周的接口使用。
+ * 空串或非法内容返回空数组，不臆造 1-25 周。
+ */
+export function courseWeekSpans(weekRanges: string): CourseWeekSpan[] {
+  let text = (weekRanges || '').split(' ').join('');
+  text = text.split('周').join('').split('第').join('');
+  if (text.length === 0) return [];
+  const weeks: number[] = [];
+  const parts: string[] = text.split(',');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.length === 0) continue;
+    const dash = part.indexOf('-');
+    if (dash > 0) {
+      const start = parseInt(part.substring(0, dash));
+      const end = parseInt(part.substring(dash + 1));
+      if (isNaN(start) || isNaN(end) || start > end) continue;
+      for (let week = Math.max(1, start); week <= Math.min(TOTAL_WEEKS, end); week++) {
+        if (part.indexOf('单') >= 0 && week % 2 === 0) continue;
+        if (part.indexOf('双') >= 0 && week % 2 === 1) continue;
+        if (weeks.indexOf(week) < 0) weeks.push(week);
+      }
+    } else {
+      const week = parseInt(part);
+      if (!isNaN(week) && week >= 1 && week <= TOTAL_WEEKS && weeks.indexOf(week) < 0) weeks.push(week);
+    }
+  }
+  weeks.sort((left: number, right: number) => left - right);
+  const spans: CourseWeekSpan[] = [];
+  for (let i = 0; i < weeks.length; i++) {
+    if (i > 0 && weeks[i] === weeks[i - 1] + 1) {
+      spans[spans.length - 1].endWeek = weeks[i];
+    } else {
+      spans.push({ startWeek: weeks[i], endWeek: weeks[i] });
+    }
+  }
+  return spans;
+}
+
 export interface CourseArchive {
   id: string;
   name: string;

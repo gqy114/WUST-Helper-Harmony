@@ -664,6 +664,8 @@ export struct CoursePage {
     this.store.setCurrentWeek(week);
     this.currentWeek = week;
     this.updateWeekDates();
+    // 开启「只显示本周」时 courseList 是上一周过滤后的结果，切周后必须重新过滤。
+    this.applyOnlyThisWeekFilter();
     console.info(TAG, `week changed to ${week}`);
   }
 
@@ -843,7 +845,7 @@ export struct CoursePage {
     this.showSemesterPicker = true;
   }
 
-  /** 保存所选学期并重新请求该学期课表。 */
+  /** 保存所选学期并重新请求该学期课表；请求失败时回滚，不能把旧课标成新学期。 */
   private async switchSemester(semester: string): Promise<void> {
     if (await PreferenceStorage.getInstance().getCurrentArchiveId() !== 'mine') return;
     if (!semester || semester === this.store.semester) {
@@ -859,6 +861,9 @@ export struct CoursePage {
       this.currentSemester = this.store.semester;
       return;
     }
+    const previousSemester = this.store.semester || this.currentSemester;
+    const previousStored = await s.getSemester();
+    const previousSelect = await s.getSelectSemester();
     this.currentSemester = semester;
     this.store.setSemester(semester);
     await s.setSemester(semester);
@@ -867,7 +872,17 @@ export struct CoursePage {
     this.loading = true;
     this.errorMsg = '';
     try {
-      await this.fetchCourses();
+      const loaded = await this.fetchCourses();
+      if (!loaded) {
+        // 有旧缓存时 fetchCourses 会清掉 errorMsg，必须用返回值判断；失败后恢复旧学期。
+        this.currentSemester = previousSemester;
+        this.store.setSemester(previousSemester);
+        await s.setSemester(previousStored || previousSemester);
+        await s.setSelectSemester(previousSelect || previousStored || previousSemester);
+        this.errorMsg = '切换学期失败，请检查网络后重试';
+        promptAction.showToast({ message: this.errorMsg, duration: 1500 });
+        return;
+      }
       await this.resolveSemesterStartAndRefreshWeek();
       this.refreshKey = this.refreshKey + 1;
       if (!this.errorMsg) {

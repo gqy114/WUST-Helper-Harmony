@@ -167,21 +167,35 @@ export struct PhysicalExperimentPage {
   }
 
   private async ensureTermStart(storage: PreferenceStorage): Promise<string> {
-    const cached = await storage.getTermStartDate();
-    if (cached) return cached;
+    const sid = (await storage.getStudentId()).trim();
+    let semester = await storage.getSemester();
+    if (!semester) semester = CourseStore.getInstance().semester;
+    const scoped = await storage.getAccountTermStartDate(sid, semester);
+    if (scoped) return scoped;
+    // 旧全局值只有确认属于当前学期时才兼容读取，并迁移到当前账号。
+    const legacy = await storage.getTermStartDate();
+    if (legacy && PreferenceStorage.isTermStartForSemester(legacy, semester)) {
+      await storage.setAccountTermStartDate(sid, semester, legacy);
+      return legacy;
+    }
     try {
       const response = await CourseApi.getTermStartDate(await storage.getToken());
       if (response.data) {
         const month = response.data.month < 10 ? `0${response.data.month}` : `${response.data.month}`;
         const day = response.data.day < 10 ? `0${response.data.day}` : `${response.data.day}`;
         const value = `${response.data.year}-${month}-${day}`;
-        await storage.setTermStartDate(value);
-        return value;
+        if (PreferenceStorage.isTermStartForSemester(value, semester)) {
+          await storage.setAccountTermStartDate(sid, semester, value);
+          return value;
+        }
       }
     } catch {}
     const local = await this.localTermStart(storage);
-    if (local) await storage.setTermStartDate(local);
-    return local;
+    if (local && PreferenceStorage.isTermStartForSemester(local, semester)) {
+      await storage.setAccountTermStartDate(sid, semester, local);
+      return local;
+    }
+    return '';
   }
 
   private toCourse(item: PhysicalExperimentCourse, termStart: string): CourseData {
