@@ -467,7 +467,7 @@ struct HomeworkPage {
   private launchPlatformLogin(platformId: string): void {
     const spec = findPlatform(platformId);
     if (!spec) return;
-    if (!spec.supported) {
+    if (!spec.supported && !spec.websiteOnly) {
       promptAction.showToast({ message: `${spec.name}开发中...`, duration: 1500 });
       return;
     }
@@ -589,6 +589,10 @@ struct HomeworkPage {
   }
 
   private onPlatformTap(spec: PlatformSpec): void {
+    if (spec.websiteOnly) {
+      this.launchPlatformLogin(spec.id);
+      return;
+    }
     if (!spec.supported) {
       promptAction.showToast({ message: `${spec.name}开发中...`, duration: 1500 });
       return;
@@ -700,7 +704,7 @@ struct HomeworkPage {
   }
 
   private platformStatusText(spec: PlatformSpec): string {
-    if (!spec.supported) return '开发中...';
+    if (!spec.supported) return spec.subtitle;
     const state = this.platformState(spec.id);
     if (state && state.connected) return formatCoarseRefreshTime(state.lastSyncAt, this.nowMs);
     return '点击登录';
@@ -730,7 +734,7 @@ struct HomeworkPage {
             .backgroundColor(this.isPlatformConnected(spec.id) ? spec.softColor : COLOR_SURFACE)
             .borderRadius(12)
             .border({ width: 1, color: this.isPlatformConnected(spec.id) ? spec.primaryColor : COLOR_DIVIDER })
-            .opacity(spec.supported ? 1 : 0.88)
+            .opacity(spec.supported || spec.websiteOnly ? 1 : 0.88)
             .onClick(() => this.onPlatformTap(spec))
           }.margin({ right: 8 })
         }, (spec: PlatformSpec) => spec.id)
