@@ -114,13 +114,14 @@ struct CampusCatPage {
     } catch {
       if (generation !== this.requestGeneration) return;
       this.loadError = '校园猫加载失败，请下拉重试';
+      this.hasMore = false;
       promptAction.showToast({ message: this.loadError, duration: 1500 });
     }
     this.loading = false;
     this.restoreListOffset();
   }
   private async loadMore(): Promise<void> {
-    if (this.loading || this.loadingMore || !this.hasMore) return;
+    if (this.loading || this.loadingMore || !this.hasMore || this.loadError.length > 0) return;
     const generation = this.requestGeneration;
     this.loadingMore = true;
     const nextPage = this.currentPage + 1;
