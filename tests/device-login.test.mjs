@@ -234,6 +234,126 @@ test('本科设备登录在同一个加密连接完成短信验证、令牌绑�
   ]);
 });
 
+async function simulateSchoolVerification(challenges, generateOtp) {
+  const callbacks = new Map();
+  const sent = [];
+  const prompts = [];
+  const saved = [];
+  let incoming;
+  const device = await loadDeviceLogin({
+    on: (event, callback) => callbacks.set(event, callback),
+    connect: async () => true,
+    send: async () => true,
+    close: async () => true,
+  }, {}, false, async () => JSON.stringify(incoming), async (_key, _nonce, _aad, plaintext) => {
+    const frame = JSON.parse(plaintext);
+    if (frame.kind === 'response') sent.push(JSON.parse(frame.body_base64));
+    return new Uint8Array(16);
+  }, generateOtp, {}, {
+    loadSchoolOtp: async () => '',
+    saveSchoolOtp: async (_account, token) => saved.push(token),
+  });
+  const login = device.login('test-account', 'test-password', {
+    setCancel: () => {},
+    prompt: async challenge => {
+      prompts.push(challenge);
+      return { action: 'code', code: '123456' };
+    },
+  });
+  const receive = callbacks.get('message');
+  await receive(undefined, '{"kind":"key","public_key":"mock"}');
+  for (const [index, result] of challenges.entries()) {
+    incoming = { kind: 'mfa', id: index + 1, result };
+    await receive(undefined, '{"nonce":"mock","data":"mock"}');
+  }
+  incoming = { kind: 'result', result: { code: 200 } };
+  await receive(undefined, '{"nonce":"mock","data":"mock"}');
+  await login;
+  return { sent, prompts, saved };
+}
+
+test('首次短信绑定优先使用标准令牌，不依赖二维码识别或已有会话', async () => {
+  const token = 'otpauth://totp/test?secret=JBSWY3DPEHPK3PXP';
+  for (const otpUrl of [undefined, 'data:image/png;base64,mock']) {
+    const { sent, prompts, saved } = await simulateSchoolVerification([
+      { op: 'enroll', token, otpUrl, systemTime: 1796444800000 },
+      { op: 'save' },
+      { op: 'save', exportToken: true },
+    ], async (credential, time) => {
+      assert.equal(credential, token);
+      assert.equal(time, 1796444800000);
+      return '654321';
+    });
+    assert.deepEqual(prompts, []);
+    assert.deepEqual(sent, [{ action: 'code', code: '654321' }, { action: 'saved' }, { action: 'saved', token }]);
+    assert.deepEqual(saved, [token]);
+  }
+});
+
+test('绑定附带学校提示时不自动取码，保留原提示并等待手动验证', async () => {
+  const message = '动态码未通过，请手动验证';
+  for (const token of ['otpauth://totp/test?secret=JBSWY3DPEHPK3PXP', undefined]) {
+    let generated = 0;
+    const { prompts, sent, saved } = await simulateSchoolVerification([
+      { op: 'enroll', message, token, otpUrl: token ? 'data:image/png;base64,mock' : undefined },
+      { op: 'save', exportToken: true },
+    ], async () => {
+      generated++;
+      return '654321';
+    });
+    assert.equal(generated, 0);
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].message, message);
+    assert.equal(prompts[0].manual, true);
+    assert.deepEqual(sent, [{ action: 'code', code: '123456' }, { action: 'saved' }]);
+    assert.deepEqual(saved, []);
+  }
+});
+
+test('绑定令牌仅规范协议和主机前缀及首尾空白，保留路径与参数大小写', async () => {
+  const expected = 'otpauth://totp/TestAccount?secret=JBSWY3DPEHPK3PXP&algorithm=SHA256';
+  const { prompts, sent, saved } = await simulateSchoolVerification([
+    { op: 'enroll', token: '  ' + expected.replace('otpauth://totp/', 'OtpAuth://TOTP/') + '\n' },
+    { op: 'save' },
+  ], async credential => {
+    assert.equal(credential, expected);
+    return '654321';
+  });
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(sent, [{ action: 'code', code: '654321' }, { action: 'saved' }]);
+  assert.deepEqual(saved, [expected]);
+});
+
+test('绑定令牌解析失败回退二维码，只有被学校确认的凭据可以保存', async () => {
+  const { sent, saved } = await simulateSchoolVerification([
+    { op: 'enroll', token: 'otpauth://totp/bad', otpUrl: 'data:image/png;base64,mock' },
+    { op: 'save' },
+  ], async credential => {
+    if (credential !== 'mock-enrollment-token') throw new Error('invalid token');
+    return '654321';
+  });
+  assert.deepEqual(sent, [{ action: 'code', code: '654321' }, { action: 'saved' }]);
+  assert.deepEqual(saved, ['mock-enrollment-token']);
+});
+
+test('绑定资料不可用时可手动输入，不能把上一次尝试的令牌保存或传给界面', async () => {
+  const { sent, prompts, saved } = await simulateSchoolVerification([
+    { op: 'options', bound: true, token: 'previous' },
+    { op: 'enroll', token: 'invalid', otpUrl: 'unreadable' },
+    { op: 'save', exportToken: true },
+  ], async credential => {
+    if (credential !== 'previous') throw new Error('invalid token');
+    return '654321';
+  });
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].manual, true);
+  assert.match(prompts[0].message, /未能读取学校绑定信息/);
+  assert.equal(prompts[0].token, undefined);
+  assert.equal(prompts[0].otpUrl, undefined);
+  assert.deepEqual(saved, []);
+  assert.deepEqual(sent.at(-1), { action: 'saved' });
+});
+
 test('自动验证先使用当前账号的本机令牌，学校拒绝后可手动验证且不会回传旧令牌', async () => {
   const callbacks = new Map();
   const incoming = [];
