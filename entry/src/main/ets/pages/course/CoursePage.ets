@@ -92,6 +92,7 @@ export struct CoursePage {
 
   private async onCourseDataVersionChanged(): Promise<void> {
     await this.loadCurrentArchiveCourses();
+    this.refreshKey = this.refreshKey + 1;
     // 切换档案可能换了学期：优先使用档案自己的开学日期，但不改 App 当前学期。
     const storage = PreferenceStorage.getInstance();
     const archiveId = await storage.getCurrentArchiveId();
@@ -102,7 +103,6 @@ export struct CoursePage {
       : await storage.getSharedArchiveTermStartDate(archiveId);
     if (this.applyTermStartDateFromString(cached)) {
       await this.syncActualWeekWithClock(true);
-      this.refreshKey = this.refreshKey + 1;
     }
   }
 
@@ -511,7 +511,7 @@ export struct CoursePage {
         for (let i = 0; i < customCourses.length; i++) {
           let exists = false;
           for (let j = 0; j < list.length; j++) {
-            if (sameCourseContent(list[j], customCourses[i])) { exists = true; break; }
+            if (sameCourseContent(list[j], customCourses[i], false)) { exists = true; break; }
           }
           if (!exists) list.push(customCourses[i]);
         }

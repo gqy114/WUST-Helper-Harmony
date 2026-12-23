@@ -1,6 +1,6 @@
 import router from '@ohos.router';
 import { promptAction } from '@kit.ArkUI';
-import { AppStorage } from '../../store/AppStorage';
+import { AppStorage as PreferenceStorage } from '../../store/AppStorage';
 import { CourseData, TOTAL_WEEKS, getCourseColor } from '../../model/CourseModel';
 import {
   CourseEditDraft,
@@ -115,7 +115,7 @@ struct CourseEditPage {
 
   private async save(): Promise<void> {
     if (this.saving) return;
-    const storage = AppStorage.getInstance();
+    const storage = PreferenceStorage.getInstance();
     if (await storage.getCurrentArchiveId() !== 'mine') {
       promptAction.showToast({ message: '共享课表仅支持查看，不能修改课程', duration: 1500 });
       return;
@@ -147,6 +147,7 @@ struct CourseEditPage {
         return;
       }
       promptAction.showToast({ message: this.isEdit ? '课程已修改' : '课程已添加', duration: 1200 });
+      AppStorage.setOrCreate('courseDataVersion', (AppStorage.get<number>('courseDataVersion') ?? 0) + 1);
       router.back();
     } catch (error) {
       console.warn('CourseEditPage', `save course failed: ${JSON.stringify(error)}`);
@@ -169,7 +170,7 @@ struct CourseEditPage {
 
   private async deleteCourse(course: CourseData): Promise<void> {
     if (this.saving) return;
-    const storage = AppStorage.getInstance();
+    const storage = PreferenceStorage.getInstance();
     if (await storage.getCurrentArchiveId() !== 'mine') {
       promptAction.showToast({ message: '共享课表仅支持查看，不能删除课程', duration: 1500 });
       return;
@@ -182,6 +183,7 @@ struct CourseEditPage {
         return;
       }
       promptAction.showToast({ message: '课程已删除', duration: 1200 });
+      AppStorage.setOrCreate('courseDataVersion', (AppStorage.get<number>('courseDataVersion') ?? 0) + 1);
       router.back();
     } catch (error) {
       console.warn('CourseEditPage', `delete course failed: ${JSON.stringify(error)}`);
@@ -199,7 +201,7 @@ struct CourseEditPage {
         Text(this.isEdit ? '编辑课程' : '添加课程').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#222222')
           .layoutWeight(1).margin({ left: 6 })
         Text(this.saving ? '保存中…' : '保存').fontSize(17).fontWeight(FontWeight.Bold)
-          .fontColor(this.saving ? '#99FFFFFF' : '#20C894').padding({ left: 10, right: 4, top: 8, bottom: 8 })
+          .fontColor(this.saving ? '#999999' : '#20C894').padding({ left: 10, right: 4, top: 8, bottom: 8 })
           .onClick(() => { this.save(); })
       }.width('100%').height(56).padding({ left: 10, right: 12 }).backgroundColor(Color.White)
         .alignItems(VerticalAlign.Center)

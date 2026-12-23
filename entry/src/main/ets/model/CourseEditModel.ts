@@ -89,7 +89,7 @@ export function buildCourseFromDraft(draft: CourseEditDraft, original: CourseDat
 }
 
 /** 判断两条记录是否是同一门课（用于编辑/删除时在存储中找到原记录，忽略颜色等展示字段）。 */
-export function sameCourseContent(left: CourseData, right: CourseData): boolean {
+export function sameCourseContent(left: CourseData, right: CourseData, compareCustom: boolean = true): boolean {
   return left.courseName === right.courseName &&
     left.teacher === right.teacher &&
     left.location === right.location &&
@@ -98,5 +98,5 @@ export function sameCourseContent(left: CourseData, right: CourseData): boolean 
     left.startPeriod === right.startPeriod &&
     left.endPeriod === right.endPeriod &&
     left.weekRanges === right.weekRanges &&
-    (left.isCustom === true) === (right.isCustom === true);
+    (!compareCustom || (left.isCustom === true) === (right.isCustom === true));
 }

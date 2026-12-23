@@ -724,6 +724,8 @@ export class AppStorage {
       weekRanges: course.weekRanges,
       color: course.color,
       isPhysicalExperiment: true,
+      isCustom: course.isCustom,
+      classNo: course.classNo,
       physicalDate: course.physicalDate
     };
   }
@@ -979,6 +981,14 @@ export class AppStorage {
       if (original && !replaced) return false;
       if (!original) nextCurrent.push(course);
       if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      if (original && this.isPhysicalExperimentCourse(original)) {
+        const experiments = await this.readPhysicalExperimentCoursesUnlocked('mine');
+        const updated = experiments.filter((item: CourseData) => !this.isSamePhysicalExperiment(item, original));
+        updated.push(this.normalizePhysicalExperiment(course));
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+        await this.writePhysicalExperimentCoursesUnlocked(updated, 'mine', dataEpoch);
+        if (!this.isCourseDataCurrent(dataEpoch)) return false;
+      }
       await this.putStr(customKey, JSON.stringify(nextCustom));
       if (!this.isCourseDataCurrent(dataEpoch)) return false;
       this.courseCacheMarker = `manual_${Date.now()}`;
@@ -1008,7 +1018,7 @@ export class AppStorage {
         const kept: CourseData[] = [];
         let removedExperiment = false;
         for (let i = 0; i < experiments.length; i++) {
-          if (!removedExperiment && this.isSameCourseForEdit(experiments[i], target)) {
+          if (!removedExperiment && this.isSamePhysicalExperiment(experiments[i], target)) {
             removedExperiment = true;
             continue;
           }

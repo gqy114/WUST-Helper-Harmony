@@ -284,7 +284,7 @@ export struct CourseCalendar {
                   ForEach(DAYS_7, (day: number) => {
                     Text('').width(this.columnWidth - 1).height(PERIOD_SLOT_HEIGHT)
                       .gesture(LongPressGesture().onAction(() => {
-                        this.notifySlotLongPress(day, slot.startPeriod);
+                        this.notifySlotLongPress(this.displayWeekday(day), slot.startPeriod);
                       }))
                   }, (day: number) => `grid-${slot.start}-${slot.end}-${day}`)
                 }.width('100%').height(PERIOD_SLOT_HEIGHT)
