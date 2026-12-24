@@ -2,6 +2,7 @@ import { ClubSpacePanel } from '../../components/ClubSpacePanel';
 import { AppStorage } from '../../store/AppStorage';
 import { common, Want } from '@kit.AbilityKit';
 import { CampusHomeApi, Club, CLUB_SITE } from '../../net/CampusHomeApi';
+import { ClubApplication, ClubSpaceApi } from '../../net/ClubSpaceApi';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
 import { RouterUtil } from '../../utils/RouterUtil';
 
@@ -17,6 +18,9 @@ struct ClubPortalPage {
   @State private message: string = '';
   @State private followed: number[] = [];
   @State private showFollowed: boolean = false;
+  @State private portalTab: number = 0;
+  @State private mineClubs: Club[] = [];
+  @State private applications: ClubApplication[] = [];
   @State private followBusy: boolean = false;
   @State private followKey: string = '';
   private followEpoch: number = -1;
@@ -54,6 +58,16 @@ struct ClubPortalPage {
     try {
       await storage.setSettingString(this.followKey, JSON.stringify(next));
       if (storage.isSessionCurrent(this.followEpoch)) this.followed = next;
+      try {
+        const result = await ClubSpaceApi.followDelta(id, next.includes(id) ? 1 : -1);
+        if (result.followers !== undefined) {
+          this.clubs = this.clubs.map((item: Club) => item.id === id ? { ...item, followers: result.followers } : item);
+          if (this.detail?.id === id) this.detail = { ...this.detail, followers: result.followers };
+        }
+      } catch {
+        // 本地关注仍然保留。服务端同步失败时不伪造回滚，下一次进入页面会重新尝试。
+        this.message = '关注已保存，但云端同步失败，请稍后刷新';
+      }
     } catch { this.message = '关注未保存，请重试'; }
     finally { this.followBusy = false; }
   }
@@ -62,6 +76,10 @@ struct ClubPortalPage {
     if (this.showFollowed) return this.clubs.filter((item: Club) => this.followed.includes(item.id));
     return this.clubs.slice().sort((a: Club, b: Club) =>
       Number(this.followed.includes(b.id)) - Number(this.followed.includes(a.id)));
+  }
+
+  private portalClubs(): Club[] {
+    return this.portalTab === 1 ? this.mineClubs : this.shownClubs();
   }
 
   private async load(club?: Club): Promise<void> {
@@ -84,6 +102,23 @@ struct ClubPortalPage {
       if (generation === this.generation) this.message = (e as Error).message || '社团数据加载失败';
     } finally {
       if (generation === this.generation) this.loading = false;
+    }
+  }
+
+  private async loadPortalTab(): Promise<void> {
+    if (this.portalTab === 0) return this.load();
+    this.loading = true;
+    this.message = '';
+    try {
+      if (this.portalTab === 1) {
+        this.mineClubs = await ClubSpaceApi.mine();
+      } else {
+        this.applications = await ClubSpaceApi.applications('claims');
+      }
+    } catch (e) {
+      this.message = (e as Error).message || '社团记录加载失败';
+    } finally {
+      this.loading = false;
     }
   }
 
@@ -121,6 +156,14 @@ struct ClubPortalPage {
         back: () => this.back(), refresh: () => { this.load(this.detail); } })
       if (!this.detail) {
         Row({ space: 8 }) {
+          ForEach(['社团广场', '我的社团', '申请记录'], (label: string, index: number) => {
+            Button(label).layoutWeight(1).backgroundColor(this.portalTab === index ? '#704696' : '#eee7f4')
+              .fontColor(this.portalTab === index ? Color.White : '#704696')
+              .onClick(() => { this.portalTab = index; this.loadPortalTab(); })
+          })
+        }.padding({ left: 16, right: 16, top: 8 })
+        if (this.portalTab === 0) {
+        Row({ space: 8 }) {
           TextInput({ placeholder: '搜索社团、部门或小组', text: this.keyword }).layoutWeight(1)
             .onChange((text: string) => { this.keyword = text; }).onSubmit(() => { this.load(); })
           Button('搜索').backgroundColor('#704696').onClick(() => { this.load(); })
@@ -138,6 +181,7 @@ struct ClubPortalPage {
               if (this.showFollowed) { this.keyword = ''; this.type = 0; this.level = 0; this.load(); }
             })
         }
+        }
       }
       Scroll() {
         Column({ space: 12 }) {
@@ -152,12 +196,24 @@ struct ClubPortalPage {
             ClubSpacePanel({ clubId: this.detail.id })
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           } else {
-            if (!this.loading && !this.message && this.shownClubs().length === 0) {
-              Text(this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
+            const records = this.portalClubs();
+            const empty = this.portalTab === 2 ? this.applications.length === 0 : records.length === 0;
+            if (!this.loading && !this.message && empty) {
+              Text(this.portalTab === 2 ? '暂无负责人申请记录' : this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
             }
-            ForEach(this.shownClubs(), (item: Club) => {
+            ForEach(this.portalTab === 2 ? [] : records, (item: Club) => {
               Column() { this.summary(item, false) }.width('100%').onClick(() => { this.load(item); })
             }, (item: Club) => String(item.id))
+            if (this.portalTab === 2) {
+              ForEach(this.applications, (item: ClubApplication) => {
+                Column({ space: 4 }) {
+                  Text(item.club_name || `社团申请 #${item.club_id || item.id || ''}`).fontSize(17).fontWeight(FontWeight.Bold)
+                  Text(`类型：负责人申请  状态：${item.status || '未知'}`).fontSize(14).fontColor('#666')
+                  if (item.created_at) Text(item.created_at).fontSize(12).fontColor('#999')
+                  if (item.reason) Text(item.reason).fontSize(13).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+                }.alignItems(HorizontalAlign.Start).width('100%').padding(14).backgroundColor(Color.White).borderRadius(14)
+              }, (item: ClubApplication) => String(item.id || item.club_id || item.created_at))
+            }
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           }
         }.width('100%').padding(16)
