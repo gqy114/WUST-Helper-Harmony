@@ -10,16 +10,22 @@ async function loadPlanner() {
   const compile = async file => new SourceTextModule(
     stripTypeScriptTypes(await readFile(new URL(file, root), 'utf8'), { mode: 'transform' }), { context });
   const model = await compile('model/CourseModel.ts');
+  const live = await compile('service/CourseLiveProgress.ts');
+  await live.link(path => { assert.equal(path, '../model/CourseModel'); return model; });
+  await live.evaluate();
   const service = await compile('service/CourseReminderService.ets');
   const imports = {
     '@kit.BackgroundTasksKit': 'reminderAgentManager',
     '@kit.NotificationKit': 'notificationManager',
+    '@kit.AbilityKit': ['common', 'wantAgent'],
     '../store/AppStorage': 'AppStorage'
   };
   await service.link(path => {
     if (path === '../model/CourseModel') return model;
+    if (path === './CourseLiveProgress') return live;
     const name = imports[path];
-    return new SyntheticModule([name], function () { this.setExport(name, {}); }, { context });
+    const names = Array.isArray(name) ? name : [name];
+    return new SyntheticModule(names, function () { names.forEach(item => this.setExport(item, {})); }, { context });
   });
   await service.evaluate();
   return service.namespace.planCourseReminders;

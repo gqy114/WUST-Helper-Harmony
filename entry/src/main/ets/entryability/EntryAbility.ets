@@ -204,6 +204,7 @@ export default class EntryAbility extends UIAbility {
     CommunityNoticeService.setForeground(true);
     TeachingEvaluationReminder.setForeground(true);
     if (this.evaluationReady) TeachingEvaluationReminder.check(this.context);
+    CourseReminderService.setForeground(true, this.context);
     CourseReminderService.refreshInBackground();
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
@@ -219,6 +220,7 @@ export default class EntryAbility extends UIAbility {
     AppUpdateService.getInstance().setForeground(false);
     CommunityNoticeService.setForeground(false);
     TeachingEvaluationReminder.setForeground(false);
+    CourseReminderService.setForeground(false);
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }

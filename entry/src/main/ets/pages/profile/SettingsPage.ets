@@ -5,6 +5,7 @@ import { AppStorage as PreferencesStorage } from '../../store/AppStorage';
 import { BannerImageLoader } from '../../utils/BannerImageLoader';
 import { COURSE_LEAD_TIMES, CourseReminderService } from '../../service/CourseReminderService';
 import { CommunityNoticeService } from '../../service/CommunityNoticeService';
+import { BetaUpdateService } from '../../service/BetaUpdateService';
 
 @Entry
 @Component
@@ -17,6 +18,10 @@ struct SettingsPage {
   @State private courseReminder: boolean = false;
   @State private courseContinuous: boolean = true;
   @State private courseLead: number = 10;
+  @State private betaEnabled: boolean = false;
+  @State private betaKey: string = '';
+  @State private showBetaInput: boolean = false;
+  @State private betaBusy: boolean = false;
   private changingNotification: boolean = false;
 
   aboutToAppear(): void { this.loadSettings(); }
@@ -31,6 +36,8 @@ struct SettingsPage {
     this.courseContinuous = await storage.getSettingBool('courseReminderContinuous', true);
     const lead = await storage.getSettingNumber('courseReminderLead', 10);
     this.courseLead = COURSE_LEAD_TIMES.includes(lead) ? lead : 10;
+    this.betaEnabled = await BetaUpdateService.isEnabled();
+    this.betaKey = '';
     this.cacheSize = (BannerImageLoader.cacheBytes() / 1048576).toFixed(1) + ' MB';
   }
 
@@ -124,6 +131,28 @@ struct SettingsPage {
     } catch {}
   }
 
+  private async saveBetaKey(): Promise<void> {
+    if (this.betaBusy) return;
+    this.betaBusy = true;
+    try {
+      await BetaUpdateService.saveKey(this.betaKey);
+      this.betaEnabled = true;
+      this.betaKey = '';
+      this.showBetaInput = false;
+      promptAction.showToast({ message: '测试版更新通道已开启', duration: 1800 });
+    } catch (error) {
+      promptAction.showToast({ message: (error as Error).message || '测试版密钥无效', duration: 2000 });
+    } finally { this.betaBusy = false; }
+  }
+
+  private async openBetaDownload(): Promise<void> {
+    try {
+      await BetaUpdateService.openDownload(getContext(this) as common.UIAbilityContext);
+    } catch (error) {
+      promptAction.showToast({ message: (error as Error).message || '无法打开测试版下载地址', duration: 2000 });
+    }
+  }
+
   build() {
     Column() {
       Row() {
@@ -163,6 +192,23 @@ struct SettingsPage {
           this.switchItem('使用校园网代理', this.useCampusProxy, (value: boolean) => { this.useCampusProxy = value; this.saveBool('useCampusProxy', value); })
           Text('开启后，受支持的校内服务可通过校园网代理访问。')
             .fontSize(14).fontColor('#AAAAAA').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 24 }).backgroundColor('#F5F5F5')
+          this.groupTitle('更新')
+          this.switchItem('接收测试版更新', this.betaEnabled, (value: boolean) => {
+            if (value) this.showBetaInput = true;
+            else { this.betaEnabled = false; BetaUpdateService.disable(); }
+          })
+          if (this.betaEnabled) this.navItem('打开测试版下载地址', () => this.openBetaDownload())
+          if (this.showBetaInput) {
+            Column({ space: 8 }) {
+              Text('填写安卓端提供的测试版密钥，鸿蒙会保存解码后的下载地址。').fontSize(13).fontColor('#777777')
+              TextInput({ placeholder: '请输入测试版密钥', text: this.betaKey }).onChange((value: string) => { this.betaKey = value; })
+              Row({ space: 8 }) {
+                Button('取消').layoutWeight(1).onClick(() => { this.showBetaInput = false; })
+                Button(this.betaBusy ? '保存中…' : '保存密钥').layoutWeight(1).backgroundColor('#2778D8')
+                  .enabled(!this.betaBusy).onClick(() => this.saveBetaKey())
+              }.width('100%')
+            }.width('100%').padding(16).backgroundColor('#FFFFFF')
+          }
         }.width('100%')
       }.layoutWeight(1).backgroundColor('#F5F5F5')
     }.width('100%').height('100%').backgroundColor('#FFFFFF')
