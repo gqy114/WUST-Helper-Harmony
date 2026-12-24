@@ -467,7 +467,8 @@ export class CookieManager {
 
   static setCookie(domain: string, cookie: string): void {
     CookieManager.cookies.set(domain, cookie);
-    console.info(TAG, `set cookie for ${domain}: ${cookie.substring(0, 40)}...`);
+    // Cookie 可直接重放，日志只保留长度，绝不输出任何令牌片段。
+    console.info(TAG, `set cookie for ${domain}, length=${cookie.length}`);
   }
 
   static getCookie(domain: string): string {
