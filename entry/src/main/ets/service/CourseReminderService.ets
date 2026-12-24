@@ -1,14 +1,18 @@
 import { reminderAgentManager } from '@kit.BackgroundTasksKit';
 import { notificationManager } from '@kit.NotificationKit';
+import { common, wantAgent } from '@kit.AbilityKit';
 import { AppStorage } from '../store/AppStorage';
 import type { CourseData } from '../model/CourseModel';
 import { getTimeSlotsByCampus, isCourseInWeek, TOTAL_WEEKS } from '../model/CourseModel';
+import { findCourseLiveProgress } from './CourseLiveProgress';
 
 export const COURSE_LEAD_TIMES: number[] = [10, 15, 20, 30];
 const REMINDER_BASE: number = 810000;
 const REMINDER_LIMIT: number = 20;
 const SCHEDULE_KEY: string = 'courseReminderSchedule';
 const DAY_MS: number = 86400000;
+const LIVE_NOTIFICATION_ID: number = 810021;
+const LIVE_REFRESH_MS: number = 60000;
 
 interface CourseReminder {
   title: string;
@@ -62,15 +66,92 @@ export function planCourseReminders(courses: CourseData[], startDate: string, ca
 
 export class CourseReminderService {
   private static chain: Promise<number> = Promise.resolve(0);
+  private static foreground: boolean = false;
+  private static liveTimer?: number;
+  private static liveContext?: common.UIAbilityContext;
+
+  static setForeground(value: boolean, context?: common.UIAbilityContext): void {
+    CourseReminderService.foreground = value;
+    if (context) CourseReminderService.liveContext = context;
+    if (value) {
+      if (CourseReminderService.liveTimer === undefined) {
+        CourseReminderService.liveTimer = setInterval(() => {
+          CourseReminderService.refreshLiveProgress().catch(() => {});
+        }, LIVE_REFRESH_MS);
+      }
+      CourseReminderService.refreshLiveProgress().catch(() => {});
+    } else if (CourseReminderService.liveTimer !== undefined) {
+      clearInterval(CourseReminderService.liveTimer);
+      CourseReminderService.liveTimer = undefined;
+    }
+  }
 
   static refresh(): Promise<number> {
-    const run = CourseReminderService.chain.catch(() => 0).then(() => CourseReminderService.reconcile());
+    const run = CourseReminderService.chain.catch(() => 0).then(async () => {
+      const count = await CourseReminderService.reconcile();
+      if (CourseReminderService.foreground) await CourseReminderService.refreshLiveProgress();
+      else await CourseReminderService.cancelLiveProgress();
+      return count;
+    });
     CourseReminderService.chain = run;
     return run;
   }
 
   static refreshInBackground(): void {
     CourseReminderService.refresh().catch(() => console.warn('CourseReminder', 'system reminder refresh failed'));
+  }
+
+  /** 更新当前课程通知。前台每分钟刷新，退后台保留最后状态，回前台后立即校准。 */
+  static async refreshLiveProgress(): Promise<boolean> {
+    if (!CourseReminderService.foreground || !CourseReminderService.liveContext) return false;
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    try {
+      const enabled = await storage.getSettingBool('courseReminderEnabled', false);
+      const loggedIn = await storage.getIsLogin();
+      if (!enabled || !loggedIn || !await notificationManager.isNotificationEnabled()) {
+        await CourseReminderService.cancelLiveProgress();
+        return false;
+      }
+      const schedule = await storage.getWidgetSchedule('', true);
+      const lead = await storage.getSettingNumber('courseReminderLead', 10);
+      const continuous = await storage.getSettingBool('courseReminderContinuous', true);
+      const campus = await storage.getSettingString('courseCampus', '黄家湖校区');
+      const live = schedule ? findCourseLiveProgress(schedule.courses, schedule.termStart, campus,
+        COURSE_LEAD_TIMES.includes(lead) ? lead : 10, continuous, new Date()) : undefined;
+      if (!CourseReminderService.isCurrent(epoch)) return false;
+      if (!live) {
+        await CourseReminderService.cancelLiveProgress();
+        return false;
+      }
+      const agent = await wantAgent.getWantAgent({
+        wants: [{ bundleName: CourseReminderService.liveContext.abilityInfo.bundleName,
+          abilityName: CourseReminderService.liveContext.abilityInfo.name,
+          parameters: { widgetRoute: 'pages/course/CoursePage' } }],
+        operationType: wantAgent.OperationType.START_ABILITY,
+        requestCode: LIVE_NOTIFICATION_ID,
+        wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      });
+      if (!CourseReminderService.isCurrent(epoch)) return false;
+      await notificationManager.publish({
+        id: LIVE_NOTIFICATION_ID, wantAgent: agent, tapDismissed: false,
+        notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
+        content: { notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+          normal: { title: live.status, text: `${live.detail} · ${live.title}` } }
+      });
+      return true;
+    } catch (error) {
+      console.warn('CourseReminder', `live progress notification failed: ${JSON.stringify(error)}`);
+      return false;
+    }
+  }
+
+  private static async cancelLiveProgress(): Promise<void> {
+    await notificationManager.cancel(LIVE_NOTIFICATION_ID).catch(() => {});
+  }
+
+  private static isCurrent(epoch: number): boolean {
+    return CourseReminderService.foreground && AppStorage.getInstance().isSessionCurrent(epoch);
   }
 
   private static async reconcile(): Promise<number> {
