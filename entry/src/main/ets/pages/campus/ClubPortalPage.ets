@@ -1,8 +1,11 @@
 import { ClubSpacePanel } from '../../components/ClubSpacePanel';
 import { AppStorage } from '../../store/AppStorage';
 import { common, Want } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import abilityAccessCtrl from '@ohos.abilityAccessCtrl';
 import { CampusHomeApi, Club, CLUB_SITE } from '../../net/CampusHomeApi';
-import { ClubApplication, ClubSpaceApi } from '../../net/ClubSpaceApi';
+import { ClubApplication, ClubCreatePayload, ClubSpaceApi } from '../../net/ClubSpaceApi';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
 import { RouterUtil } from '../../utils/RouterUtil';
 
@@ -21,6 +24,13 @@ struct ClubPortalPage {
   @State private portalTab: number = 0;
   @State private mineClubs: Club[] = [];
   @State private applications: ClubApplication[] = [];
+  @State private showCreate: boolean = false;
+  @State private createName: string = '';
+  @State private createLevel: number = 0;
+  @State private createCollege: string = '';
+  @State private createDescription: string = '';
+  @State private createEvidence: string = '';
+  @State private createBusy: boolean = false;
   @State private followBusy: boolean = false;
   @State private followKey: string = '';
   private followEpoch: number = -1;
@@ -122,6 +132,63 @@ struct ClubPortalPage {
     }
   }
 
+  private async createClub(): Promise<void> {
+    const name = this.createName.trim();
+    const description = this.createDescription.trim();
+    const evidence = this.createEvidence.trim();
+    if (!name) { promptAction.showToast({ message: '请输入社团或组织名称', duration: 1600 }); return; }
+    if (!description && !evidence) {
+      promptAction.showToast({ message: '请填写简介或申请说明', duration: 1800 }); return;
+    }
+    this.createBusy = true;
+    const levels: ClubCreatePayload['level'][] = ['school', 'college', 'personal'];
+    try {
+      await ClubSpaceApi.create({
+        name, level: levels[this.createLevel], college_name: this.createCollege.trim(),
+        emoji: '', badge: '', description, evidence, image_url: ''
+      });
+      this.showCreate = false;
+      this.createName = '';
+      this.createCollege = '';
+      this.createDescription = '';
+      this.createEvidence = '';
+      promptAction.showToast({ message: '申请已提交，可在申请记录中查看进度', duration: 2200 });
+      this.portalTab = 2;
+      await this.loadPortalTab();
+    } catch (e) {
+      promptAction.showToast({ message: (e as Error).message || '申请提交失败，请稍后重试', duration: 2200 });
+    } finally { this.createBusy = false; }
+  }
+
+  private async scanInvite(): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const permission = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, ['ohos.permission.CAMERA']);
+      if (!permission.authResults || permission.authResults[0] !== 0) {
+        promptAction.showToast({ message: '需要相机权限才能扫码加入社团', duration: 1800 });
+        return;
+      }
+      const result = await scanBarcode.startScanForResult(context, {
+        scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false, enableAlbum: true
+      });
+      const value = (result.originalValue || '').trim();
+      if (!value) { promptAction.showToast({ message: '没有读取到二维码', duration: 1600 }); return; }
+      this.loading = true;
+      const joined = await ClubSpaceApi.redeemInvite(value);
+      const name = joined.club_name || '该社团';
+      promptAction.showToast({ message: joined.already_member ? `你已是「${name}」成员` : `已加入「${name}」`, duration: 2200 });
+      if (joined.club_id && joined.club_id > 0) {
+        const found = this.clubs.find((item: Club) => item.id === joined.club_id);
+        await this.load(found || { id: joined.club_id, name });
+      } else {
+        this.portalTab = 1;
+        await this.loadPortalTab();
+      }
+    } catch (e) {
+      promptAction.showToast({ message: (e as Error).message || '扫码已取消或邀请二维码无效', duration: 2200 });
+    } finally { this.loading = false; }
+  }
+
   private back(): void {
     if (this.detail) this.load();
     else RouterUtil.back();
@@ -181,6 +248,24 @@ struct ClubPortalPage {
               if (this.showFollowed) { this.keyword = ''; this.type = 0; this.level = 0; this.load(); }
             })
         }
+        }
+        Row({ space: 8 }) {
+          Button('申请新社团').layoutWeight(1).backgroundColor('#704696').onClick(() => { this.showCreate = !this.showCreate; })
+          Button('扫码加入').layoutWeight(1).backgroundColor('#704696').onClick(() => this.scanInvite())
+        }.padding({ left: 16, right: 16, top: 8 })
+        if (this.showCreate) {
+          Column({ space: 8 }) {
+            Text('申请新的社团').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#704696')
+            TextInput({ placeholder: '社团或组织名称', text: this.createName }).onChange((value: string) => { this.createName = value; })
+            Select([{ value: '校级' }, { value: '院级' }, { value: '个人' }]).selected(this.createLevel)
+              .onSelect((index: number) => { this.createLevel = index; })
+            if (this.createLevel === 1) TextInput({ placeholder: '所属学院（院级必填）', text: this.createCollege })
+              .onChange((value: string) => { this.createCollege = value; })
+            TextInput({ placeholder: '简介', text: this.createDescription }).onChange((value: string) => { this.createDescription = value; })
+            TextInput({ placeholder: '申请说明或证明', text: this.createEvidence }).onChange((value: string) => { this.createEvidence = value; })
+            Button(this.createBusy ? '提交中…' : '提交申请').width('100%').backgroundColor('#704696')
+              .enabled(!this.createBusy).onClick(() => this.createClub())
+          }.width('100%').padding(14).backgroundColor(Color.White).borderRadius(14).margin({ left: 16, right: 16, top: 8 })
         }
       }
       Scroll() {

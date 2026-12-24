@@ -31,6 +31,17 @@ export interface ClubApplication {
   created_at?: string;
   reason?: string;
 }
+export interface ClubCreatePayload {
+  name: string;
+  level: 'college' | 'school' | 'personal';
+  college_name: string;
+  emoji: string;
+  badge: string;
+  description: string;
+  evidence: string;
+  image_url: string;
+}
+export interface ClubInviteResult { club_id?: number; club_name?: string; already_member?: boolean; }
 interface ClubEnvelope<T> { code: number; data?: T; message?: string; }
 
 export class ClubSpaceApi {
@@ -38,6 +49,12 @@ export class ClubSpaceApi {
   static mine(): Promise<Club[]> { return ClubSpaceApi.portalRequest<Club[]>('/mine'); }
   static applications(kind: string = 'claims'): Promise<ClubApplication[]> {
     return ClubSpaceApi.portalRequest<ClubApplication[]>(`/applications/${kind}`);
+  }
+  static create(payload: ClubCreatePayload): Promise<ClubApplication> {
+    return ClubSpaceApi.portalRequest<ClubApplication>('/creations', JSON.stringify(payload));
+  }
+  static redeemInvite(token: string): Promise<ClubInviteResult> {
+    return ClubSpaceApi.portalRequest<ClubInviteResult>('/invites/redeem', JSON.stringify({ token }));
   }
   static followDelta(id: number, delta: 1 | -1): Promise<{ followers?: number }> {
     return ClubSpaceApi.request<{ followers?: number }>(id, '/follow-delta', JSON.stringify({ delta }));
