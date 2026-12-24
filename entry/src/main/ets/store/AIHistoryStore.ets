@@ -11,9 +11,16 @@ export class AIHistoryStore {
     return AIHistoryStore.instance;
   }
 
+  async ownerId(): Promise<string> {
+    return (await AppStorage.getInstance().getStudentId()).trim();
+  }
+
+  private keyFor(owner: string): string {
+    return `aiHistory_${owner || 'guest'}`;
+  }
+
   private async key(): Promise<string> {
-    const sid = (await AppStorage.getInstance().getStudentId()).trim();
-    return `aiHistory_${sid || 'guest'}`;
+    return this.keyFor(await this.ownerId());
   }
 
   async list(): Promise<AIHistorySession[]> {
@@ -27,12 +34,29 @@ export class AIHistoryStore {
   }
 
   async upsert(session: AIHistorySession): Promise<void> {
+    await this.upsertForOwner(await this.ownerId(), session);
+  }
+
+  /** 只有请求开始时的账号仍是当前账号，才允许写入迟到的 AI 结果。 */
+  async upsertForOwner(owner: string, session: AIHistorySession): Promise<boolean> {
+    if ((await this.ownerId()) !== owner) return false;
     const normalized = sanitizeHistorySession(session);
-    if (!normalized) return;
-    const existing = await this.list();
+    if (!normalized) return false;
+    const existing = await this.listForOwner(owner);
     const next = existing.filter((item: AIHistorySession) => item.id !== normalized.id);
     next.push(normalized);
-    await AppStorage.getInstance().setSettingString(await this.key(), JSON.stringify(limitHistorySessions(next)));
+    await AppStorage.getInstance().setSettingString(this.keyFor(owner), JSON.stringify(limitHistorySessions(next)));
+    return true;
+  }
+
+  private async listForOwner(owner: string): Promise<AIHistorySession[]> {
+    const raw = await AppStorage.getInstance().getSettingString(this.keyFor(owner), '[]');
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? limitHistorySessions(parsed as AIHistorySession[]) : [];
+    } catch {
+      return [];
+    }
   }
 
   async removeAll(): Promise<void> {

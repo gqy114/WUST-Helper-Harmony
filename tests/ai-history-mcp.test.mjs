@@ -37,6 +37,20 @@ test('AI 历史拒绝空会话并保留失败消息以支持重试', async () =>
   assert.equal(session.messages[1].failed, true);
 });
 
+test('AI 历史有总存储上限，并校验迟到结果仍属于原账号', async () => {
+  const model = await loadModel();
+  const sessions = Array.from({ length: 40 }, (_, i) => ({
+    id: String(i), title: '', createdAt: i, updatedAt: i,
+    messages: [{ role: 'user', text: 'x'.repeat(4000) }, { role: 'ai', text: 'y'.repeat(4000) }]
+  }));
+  const limited = model.limitHistorySessions(sessions);
+  assert.ok(JSON.stringify(limited).length <= 512 * 1024);
+  const store = await source('ets/store/AIHistoryStore.ets');
+  assert.match(store, /upsertForOwner/);
+  assert.match(store, /ownerId\(\)/);
+  assert.match(store, /if \(\(await this\.ownerId\(\)\) !== owner\) return false/);
+});
+
 test('AI 页面持久化历史并把历史轮次发送给后端', async () => {
   const page = await source('ets/pages/ai/AIAssistantPage.ets');
   const api = await source('ets/net/AIApi.ets');
@@ -44,6 +58,7 @@ test('AI 页面持久化历史并把历史轮次发送给后端', async () => {
   assert.match(page, /historyVisible/);
   assert.match(page, /persistHistory/);
   assert.match(page, /apiHistory/);
+  assert.match(page, /currentHistoryOwner/);
   assert.match(api, /chat\(question: string, history: AIChatTurn\[\] = \[\]\)/);
   assert.match(api, /JSON\.stringify\(\{ question, history \}\)/);
 });

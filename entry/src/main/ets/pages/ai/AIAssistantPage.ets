@@ -38,6 +38,7 @@ struct AIAssistantPage {
   @State private historySessions: AIHistorySession[] = [];
   private currentHistoryId: string = '';
   private currentHistoryCreatedAt: number = 0;
+  private currentHistoryOwner: string = '';
   private historyStore: AIHistoryStore = AIHistoryStore.getInstance();
   private nextMessageId: number = 0;
   private requestGeneration: number = 0;
@@ -60,6 +61,9 @@ struct AIAssistantPage {
   }
 
   private async loadHistory(): Promise<void> {
+    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+      this.currentHistoryOwner = await this.historyStore.ownerId();
+    }
     this.historySessions = await this.historyStore.list();
   }
 
@@ -68,6 +72,7 @@ struct AIAssistantPage {
     this.question = '';
     this.currentHistoryId = '';
     this.currentHistoryCreatedAt = 0;
+    this.currentHistoryOwner = '';
     this.historyVisible = false;
   }
 
@@ -109,13 +114,18 @@ struct AIAssistantPage {
     const historyMessages: AIHistoryMessage[] = this.messages.map((item: AiChatMessage) => ({
       role: item.role === 'user' ? 'user' : 'ai', text: item.text, failed: item.failed === true
     }));
-    await this.historyStore.upsert({
+    const session: AIHistorySession = {
       id: this.currentHistoryId,
       title: historyTitle(historyMessages),
       createdAt: this.currentHistoryCreatedAt || Date.now(),
       updatedAt: Date.now(),
       messages: historyMessages
-    });
+    };
+    if (this.currentHistoryOwner && typeof this.historyStore.upsertForOwner === 'function') {
+      if (!await this.historyStore.upsertForOwner(this.currentHistoryOwner, session)) return;
+    } else {
+      await this.historyStore.upsert(session);
+    }
     this.historySessions = await this.historyStore.list();
   }
 
@@ -332,6 +342,9 @@ struct AIAssistantPage {
     if (!question || this.loading) return;
     // 保持请求方法可独立测试，也兼容旧页面实例没有历史字段的情况。
     const history = typeof this.apiHistory === 'function' ? this.apiHistory() : [];
+    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+      this.currentHistoryOwner = await this.historyStore.ownerId();
+    }
     if (!this.currentHistoryId) {
       this.currentHistoryId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
       this.currentHistoryCreatedAt = Date.now();
