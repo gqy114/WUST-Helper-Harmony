@@ -1303,6 +1303,38 @@ export class AppStorage {
   }
 
   /**
+   * 教务刷新写入：只有缓存标记仍等于刷新开始读取时的标记才覆盖。
+   *
+   * 刷新会在写入队列外先读 currentCourses + 自定义课程再整体写回；若期间用户保存/删除课程，
+   * 那里会写入新的标记，此处检测到变化就放弃旧快照，避免把刚保存的课程覆盖掉。
+   */
+  async setCurrentCoursesIfMarker(value: CourseData[], expectedMarker: string,
+    expectedArchive: string = 'mine'): Promise<boolean> {
+    const epochAtStart = this.courseDataEpoch;
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return false;
+      if (this.courseCacheMarker !== expectedMarker) return false;
+      const archiveId = await this.getCurrentArchiveId();
+      if (archiveId !== expectedArchive) return false;
+      const savedExperiments = await this.readPhysicalExperimentCoursesUnlocked(archiveId);
+      const incomingExperiments: CourseData[] = [];
+      for (let i = 0; i < value.length; i++) {
+        if (this.isPhysicalExperimentCourse(value[i])) incomingExperiments.push(value[i]);
+      }
+      const experiments = this.mergePhysicalExperiments(savedExperiments, incomingExperiments);
+      if (!this.isCourseDataCurrent(epochAtStart)) return false;
+      await this.writePhysicalExperimentCoursesUnlocked(experiments, archiveId, epochAtStart);
+      if (!this.isCourseDataCurrent(epochAtStart)) return false;
+      if (await this.getCurrentArchiveId() !== expectedArchive) return false;
+      if (this.courseCacheMarker !== expectedMarker) return false;
+      const merged = this.mergePhysicalExperiments(value, experiments);
+      this.courseCacheMarker = `refresh_${Date.now()}`;
+      await this.putStr('currentCourses', JSON.stringify(merged));
+      return this.isCourseDataCurrent(epochAtStart);
+    });
+  }
+
+  /**
    * 切换课表档案：实验课缓存必须一起替换成该档案自己的内容。
    * 否则切到别人的档案再切回来时，别人的实验课会留在全局缓存里、混进自己的课表。
    */

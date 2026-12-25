@@ -7,6 +7,8 @@ interface UploadData { url?: string; }
 interface UploadResponse { code?: number; message?: string; data?: UploadData; }
 
 export class CommunityImageService {
+  /** 单张图片上传超时：超过后主动删除任务并报错，避免页面永久等待。 */
+  private static readonly UPLOAD_TIMEOUT_MS: number = 60_000;
   static async select(current: string[], limit: number = 9): Promise<string[]> {
     const remaining = limit - current.length;
     if (remaining <= 0) return current;
@@ -55,9 +57,29 @@ export class CommunityImageService {
       files: [{ filename: info[0], name: 'file', uri, type: info[1] }],
       data: []
     });
+    // 上传没有内置超时：弱网/切后台时 complete/fail 可能一直不回调，
+    // 会把发布按钮永久卡在「发布中…」并残留 UploadTask 句柄。
     const states = await new Promise<Array<request.TaskState>>((resolve, reject) => {
-      task.on('complete', (items: Array<request.TaskState>) => resolve(items));
-      task.on('fail', (items: Array<request.TaskState>) => reject(new Error(JSON.stringify(items))));
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        task.delete().catch(() => {});
+        reject(new Error('图片上传超时，请检查网络后重试'));
+      }, CommunityImageService.UPLOAD_TIMEOUT_MS);
+      task.on('complete', (items: Array<request.TaskState>) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(items);
+      });
+      task.on('fail', (items: Array<request.TaskState>) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        task.delete().catch(() => {});
+        reject(new Error(JSON.stringify(items)));
+      });
     });
     if (states.length === 0 || states[0].responseCode !== 0) throw new Error('image upload failed');
     const response = JSON.parse(states[0].message) as UploadResponse;

@@ -69,9 +69,15 @@ export struct PhysicalExperimentPage {
     await this.loadCourses(true);
   }
 
+  /** 实验课缓存按账号隔离：切号后不能看到上一账号的实验课列表。 */
+  private async experimentCacheKey(storage: PreferenceStorage): Promise<string> {
+    const sid = (await storage.getStudentId()).trim();
+    return `physicalExperimentCourseCache_${sid || 'guest'}`;
+  }
+
   private async restoreCachedCourses(storage: PreferenceStorage): Promise<void> {
     try {
-      const raw = await storage.getSettingString('physicalExperimentCourseCache', '');
+      const raw = await storage.getSettingString(await this.experimentCacheKey(storage), '');
       if (raw) {
         const cached = JSON.parse(raw) as PhysicalExperimentCourse[];
         if (Array.isArray(cached) && cached.length > 0) this.courses = cached;
@@ -86,7 +92,7 @@ export struct PhysicalExperimentPage {
       const storage = PreferenceStorage.getInstance();
       this.courses = await PhysicalExperimentApi.getCourses(await storage.getSemester(), this.physicalPassword);
       await storage.setPhysicalExperimentPassword(this.physicalPassword);
-      await storage.setSettingString('physicalExperimentCourseCache', JSON.stringify(this.courses));
+      await storage.setSettingString(await this.experimentCacheKey(storage), JSON.stringify(this.courses));
     } catch (e) {
       const message = e instanceof Error ? e.message : '物理实验课表获取失败';
       if (this.courses.length > 0) {

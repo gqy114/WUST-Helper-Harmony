@@ -1,6 +1,9 @@
 import router from '@ohos.router';
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { AppStorage as PreferenceStorage } from '../../store/AppStorage';
+import { CourseReminderService } from '../../service/CourseReminderService';
+import { ScheduleWidgetRefresh } from '../../widget/ScheduleWidgetRefresh';
 import { CourseData, TOTAL_WEEKS, getCourseColor } from '../../model/CourseModel';
 import {
   CourseEditDraft,
@@ -113,6 +116,17 @@ struct CourseEditPage {
     };
   }
 
+  /** 手动增删改课程后同步上课提醒与桌面课表卡片（此前只在教务刷新时刷新）。 */
+  private refreshCourseSideEffects(): void {
+    CourseReminderService.refreshInBackground();
+    try {
+      ScheduleWidgetRefresh.run(getContext(this) as common.UIAbilityContext,
+        PreferenceStorage.getInstance().getSessionEpoch());
+    } catch (error) {
+      console.warn('CourseEditPage', `widget refresh failed: ${JSON.stringify(error)}`);
+    }
+  }
+
   private async save(): Promise<void> {
     if (this.saving) return;
     const storage = PreferenceStorage.getInstance();
@@ -146,6 +160,7 @@ struct CourseEditPage {
         promptAction.showToast({ message: '保存失败，请稍后重试', duration: 1500 });
         return;
       }
+      this.refreshCourseSideEffects();
       promptAction.showToast({ message: this.isEdit ? '课程已修改' : '课程已添加', duration: 1200 });
       AppStorage.setOrCreate('courseDataVersion', (AppStorage.get<number>('courseDataVersion') ?? 0) + 1);
       router.back();
@@ -182,6 +197,7 @@ struct CourseEditPage {
         promptAction.showToast({ message: '删除失败，请稍后重试', duration: 1500 });
         return;
       }
+      this.refreshCourseSideEffects();
       promptAction.showToast({ message: '课程已删除', duration: 1200 });
       AppStorage.setOrCreate('courseDataVersion', (AppStorage.get<number>('courseDataVersion') ?? 0) + 1);
       router.back();

@@ -39,8 +39,11 @@ struct TeachingEvaluationPage {
     if (this.busy) return;
     this.busy = true;
     this.message = '';
-    try { this.batches = await CampusHomeApi.evaluation<EvaluationBatch[]>('batches'); }
-    catch (e) { this.message = (e as Error).message || '评价批次加载失败'; }
+    try {
+      const batches = await CampusHomeApi.evaluation<EvaluationBatch[]>('batches');
+      if (!Array.isArray(batches)) throw new Error('评价数据格式异常，请刷新重试');
+      this.batches = batches;
+    } catch (e) { this.message = (e as Error).message || '评价批次加载失败'; }
     finally { this.busy = false; }
   }
 
@@ -53,7 +56,9 @@ struct TeachingEvaluationPage {
     this.form = undefined;
     this.courses = [];
     try {
-      this.courses = await CampusHomeApi.evaluation<EvaluationCourse[]>('courses', { batchQuery: batch.query });
+      const courses = await CampusHomeApi.evaluation<EvaluationCourse[]>('courses', { batchQuery: batch.query });
+      if (!Array.isArray(courses)) throw new Error('评价课程数据异常，请刷新重试');
+      this.courses = courses;
       this.submitUncertain = false;
       this.selectedCourses = [];
       this.batchComment = '';
@@ -70,9 +75,12 @@ struct TeachingEvaluationPage {
     this.form = undefined;
     try {
       const form = await CampusHomeApi.evaluation<EvaluationForm>('form', { batchQuery: batch.query, courseQuery: course.query });
+      if (!form || !Array.isArray(form.questions)) throw new Error('评价表数据异常，请刷新重试');
       const selections: Record<string, string> = {};
       form.questions.forEach((question: EvaluationQuestion) => {
-        const selected = question.options.find((option: EvaluationOption) => option.selected === true);
+        if (!question) return;
+        const options: EvaluationOption[] = Array.isArray(question.options) ? question.options : [];
+        const selected = options.find((option: EvaluationOption) => option.selected === true);
         if (selected) selections[question.id] = selected.id;
       });
       this.answers = selections;
@@ -120,6 +128,9 @@ struct TeachingEvaluationPage {
       const plan = await CampusHomeApi.evaluation<EvaluationPlan>('plan', {
         batchQuery: batch.query, courseQuery: course.query
       });
+      if (!plan || !plan.answers || typeof plan.answers !== 'object') {
+        throw new Error('推荐选项数据异常，请刷新重试');
+      }
       this.answers = plan.answers;
       this.message = '已填写推荐选项，请检查后再提交。';
     } catch (e) { this.message = (e as Error).message || '暂时无法填写推荐选项'; }

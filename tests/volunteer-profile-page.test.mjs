@@ -99,7 +99,7 @@ test('保存前按模型校验并只提交 plan.changes；成功提示并返回'
   }
 
   const success = await runSave({ change: { phone: '13900000000' } });
-  assert.deepEqual(success.calls, [{ phone: '13900000000', dormitoryHouseNum: 305 }]);
+  assert.deepEqual(success.calls, [{ phone: '13900000000' }]);
   assert.deepEqual(success.toasts, ['保存成功']);
   assert.equal(success.backs, 1);
   assert.equal(success.p.saving, false);
