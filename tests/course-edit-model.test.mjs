@@ -28,8 +28,12 @@ await module.link((name) => {
 await module.evaluate();
 const {
   buildCourseFromDraft,
+  courseIdentityKey,
+  courseOriginKey,
   courseWeeksLabel,
   draftFromCourse,
+  isSameCourseRecord,
+  mergeCustomCourses,
   normalizeCourseWeeks,
   sameCourseContent,
 } = module.namespace;
@@ -99,6 +103,8 @@ test('添加课程生成自定义课程对象并压缩周次', () => {
     courseName: '大学英语', teacher: '李老师', location: '外语楼', classNo: 'B002',
     dayOfWeek: 3, startPeriod: 5, endPeriod: 6, weekRanges: '1-3,5-8',
     color: '#66CC99', isCustom: true,
+    // 新增课程以自己的身份作为来源键，后续编辑沿用同一个键。
+    originKey: '大学英语|李老师|外语楼|B002|3|5|6|1-3,5-8',
   });
 });
 
@@ -120,4 +126,62 @@ test('sameCourseContent 用于定位原记录：忽略颜色，区分教学班�
   assert.equal(sameCourseContent(left, { ...baseCourse(), isCustom: true }), false);
   assert.equal(sameCourseContent(left, { ...baseCourse(), startPeriod: 3 }), false);
   assert.equal(sameCourseContent(left, { ...baseCourse(), weekRanges: '1-16' }), false);
+});
+
+test('编辑教务课程会记录来源键，再次编辑沿用同一个来源', () => {
+  const school = baseCourse();
+  const first = buildCourseFromDraft({ ...draftFromCourse(school), teacher: '王老师' }, school, '#111111');
+  assert.equal(first.error, '');
+  assert.equal(first.course.originKey, courseIdentityKey(school), '编辑教务课程应记录原课身份');
+  const second = buildCourseFromDraft({ ...draftFromCourse(first.course), teacher: '李老师' }, first.course, '#111111');
+  assert.equal(second.error, '');
+  assert.equal(second.course.originKey, first.course.originKey, '再次编辑必须沿用同一来源键，不能累积副本');
+  // 新添加的课程以自己的身份作为来源
+  const created = buildCourseFromDraft({ ...draftFromCourse(school), teacher: '赵老师' }, null, '#111111');
+  assert.equal(created.course.originKey, courseIdentityKey(created.course));
+});
+
+test('课程身份键按周次集合归一化：1-16 与展开写法视为同一门课', () => {
+  const school = { ...baseCourse(), weekRanges: '1-16' };
+  const sameSingleDouble = { ...baseCourse(), weekRanges: '1,3,5,7,9,11,13,15' };
+  assert.notEqual(courseIdentityKey(school), courseIdentityKey(sameSingleDouble));
+  assert.equal(courseIdentityKey({ ...baseCourse(), weekRanges: '1-4,6-8' }),
+    courseIdentityKey({ ...baseCourse(), weekRanges: '1,2,3,4,6,7,8' }));
+  assert.equal(courseIdentityKey({ ...baseCourse(), weekRanges: '1-16单' }),
+    courseIdentityKey({ ...baseCourse(), weekRanges: '1,3,5,7,9,11,13,15' }));
+  assert.equal(courseIdentityKey({ ...baseCourse(), weekRanges: '第1-4周,第6-8周' }),
+    courseIdentityKey({ ...baseCourse(), weekRanges: '1-2,3-4,6-8' }));
+});
+
+test('合并自定义课程：编辑过的教务课被替换，不会出现原课+副本', () => {
+  const school = baseCourse();
+  const edited = { ...school, teacher: '王老师', isCustom: true, originKey: courseIdentityKey(school) };
+  const merged = mergeCustomCourses([school, { ...school, courseName: '大学物理', teacher: '陈老师' }], [edited]);
+  assert.equal(merged.length, 2, '被编辑的教务课只保留自定义版本');
+  assert.equal(merged.some((item) => item.teacher === '张老师'), false, '原教务课必须被替换掉');
+  assert.equal(merged.filter((item) => item.courseName === '高等数学').length, 1);
+  assert.equal(merged.some((item) => item.courseName === '大学物理'), true);
+});
+
+test('合并自定义课程：同源重复只保留一条，完全相同的重复记录不重复展示', () => {
+  const school = baseCourse();
+  const edited = { ...school, teacher: '王老师', isCustom: true, originKey: courseIdentityKey(school) };
+  const again = { ...school, teacher: '李老师', isCustom: true, originKey: courseIdentityKey(school) };
+  const merged = mergeCustomCourses([school], [edited, again]);
+  assert.equal(merged.length, 1, '同一来源的多条自定义记录只保留第一条');
+  assert.equal(merged[0].teacher, '王老师');
+
+  const custom = { ...baseCourse(), courseName: '线代', isCustom: true };
+  const mergedSame = mergeCustomCourses([custom], [custom]);
+  assert.equal(mergedSame.length, 1, '自定义课程与教务记录相同时不要出现两份');
+});
+
+test('isSameCourseRecord 同时按来源与身份匹配', () => {
+  const school = baseCourse();
+  const edited = { ...school, teacher: '王老师', isCustom: true, originKey: courseIdentityKey(school) };
+  assert.equal(isSameCourseRecord(edited, school), true, '编辑副本应能匹配到原课');
+  assert.equal(isSameCourseRecord(school, edited), true);
+  assert.equal(isSameCourseRecord(school, { ...school, startPeriod: 3 }), false);
+  assert.equal(courseOriginKey(edited), courseIdentityKey(school));
+  assert.equal(courseOriginKey(school), courseIdentityKey(school));
 });

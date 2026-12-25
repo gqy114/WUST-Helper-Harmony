@@ -141,10 +141,21 @@ interface CampusUnreadCountResponse { code?: number; timestamp?: number; data?: 
 
 export interface CampusWallNotificationPage { items: CampusWallNotification[]; latestId: number; unreadCount: number; }
 export function decodeHtmlEntities(value: string): string {
+  // 码点必须落在 (0, 0x10FFFF] 内，否则 String.fromCodePoint 会抛 RangeError；
+  // 非法实体（如 &#1114112;）保留原文，不能让一条帖子把整页渲染打挂。
+  const fromDecimal = (match: string, code: string): string => {
+    const parsed = Number(code);
+    if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 0x10FFFF) return match;
+    return String.fromCodePoint(parsed);
+  };
+  const fromHex = (match: string, code: string): string => {
+    const parsed = parseInt(code, 16);
+    if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 0x10FFFF) return match;
+    return String.fromCodePoint(parsed);
+  };
   let result = value.replace(/<br\s*\/?>/gi, '\n');
   for (let index = 0; index < 3; index++) {
-    const decoded = result.replace(/&#(\d+);/g, (_match: string, code: string) => String.fromCodePoint(Number(code)))
-      .replace(/&#x([0-9a-fA-F]+);/g, (_match: string, code: string) => String.fromCodePoint(parseInt(code, 16)))
+    const decoded = result.replace(/&#(\d+);/g, fromDecimal).replace(/&#x([0-9a-fA-F]+);/g, fromHex)
       .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
     if (decoded === result) break;
     result = decoded;
@@ -164,6 +175,7 @@ interface DeleteResponse { code?: number; message?: string; }
 interface AcceptReplyResponse { code?: number; message?: string; data?: Record<string, number | string>; }
 interface NotificationResponse { code?: number; message?: string; data?: CampusWallNotificationPage; }
 interface WallHeaders extends Record<string, string> { Authorization: string; Platform: string; Accept: string; }
+interface WriteEnvelope { code?: number; message?: string; msg?: string; }
 const BADGE_CAPABILITY_RETRY_MS = 6 * 60 * 60 * 1000;
 
 export class CampusWallApi {
@@ -208,6 +220,25 @@ export class CampusWallApi {
   private static async headers(): Promise<WallHeaders> {
     const token = await AppStorage.getInstance().getAppAuthAccessToken();
     return { Authorization: `Bearer ${token}`, Platform: 'android', Accept: 'application/json' };
+  }
+
+  /**
+   * 写接口统一校验：先判 HTTP 状态，再判业务码。
+   *
+   * 网关返回 502/504 时 body 是 HTML，HttpRequest 会原样返回字符串，此时没有 code；
+   * 只判 code 会把失败当成功（发布提示成功但内容没创建，已上传图片变孤儿）。
+   */
+  private static ensureWrite(status: number, body: Object, fallback: string): void {
+    const envelope: WriteEnvelope | undefined = body && typeof body === 'object' ? body as WriteEnvelope : undefined;
+    const message = envelope ? (envelope.message || envelope.msg || '').trim() : '';
+    if (status < 200 || status >= 300) {
+      throw new Error(message || `${fallback}（HTTP ${status}）`);
+    }
+    if (!envelope) throw new Error(fallback);
+    const code = envelope.code;
+    if (code !== undefined && code !== 0 && code !== 200 && code !== 10000 && code !== 11000) {
+      throw new Error(message || fallback);
+    }
   }
   /**
    * 后端只接受 lost_found / wall / team / help / book_trade。
@@ -379,9 +410,10 @@ export class CampusWallApi {
 
   static async markNotificationsRead(throughId: number): Promise<void> {
     if (throughId <= 0) return;
-    await HttpRequest.postJson<Record<string, Object>>(
+    const response = await HttpRequest.postJson<Record<string, Object>>(
       'https://lyzyy.love:8081/api/v1/campus-wall/notifications/read?includeCat=1',
       { throughId: String(throughId) }, await CampusWallApi.headers());
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '标记通知已读失败');
   }
 
   static async flowerRanking(): Promise<CampusRedFlowerRanking> {
@@ -404,6 +436,7 @@ export class CampusWallApi {
     const response = await HttpRequest.postJson<ReactionResponse>(
       `https://lyzyy.love:8081/api/v1/campus-wall/posts/${id}/reactions`,
       { type }, await CampusWallApi.headers());
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '操作失败，请稍后重试');
     return response.data.data?.added ?? false;
   }
 
@@ -431,38 +464,33 @@ export class CampusWallApi {
     const response = await HttpRequest.postJson<ReportResponse>(
       'https://lyzyy.love:8081/api/v1/campus-wall/reports',
       { targetType, targetId: String(targetId), reason }, await CampusWallApi.headers());
-    const code = response.data.code;
-    if (code !== undefined && code !== 0 && code !== 200) throw new Error(response.data.message || 'report failed');
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '举报失败，请稍后重试');
   }
 
   static async deletePost(id: number): Promise<void> {
     const response = await HttpRequest.postJson<DeleteResponse>(
       `https://lyzyy.love:8081/api/v1/campus-wall/posts/${id}/delete`, {}, await CampusWallApi.headers());
-    const code = response.data.code;
-    if (code !== undefined && code !== 0 && code !== 200) throw new Error(response.data.message || 'delete post failed');
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '删除帖子失败，请稍后重试');
   }
 
   static async deleteReply(postId: number, replyId: number): Promise<void> {
     const response = await HttpRequest.postJson<DeleteResponse>(
       `https://lyzyy.love:8081/api/v1/campus-wall/posts/${postId}/replies/${replyId}/delete`, {},
       await CampusWallApi.headers());
-    const code = response.data.code;
-    if (code !== undefined && code !== 0 && code !== 200) throw new Error(response.data.message || 'delete reply failed');
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '删除留言失败，请稍后重试');
   }
 
   static async acceptReply(postId: number, replyId: number): Promise<void> {
     const response = await HttpRequest.postJson<AcceptReplyResponse>(
       `https://lyzyy.love:8081/api/v1/campus-wall/posts/${postId}/accepted-reply`,
       { replyId: String(replyId) }, await CampusWallApi.headers());
-    const code = response.data.code;
-    if (code !== undefined && code !== 0 && code !== 200) throw new Error(response.data.message || 'accept reply failed');
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '采纳留言失败，请稍后重试');
   }
 
   static async publish(title: string, content: string, tag: string = 'wall', extra: string = '{}', images: string[] = []): Promise<void> {
     const response = await HttpRequest.postJson<PublishResponse>(
       'https://lyzyy.love:8081/api/v1/campus-wall/posts',
       { title, content, tag, extra, images: JSON.stringify(images) }, await CampusWallApi.headers());
-    const code = response.data.code;
-    if (code !== undefined && code !== 0 && code !== 200) throw new Error(response.data.message || 'publish failed');
+    CampusWallApi.ensureWrite(response.response.responseCode, response.data, '发布失败，请稍后重试');
   }
 }
