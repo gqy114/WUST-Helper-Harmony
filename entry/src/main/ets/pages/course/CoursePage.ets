@@ -21,7 +21,7 @@ import { CampusPicker } from '../../components/CampusPicker';
 import { SemesterPicker } from '../../components/SemesterPicker';
 import { WeekAdjustPicker } from '../../components/WeekAdjustPicker';
 import { CourseData, isCourseInWeek, getTimeSlotsByCampus, ScheduleSettings, DEFAULT_SETTINGS } from '../../model/CourseModel';
-import { sameCourseContent } from '../../model/CourseEditModel';
+import { mergeCustomCourses } from '../../model/CourseEditModel';
 import { router, promptAction } from '@kit.ArkUI';
 
 const TAG = 'CoursePage';
@@ -502,20 +502,14 @@ export struct CoursePage {
 
       if (await s.getCurrentArchiveId() !== 'mine' || dataEpoch !== s.getCourseDataEpoch()) return false;
       if (responseCode === 10000 || responseCode === 200 || responseCode === 0) {
-        const list: CourseData[] = resp ? resp : [];
+        let list: CourseData[] = resp ? resp : [];
         const savedCourses = await s.getCurrentCourses();
         for (let i = 0; i < savedCourses.length; i++) {
           if (savedCourses[i].isPhysicalExperiment) list.push(savedCourses[i]);
         }
-        // 手动添加/编辑的课程保存在按学期隔离的列表里，每次刷新教务处课表都合并回来。
-        const customCourses = await s.getCustomCourses();
-        for (let i = 0; i < customCourses.length; i++) {
-          let exists = false;
-          for (let j = 0; j < list.length; j++) {
-            if (sameCourseContent(list[j], customCourses[i], false)) { exists = true; break; }
-          }
-          if (!exists) list.push(customCourses[i]);
-        }
+        // 手动添加/编辑的课程保存在按学期隔离的列表里，每次刷新教务处课表都合并回来；
+        // 编辑过的教务课会用自定义版本替换原课，避免原课与副本同时出现。
+        list = mergeCustomCourses(list, await s.getCustomCourses());
         if (dataEpoch !== s.getCourseDataEpoch()) return false;
         await s.setCurrentCourses(list, undefined, 'mine');
         if (dataEpoch !== s.getCourseDataEpoch()) return false;

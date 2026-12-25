@@ -54,6 +54,7 @@ export class CourseStore {
         physicalDate: raw.physicalDate,
         classNo: raw.classNo,
         isCustom: raw.isCustom,
+        originKey: raw.originKey,
       };
       result.push(colored);
     }

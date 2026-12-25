@@ -145,6 +145,8 @@ struct GradePage {
 
   private isUseMockData: boolean = false;
   private store: GradeStore = GradeStore.getInstance();
+  /** 本次加载对应的学号，用于给 GradeStore 打归属标记。 */
+  private accountId: string = '';
 
   aboutToAppear(): void {
     this.verifyAndLoad();
@@ -152,10 +154,15 @@ struct GradePage {
 
   private async verifyAndLoad(): Promise<void> {
     console.info(TAG, `isUseMockData=${this.isUseMockData}`);
+    // GradeStore 是进程级单例：切号后若新账号没有缓存/拉取失败，会继续展示上一账号的成绩。
+    const ownerStorage = AppStorage.getInstance();
+    this.accountId = (await ownerStorage.getStudentId()).trim();
+    if (this.store.ownerStudentId !== this.accountId) this.store.clear();
 
     if (this.isUseMockData) {
       this.store.allGradeList = mockGradeList;
       this.store.gradeList = mockGradeList;
+      this.store.ownerStudentId = this.accountId;
       this.store.extractTerms(mockGradeList);
       this.termOptions = this.store.termOptions;
       this.selectedTerm = '全部成绩';
@@ -202,6 +209,7 @@ struct GradePage {
         const list: GradeBean[] = this.sortGradesByTerm(resp.data ?? []);
         this.store.allGradeList = list;
         this.store.gradeList = list;
+        this.store.ownerStudentId = this.accountId;
         this.store.extractTerms(list);
         this.termOptions = this.store.termOptions;
         this.selectedTerm = '全部成绩';
@@ -241,6 +249,7 @@ struct GradePage {
       const list = this.sortGradesByTerm(cached);
       this.store.allGradeList = list;
       this.store.gradeList = list;
+      this.store.ownerStudentId = this.accountId;
       this.store.extractTerms(list);
       this.termOptions = this.store.termOptions;
       this.selectedTerm = '全部成绩';

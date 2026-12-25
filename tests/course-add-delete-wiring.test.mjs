@@ -39,8 +39,7 @@ test('课程详情浮层增加编辑/删除按钮，删除前确认且共享课�
 
 test('refresh 时合并按学期的自定义课程；删除最后一门后同步清空内存旧课表', async () => {
   const page = await source('pages/course/CoursePage.ets');
-  assert.match(page, /const customCourses = await s\.getCustomCourses\(\);/);
-  assert.match(page, /if \(sameCourseContent\(list\[j\], customCourses\[i\], false\)\) \{ exists = true; break; \}/);
+  assert.match(page, /list = mergeCustomCourses\(list, await s\.getCustomCourses\(\)\)/);
   assert.match(page, /if \(currentCourses\.length === 0 && archiveId === 'mine'\) \{[\s\S]{0,300}?this\.store\.setCourses\(\[\]\);[\s\S]{0,200}?this\.empty = true;/);
 });
 
@@ -68,7 +67,8 @@ test('课程存储保留 classNo/isCustom，启动预取不会丢掉自定义课
   assert.match(store, /isCustom: raw\.isCustom,/);
   const prefetch = await source('service/LaunchPrefetchService.ets');
   assert.match(prefetch, /await storage\.getCustomCourses\(\)/);
-  assert.match(prefetch, /list\.push\(custom\[i\]\)/);
+  assert.match(prefetch, /list = mergeCustomCourses\(list, custom\)/);
+  assert.match(store, /originKey: raw\.originKey,/);
 });
 
 test('openCourseEditor 根据是否有原课程传 add/edit 参数', async () => {
