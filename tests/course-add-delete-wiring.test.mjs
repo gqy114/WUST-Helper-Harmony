@@ -79,6 +79,14 @@ test('移除实验课先读取当前档案的合并结果，不能漏掉独立�
     '移除实验课不能只读全局 currentCourses');
 });
 
+test('删除共享档案实验课不写回全局 currentCourses', async () => {
+  const store = await source('store/AppStorage.ts');
+  const method = store.slice(store.indexOf('async removePhysicalExperimentCourses'),
+    store.indexOf('/** 成绩缓存按学号隔离', store.indexOf('async removePhysicalExperimentCourses')));
+  assert.match(method, /if \(archiveId === 'mine'\) await this\.putStr\('currentCourses', JSON\.stringify\(remaining\)\);/,
+    '共享档案删除不能覆盖我的课表缓存');
+});
+
 test('openCourseEditor 根据是否有原课程传 add/edit 参数', async () => {
   const page = await source('pages/course/CoursePage.ets');
   const start = page.indexOf('  private openCourseEditor(');

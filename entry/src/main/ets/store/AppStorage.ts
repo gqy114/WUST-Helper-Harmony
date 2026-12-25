@@ -1414,7 +1414,9 @@ export class AppStorage {
       if (archivesChanged) {
         await this.putStr(await this.archiveKey('courseArchives'), JSON.stringify(archives));
       }
-      await this.putStr('currentCourses', JSON.stringify(remaining));
+      // 共享档案已经在上面的 archives 数据中更新，不能把共享内容写入
+      // 全局 currentCourses，否则会覆盖“我的课表”。
+      if (archiveId === 'mine') await this.putStr('currentCourses', JSON.stringify(remaining));
       return removed;
     });
   }
