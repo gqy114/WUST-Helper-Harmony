@@ -71,6 +71,14 @@ test('课程存储保留 classNo/isCustom，启动预取不会丢掉自定义课
   assert.match(store, /originKey: raw\.originKey,/);
 });
 
+test('移除实验课先读取当前档案的合并结果，不能漏掉独立实验课缓存', async () => {
+  const store = await source('store/AppStorage.ts');
+  const method = store.slice(store.indexOf('async removePhysicalExperimentCourses'),
+    store.indexOf('/** 成绩缓存按学号隔离', store.indexOf('async removePhysicalExperimentCourses')));
+  assert.match(method, /const current = await this\.readCurrentCoursesUnlocked\(archiveId\);/,
+    '移除实验课不能只读全局 currentCourses');
+});
+
 test('openCourseEditor 根据是否有原课程传 add/edit 参数', async () => {
   const page = await source('pages/course/CoursePage.ets');
   const start = page.indexOf('  private openCourseEditor(');

@@ -1370,8 +1370,10 @@ export class AppStorage {
   async removePhysicalExperimentCourses(): Promise<number> {
     return this.enqueueCourseWrite(async () => {
       const archiveId = await this.getCurrentArchiveId();
-      const current = archiveId.startsWith('shared_') ? await this.readCurrentCoursesUnlocked(archiveId)
-        : await this.getStoredCourses('currentCourses');
+      // 始终从当前档案读取合并后的课表。我的课表中的实验课可能只存在
+      // 在按账号隔离的 physicalExperimentCourses_* 缓存里，不能只读全局
+      // currentCourses，否则删除会返回 0，独立缓存也不会被清理。
+      const current = await this.readCurrentCoursesUnlocked(archiveId);
       const remaining: CourseData[] = [];
       let removed = 0;
       for (let i = 0; i < current.length; i++) {
