@@ -147,6 +147,8 @@ struct GradePage {
   private store: GradeStore = GradeStore.getInstance();
   /** 本次加载对应的学号，用于给 GradeStore 打归属标记。 */
   private accountId: string = '';
+  /** 本次加载对应的会话代次，防止切号后旧请求回写成绩。 */
+  private loadSessionEpoch: number = 0;
 
   aboutToAppear(): void {
     this.verifyAndLoad();
@@ -156,10 +158,13 @@ struct GradePage {
     console.info(TAG, `isUseMockData=${this.isUseMockData}`);
     // GradeStore 是进程级单例：切号后若新账号没有缓存/拉取失败，会继续展示上一账号的成绩。
     const ownerStorage = AppStorage.getInstance();
+    this.loadSessionEpoch = ownerStorage.getSessionEpoch();
     this.accountId = (await ownerStorage.getStudentId()).trim();
+    if (!(await this.isGradeLoadCurrent())) return;
     if (this.store.ownerStudentId !== this.accountId) this.store.clear();
 
     if (this.isUseMockData) {
+      if (!(await this.isGradeLoadCurrent())) return;
       this.store.allGradeList = mockGradeList;
       this.store.gradeList = mockGradeList;
       this.store.ownerStudentId = this.accountId;
@@ -180,8 +185,11 @@ struct GradePage {
     try {
       const appStorage = AppStorage.getInstance();
       await this.restoreCachedGrades();
+      if (!(await this.isGradeLoadCurrent())) return;
       const token = await appStorage.getToken();
+      if (!(await this.isGradeLoadCurrent())) return;
       if (!token && !(await TeachingSessionService.ensureSession(true))) {
+        if (!(await this.isGradeLoadCurrent())) return;
         this.loading = false;
         if (this.gradeList.length === 0) this.errorMsg = '教务系统暂不可用，暂无本地成绩';
         return;
@@ -189,22 +197,26 @@ struct GradePage {
       await this.fetchGrades();
     } catch {
       console.error(TAG, 'verify error');
+      if (!(await this.isGradeLoadCurrent())) return;
       this.loading = false;
       if (this.gradeList.length === 0) this.errorMsg = '教务系统暂不可用，暂无本地成绩';
     }
   }
 
   private async fetchGrades(retried: boolean = false): Promise<void> {
+    if (!(await this.isGradeLoadCurrent())) return;
     this.loading = true;
     this.errorMsg = '';
     try {
       const appStorage = AppStorage.getInstance();
       const token = await appStorage.getToken();
+      if (!(await this.isGradeLoadCurrent())) return;
       if (!token) {
         if (this.gradeList.length === 0) this.errorMsg = '教务系统暂不可用，暂无本地成绩';
         return;
       }
       const resp = await GradeApi.getGrade(token);
+      if (!(await this.isGradeLoadCurrent())) return;
       if (resp.code === 200 || resp.code === 0 || resp.code === 10000 || resp.code === 11000) {
         const list: GradeBean[] = this.sortGradesByTerm(resp.data ?? []);
         this.store.allGradeList = list;
@@ -216,11 +228,13 @@ struct GradePage {
         this.gradeList = list;
         this.filteredGradeList = list;
         this.summary = calcGradeSummary(list);
+        if (!(await this.isGradeLoadCurrent())) return;
         await appStorage.setCachedGrades(JSON.stringify(list));
         this.errorMsg = '';
         console.info(TAG, `loaded ${list.length} grades`);
       } else if (resp.code === 401 || resp.code === 403) {
         if (!retried && await TeachingSessionService.ensureSession(true)) {
+          if (!(await this.isGradeLoadCurrent())) return;
           await this.fetchGrades(true);
           return;
         }
@@ -230,19 +244,21 @@ struct GradePage {
       }
     } catch {
       console.warn(TAG, 'fetchGrades error');
+      if (!(await this.isGradeLoadCurrent())) return;
       if (this.gradeList.length === 0) {
         this.errorMsg = '网络请求失败，暂无本地成绩';
       } else {
         this.errorMsg = '';
       }
     } finally {
-      this.loading = false;
+      if (await this.isGradeLoadCurrent()) this.loading = false;
     }
   }
 
   private async restoreCachedGrades(): Promise<void> {
     try {
       const raw = await AppStorage.getInstance().getCachedGrades();
+      if (!(await this.isGradeLoadCurrent())) return;
       if (!raw) return;
       const cached = JSON.parse(raw) as GradeBean[];
       if (!Array.isArray(cached) || cached.length === 0) return;
@@ -261,6 +277,12 @@ struct GradePage {
     } catch {
       console.warn(TAG, 'restoreCachedGrades error');
     }
+  }
+
+  private async isGradeLoadCurrent(): Promise<boolean> {
+    const storage = AppStorage.getInstance();
+    if (!storage.isSessionCurrent(this.loadSessionEpoch)) return false;
+    return (await storage.getStudentId()).trim() === this.accountId;
   }
 
   /** 学期倒序：最新学年/学期排在最前面，同学期保持接口原顺序。 */

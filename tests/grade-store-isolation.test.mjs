@@ -40,12 +40,19 @@ test('GradeStore 提供账号归属标记与 clear()', async () => {
 test('进入成绩页时校验归属：账号不一致先清空单例', async () => {
   const page = await source('pages/campus/grade/GradePage.ets');
   assert.match(page, /private accountId: string = '';/, '缺少本次加载的学号记录');
+  assert.match(page, /private loadSessionEpoch: number = 0;/, '缺少成绩加载会话代次');
+  assert.match(page, /this\.loadSessionEpoch = ownerStorage\.getSessionEpoch\(\);/,
+    '成绩加载没有固定会话代次');
+  assert.match(page, /private async isGradeLoadCurrent\(\): Promise<boolean>/,
+    '缺少成绩加载会话校验');
   assert.match(page, /this\.accountId = \(await ownerStorage\.getStudentId\(\)\)\.trim\(\);/);
   assert.match(page, /if \(this\.store\.ownerStudentId !== this\.accountId\) this\.store\.clear\(\);/,
     '账号不一致时没有清空上一账号的成绩');
   // 成功写入成绩的三条路径都要打归属标记（mock / 拉取 / 缓存恢复）
   const marks = (page.match(/this\.store\.ownerStudentId = this\.accountId;/g) || []).length;
   assert.ok(marks >= 3, `成绩归属标记应覆盖 mock/拉取/缓存三条路径，实际 ${marks} 处`);
+  assert.match(page, /const resp = await GradeApi\.getGrade\(token\);\s*if \(!\(await this\.isGradeLoadCurrent\(\)\)\) return;/,
+    '网络返回后没有再次校验账号，旧请求可能覆盖新账号成绩');
 });
 
 test('退出登录时清空成绩单例', async () => {
