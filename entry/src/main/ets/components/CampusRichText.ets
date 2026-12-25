@@ -13,7 +13,9 @@ function parseRichText(value: string): RichTextRun[] {
   // 发布时 < 会转义成 &lt;，展示时必须原样显示，不能解码后再被当成标签剥离。
   const source = value || '';
   const runs: RichTextRun[] = [];
-  const tagPattern = /<[^>]+>/g;
+  // 只把 "<字母…>"（或 "</字母…>"）当成标签：标题/正文里的 "9<10>8"、"<3个月小猫>"
+  // 是普通文本，不能被当成标签整段剥掉。未知 HTML 标签（如 <span>）仍会被移除。
+  const tagPattern = /<\/?[a-zA-Z][^>]*>/g;
   let boldDepth = 0;
   let italicDepth = 0;
   let underlineDepth = 0;

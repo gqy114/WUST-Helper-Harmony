@@ -290,20 +290,26 @@ export class SecondHandBookApi {
       sellerAvatar: post.avatarUrl, avatarUrl: post.avatarUrl, college: post.college, redFlowers: post.redFlowers, replies });
   }
 
+  /**
+   * 社区二手书帖子：后端的板块名有多个历史别名（book_trade / book-trade / book …），
+   * 每个别名是独立分页游标，因此一页要并发查所有别名再按 id 去重。
+   * 并发而不是串行，翻页时也不再是一次 5 个请求排队等待。
+   */
   static async communityFeed(page: number = 1): Promise<SecondhandListing[]> {
     const tags: string[] = ['book_trade', 'book-trade', 'book', 'secondhand', 'second_hand_book'];
+    const lists: CampusWallPost[][] = await Promise.all(tags.map((tag: string): Promise<CampusWallPost[]> =>
+      CampusWallApi.list(page, tag).catch((): CampusWallPost[] => [])));
     const result: SecondhandListing[] = [];
     const seen: Set<number> = new Set<number>();
-    for (const tag of tags) {
-      try {
-        const posts = await CampusWallApi.list(page, tag);
-        posts.forEach((post: CampusWallPost) => {
-          const id = post.id || 0;
-          if (id <= 0 || seen.has(id)) return;
-          seen.add(id);
-          result.push(SecondHandBookApi.fromCommunityPost(post));
-        });
-      } catch {}
+    for (let i = 0; i < lists.length; i++) {
+      const posts: CampusWallPost[] = lists[i];
+      if (!Array.isArray(posts)) continue;
+      posts.forEach((post: CampusWallPost) => {
+        const id = post.id || 0;
+        if (id <= 0 || seen.has(id)) return;
+        seen.add(id);
+        result.push(SecondHandBookApi.fromCommunityPost(post));
+      });
     }
     return result;
   }

@@ -12,6 +12,12 @@ import {
   TrainingPlanLink, TrainingPlanRow
 } from '../../net/CultivationPlanApi';
 
+/** 表格展示格：cell 为空表示被上方 rowSpan 覆盖的占位格。 */
+interface TableGridCell {
+  cell?: TrainingPlanCell;
+  placeholder: boolean;
+}
+
 const TAG = 'TrainingPlanPage';
 
 @Entry
@@ -81,24 +87,69 @@ struct TrainingPlanPage {
     }
   }
 
+  /**
+   * 展开 rowSpan：被上方跨行单元格覆盖的列插入占位格，
+   * 保证每一行列数一致，后续行不会因为忽略 rowSpan 而整体左移错位。
+   */
+  private expandTableRows(rows: TrainingPlanRow[]): TableGridCell[][] {
+    const grid: TableGridCell[][] = [];
+    // span[col] = 该列还需要被上方跨行格占用的行数（含当前行）。
+    let span: number[] = [];
+    for (let r = 0; r < rows.length; r++) {
+      const cells: TrainingPlanCell[] = rows[r].cells || [];
+      const line: TableGridCell[] = [];
+      const nextSpan: number[] = span.map((value: number): number => Math.max(0, value - 1));
+      let col = 0;
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        while (span[col] !== undefined && span[col] > 0) {
+          line.push({ placeholder: true });
+          col++;
+        }
+        const colSpan = Math.max(1, Math.floor(cell.colSpan || 1));
+        const rowSpan = Math.max(1, Math.floor(cell.rowSpan || 1));
+        line.push({ cell: cell, placeholder: false });
+        if (rowSpan > 1) {
+          for (let k = 0; k < colSpan; k++) nextSpan[col + k] = rowSpan - 1;
+        }
+        col += colSpan;
+      }
+      // 尾部仍被跨行格覆盖的列同样补占位；否则该行少列，宽度会被拉伸。
+      while (span[col] !== undefined && span[col] > 0) {
+        line.push({ placeholder: true });
+        col++;
+      }
+      grid.push(line);
+      span = nextSpan;
+    }
+    return grid;
+  }
+
   @Builder
   private tableBlock(rows: TrainingPlanRow[]) {
     Column() {
-      ForEach(rows, (row: TrainingPlanRow) => {
+      ForEach(this.expandTableRows(rows), (line: TableGridCell[], rowIndex: number) => {
         Row() {
-          ForEach(row.cells || [], (cell: TrainingPlanCell) => {
-            Text(this.cellText(cell))
-              .fontSize(cell.header ? 13 : 13)
-              .fontWeight(cell.header ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(cell.header ? '#333333' : '#555555')
-              .layoutWeight(Math.max(1, cell.colSpan || 1))
-              .padding(8)
-              .border({ width: 0.5, color: '#DDDDDD' })
-          }, (cell: TrainingPlanCell, index: number) => `${index}-${this.cellText(cell)}`)
+          ForEach(line, (item: TableGridCell, index: number) => {
+            if (item.cell) {
+              Text(this.cellText(item.cell))
+                .fontSize(13)
+                .fontWeight(item.cell.header ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(item.cell.header ? '#333333' : '#555555')
+                .layoutWeight(Math.max(1, item.cell.colSpan || 1))
+                .padding(8)
+                .border({ width: 0.5, color: '#DDDDDD' })
+            } else {
+              Text('')
+                .layoutWeight(1)
+                .padding(8)
+                .border({ width: 0.5, color: '#DDDDDD' })
+            }
+          }, (item: TableGridCell, index: number) => `${index}-${item.cell ? this.cellText(item.cell) : 'span'}`)
         }
         .alignItems(VerticalAlign.Top)
         .width('100%')
-      }, (row: TrainingPlanRow, index: number) => `${row.sourceRow || index}`)
+      }, (line: TableGridCell[], rowIndex: number) => `${rowIndex}`)
     }
     .width('100%')
     .border({ width: 0.5, color: '#DDDDDD' })
