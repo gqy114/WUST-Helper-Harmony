@@ -107,16 +107,18 @@ struct ChartStatisticsPage {
       }
     }
 
+    // 无法换算成分数的课程（通过/不通过/空成绩）从分子和分母同时剔除，不能按 0 分计入。
+    let scoreCreditTotal = 0;
     for (const grade of effectiveGrades) {
+      const score = this.scoreValue(grade.grade);
+      if (score < 0) continue;
       const credit = parseFloat(grade.courseCredit) || 0;
-      scoreWeightedTotal += this.scoreValue(grade.grade) * credit;
+      scoreWeightedTotal += score * credit;
+      scoreCreditTotal += credit;
     }
 
     this.avgGpa = creditTotal > 0 ? weightedTotal / creditTotal : 0;
-    const effectiveCredits = effectiveGrades.reduce((sum: number, grade: GradeBean) => {
-      return sum + (parseFloat(grade.courseCredit) || 0);
-    }, 0);
-    this.avgScore = effectiveCredits > 0 ? scoreWeightedTotal / effectiveCredits : 0;
+    this.avgScore = scoreCreditTotal > 0 ? scoreWeightedTotal / scoreCreditTotal : 0;
 
     const slices: GpaSlice[] = [];
     for (let i = 0; i < points.length; i++) {
@@ -147,8 +149,19 @@ struct ChartStatisticsPage {
   }
 
   /** 安卓 GradeChartPresenter.addGrade 的等级换算规则。 */
+  /**
+   * 成绩文本换算成分数；无法换算（通过/不通过/空值）返回 -1。
+   * 之前未知成绩返回 0 但仍计入平均成绩的分母，导致有等级制课程时平均分被严重拉低。
+   */
   private scoreValue(value: string): number {
-    const grade = value.trim();
+    const grade = (value || '').trim();
+    if (grade.length === 0) return -1;
+    if (grade.indexOf('不及格') >= 0 || grade.indexOf('不通过') >= 0) return 40;
+    if (grade.indexOf('优秀') >= 0) return 95;
+    if (grade.indexOf('良好') >= 0) return 85;
+    if (grade.indexOf('中等') >= 0) return 75;
+    if (grade.indexOf('及格') >= 0) return 65;
+    if (grade.indexOf('通过') >= 0) return -1;
     const fixed: Record<string, number> = {
       'A': 95, 'A-': 87, 'B+': 83, 'B': 79.5, 'B-': 76,
       'C+': 73, 'C': 69.5, 'C-': 65.5, 'D': 61.5, 'F': 30,
@@ -157,7 +170,7 @@ struct ChartStatisticsPage {
       return fixed[grade];
     }
     const score = parseFloat(grade);
-    return isNaN(score) ? 0 : score;
+    return isNaN(score) ? -1 : score;
   }
 
   private drawDistribution(): void {

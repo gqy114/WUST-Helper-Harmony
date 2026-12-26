@@ -245,3 +245,35 @@ test('一键移除实验课程不会误删用户手动添加的实验课', async
   assert.equal(current.some((item) => item.courseName === '物理实验A'), true);
   assert.equal((await storage.getCustomCourses()).length, 1);
 });
+
+test('刷新写入带缓存标记守卫：期间保存课程时放弃旧快照，不覆盖用户改动', async () => {
+  const { storage } = await prepared();
+  await storage.setCurrentCourses([schoolCourse('高数')]);
+  const marker = storage.getCourseCacheMarker();
+  assert.equal(typeof marker, 'string');
+  assert.ok(marker.length > 0, '读取课表后应有缓存标记');
+
+  // 刷新期间用户保存了新课程（标记随之改变）
+  assert.equal(await storage.saveCustomCourse(customCourse('线代'), null), true);
+
+  // 刷新拿旧快照写回应被拒绝
+  assert.equal(await storage.setCurrentCoursesIfMarker([schoolCourse('高数')], marker, 'mine'), false);
+  let current = await storage.getCurrentCourses();
+  assert.equal(current.some((item) => item.courseName === '线代'), true, '不能覆盖刚保存的课程');
+
+  // 标记未变化时正常写入并更新标记
+  const freshMarker = storage.getCourseCacheMarker();
+  assert.equal(await storage.setCurrentCoursesIfMarker(
+    [schoolCourse('高数'), schoolCourse('大物')], freshMarker, 'mine'), true);
+  current = await storage.getCurrentCourses();
+  assert.deepEqual(Array.from(current, (item) => item.courseName).sort(), ['大物', '高数']);
+  assert.notEqual(storage.getCourseCacheMarker(), freshMarker, '写入后应更新缓存标记');
+});
+
+test('刷新写入守卫在切换档案时拒绝写入', async () => {
+  const { storage } = await prepared();
+  await storage.setCurrentCourses([schoolCourse('高数')]);
+  const marker = storage.getCourseCacheMarker();
+  await storage.setCurrentArchiveId('shared_x');
+  assert.equal(await storage.setCurrentCoursesIfMarker([schoolCourse('高数')], marker, 'mine'), false);
+});

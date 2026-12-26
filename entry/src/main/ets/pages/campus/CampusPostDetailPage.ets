@@ -101,9 +101,40 @@ struct CampusPostDetailPage {
     this.deleting = false;
   }
 
+  /** 收藏列表按学号隔离，避免切号后看到/改写上一账号的收藏。 */
+  private favoriteKeyFor(sid: string): string {
+    return `campusFavoritePostIds_${sid || 'guest'}`;
+  }
+
+  private async favoriteKey(): Promise<string> {
+    return this.favoriteKeyFor((await AppStorage.getInstance().getStudentId()).trim());
+  }
+
+  private parseFavoriteIds(raw: string): number[] {
+    try {
+      const parsed = JSON.parse(raw) as number[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   private async loadFavorite(): Promise<void> {
-    const raw = await AppStorage.getInstance().getSettingString('campusFavoritePostIds', '[]');
-    try { this.favorited = (JSON.parse(raw) as number[]).indexOf(this.postId) >= 0; } catch { this.favorited = false; }
+    const storage = AppStorage.getInstance();
+    const sid = (await storage.getStudentId()).trim();
+    const key = this.favoriteKeyFor(sid);
+    let raw = await storage.getSettingString(key, '');
+    // 只有已登录账号能认领旧全局收藏；未登录时不能把别人的收藏写成 guest 的。
+    if (raw.length === 0 && sid.length > 0) {
+      // 旧版本只有全局 key：迁移给升级后第一个读取的账号，之后不再认领。
+      const legacy = await storage.getSettingString('campusFavoritePostIds', '');
+      if (legacy.length > 0) {
+        raw = legacy;
+        await storage.setSettingString(key, legacy);
+        await storage.setSettingString('campusFavoritePostIds', '');
+      }
+    }
+    this.favorited = this.parseFavoriteIds(raw).indexOf(this.postId) >= 0;
   }
 
   private openPostActions(): void {
@@ -124,12 +155,12 @@ struct CampusPostDetailPage {
 
   private async toggleFavorite(): Promise<void> {
     const storage = AppStorage.getInstance();
-    const raw = await storage.getSettingString('campusFavoritePostIds', '[]');
-    let ids: number[] = [];
-    try { ids = JSON.parse(raw) as number[]; } catch {}
+    const key = await this.favoriteKey();
+    const raw = await storage.getSettingString(key, '');
+    let ids: number[] = this.parseFavoriteIds(raw);
     if (ids.indexOf(this.postId) >= 0) ids = ids.filter((id: number) => id !== this.postId);
     else ids.push(this.postId);
-    await storage.setSettingString('campusFavoritePostIds', JSON.stringify(ids));
+    await storage.setSettingString(key, JSON.stringify(ids));
     this.favorited = ids.indexOf(this.postId) >= 0;
     this.actionOpen = false;
     promptAction.showToast({ message: this.favorited ? '已收藏' : '已取消收藏', duration: 1200 });

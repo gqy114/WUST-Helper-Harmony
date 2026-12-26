@@ -30,6 +30,7 @@ struct SecondHandBookPage {
   @State private searching: boolean = false;
   @State private loading: boolean = true;
   @State private loadingMore: boolean = false;
+  @State private loadError: string = '';
   @State private nativePage: number = 1;
   @State private communityPage: number = 1;
   @State private nativeHasMore: boolean = true;
@@ -133,6 +134,7 @@ struct SecondHandBookPage {
   private async load(): Promise<void> {
     const generation = ++this.requestGeneration;
     this.hasLoadedSuccessfully = false;
+    this.loadError = '';
     this.loading = true;
     this.loadingMore = false;
     this.listings = [];
@@ -148,7 +150,11 @@ struct SecondHandBookPage {
       listings = await SecondHandBookApi.feed(this.query, '', '', 1, this.pageSize);
       listingsLoaded = true;
       listings.forEach((item: SecondhandListing) => { if (!item.source) item.source = 'secondhand'; });
-    } catch {}
+    } catch (error) {
+      if (generation === this.requestGeneration) {
+        this.loadError = error instanceof Error ? error.message : '二手书列表加载失败';
+      }
+    }
     if (generation !== this.requestGeneration) return;
     try { community = await SecondHandBookApi.communityFeed(1); communityLoaded = true; } catch {}
     if (generation !== this.requestGeneration) return;
@@ -160,7 +166,11 @@ struct SecondHandBookPage {
     this.listings = this.appendUniqueListings([], listings.concat(matched));
     this.hasLoadedSuccessfully = listingsLoaded || communityLoaded;
     if (this.listings.length === 0 && listings.length === 0 && community.length === 0) {
-      promptAction.showToast({ message: '暂无二手书信息', duration: 1200 });
+      if (this.loadError.length > 0) {
+        promptAction.showToast({ message: this.loadError, duration: 2000 });
+      } else {
+        promptAction.showToast({ message: '暂无二手书信息', duration: 1200 });
+      }
     }
     this.loading = false;
     this.restoreListOffset();
@@ -356,7 +366,17 @@ struct SecondHandBookPage {
           if (this.loading) {
             ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
           } else if (this.visibleListings().length === 0) {
-            ListItem() { Text('暂无符合条件的书籍').fontSize(18).fontColor('#999999').margin({ top: 80 }); }
+            if (this.loadError.length > 0) {
+              ListItem() {
+                Column() {
+                  Text(this.loadError).fontSize(17).fontColor('#999999').textAlign(TextAlign.Center)
+                  Button('重试').height(40).fontSize(16).fontColor(Color.White).backgroundColor('#20C894')
+                    .borderRadius(20).margin({ top: 14 }).onClick(() => { this.load(); })
+                }.width('100%').alignItems(HorizontalAlign.Center).margin({ top: 60 })
+              }
+            } else {
+              ListItem() { Text('暂无符合条件的书籍').fontSize(18).fontColor('#999999').margin({ top: 80 }); }
+            }
           } else {
             ForEach(this.visibleListings(), (item: SecondhandListing) => {
               ListItem() { Row() {

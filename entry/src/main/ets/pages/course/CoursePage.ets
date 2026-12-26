@@ -502,6 +502,9 @@ export struct CoursePage {
 
       if (await s.getCurrentArchiveId() !== 'mine' || dataEpoch !== s.getCourseDataEpoch()) return false;
       if (responseCode === 10000 || responseCode === 200 || responseCode === 0) {
+        // 先记下缓存标记：刷新期间用户保存/删除课程会写入新标记，下面的写入会被放弃，
+        // 避免旧快照把刚保存的课程覆盖掉。
+        const snapshotMarker = s.getCourseCacheMarker();
         let list: CourseData[] = resp ? resp : [];
         const savedCourses = await s.getCurrentCourses();
         for (let i = 0; i < savedCourses.length; i++) {
@@ -511,7 +514,12 @@ export struct CoursePage {
         // 编辑过的教务课会用自定义版本替换原课，避免原课与副本同时出现。
         list = mergeCustomCourses(list, await s.getCustomCourses());
         if (dataEpoch !== s.getCourseDataEpoch()) return false;
-        await s.setCurrentCourses(list, undefined, 'mine');
+        const written = await s.setCurrentCoursesIfMarker(list, snapshotMarker, 'mine');
+        if (!written) {
+          // 刷新与保存/删除并发：保留用户改动，直接展示最新存档。
+          await this.loadCurrentArchiveCourses();
+          return true;
+        }
         if (dataEpoch !== s.getCourseDataEpoch()) return false;
         CourseReminderService.refreshInBackground();
         if (await s.getCurrentArchiveId() !== 'mine') {
@@ -823,6 +831,9 @@ export struct CoursePage {
     this.detailCourseList = [];
     this.refreshKey = this.refreshKey + 1;
     await this.loadCurrentArchiveCourses();
+    CourseReminderService.refreshInBackground();
+    ScheduleWidgetRefresh.run(getContext(this) as common.UIAbilityContext,
+      PreferenceStorage.getInstance().getSessionEpoch());
     promptAction.showToast({ message: '课程已删除', duration: 1500 });
   }
 
