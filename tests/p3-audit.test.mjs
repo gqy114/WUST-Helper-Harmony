@@ -5,7 +5,10 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { createContext, runInNewContext, SourceTextModule, SyntheticModule } from 'node:vm';
 
-const source = (path) => readFile(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
+// Windows worktrees may check out text files with CRLF. Normalize here so the
+// source assertions exercise ArkTS content rather than the checkout's EOL.
+const source = async (path) => (await readFile(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8'))
+  .replace(/\r\n/g, '\n');
 
 test('第二课堂缓存读取失败时仍继续拉取，不会永久转圈', async () => {
   const page = await source('pages/main/SecondClassroomPage.ets');
