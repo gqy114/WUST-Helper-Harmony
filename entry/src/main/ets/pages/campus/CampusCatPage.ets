@@ -222,7 +222,7 @@ struct CampusCatPage {
                 .border({ width: { bottom: 1 }, color: '#EEEEEE' })
                 .onClick(() => this.openDetail(post.id || 0));
             }
-          }, (post: CampusCatPost, index: number) => `${post.id || post.createdAt || 'post'}-${index}`)
+          }, (post: CampusCatPost) => post.id ? `${post.id}` : `${post.createdAt || 'post'}-${post.title || post.content || ''}`)
           if (this.loadingMore) {
             ListItem() { Text('加载更多…').fontSize(16).fontColor('#999999').height(52).textAlign(TextAlign.Center); }
           } else if (!this.hasMore) {

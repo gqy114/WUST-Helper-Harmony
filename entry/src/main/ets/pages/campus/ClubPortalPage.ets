@@ -78,7 +78,11 @@ struct ClubPortalPage {
         const types = ['all', 'club', 'department', 'interest_group'];
         const levels = ['all', 'school', 'college'];
         const data = await CampusHomeApi.clubs(this.keyword.trim(), types[this.type], levels[this.level]);
-        if (generation === this.generation) this.clubs = data.clubs ?? [];
+        // 畸形信封（错误对象/缺字段）不能让渲染期 .filter 抛错，也不能伪装成“没有找到社团”。
+        if (generation === this.generation) {
+          if (!data || !Array.isArray(data.clubs)) throw new Error('社团数据格式异常，请刷新重试');
+          this.clubs = data.clubs;
+        }
       }
     } catch (e) {
       if (generation === this.generation) this.message = (e as Error).message || '社团数据加载失败';

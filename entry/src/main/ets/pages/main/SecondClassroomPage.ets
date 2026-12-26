@@ -29,7 +29,8 @@ struct SecondClassroomPage {
 
   aboutToAppear(): void {
     this.accountEpoch = AppStorage.getInstance().getSessionEpoch();
-    this.restoreCache().then(() => this.loadSummary(false));
+    // 缓存读取失败（存储异常）也必须继续拉取；否则 loading 永远为 true，页面卡在转圈。
+    this.restoreCache().then(() => this.loadSummary(false), () => this.loadSummary(false));
   }
 
   /** 缓存键按学号隔离，避免同设备切号后显示上一账号的学分与活动记录。 */
