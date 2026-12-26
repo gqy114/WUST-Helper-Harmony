@@ -1,4 +1,4 @@
-﻿name: PR Checks
+name: PR Checks
 
 on:
   pull_request:
@@ -30,6 +30,39 @@ jobs:
       - name: Run tests
         working-directory: tests
         run: node --experimental-vm-modules --test
+
+  # HarmonyOS SDK and Hvigor are not available on GitHub-hosted runners.
+  # After a Windows self-hosted runner with the `harmonyos` label is attached,
+  # set the repository variable HARMONYOS_BUILD_RUNNER to `enabled` to make
+  # this job an enforced ArkTS/HAP build check.
+  arkts-hap-build:
+    name: ArkTS / HAP build
+    if: vars.HARMONYOS_BUILD_RUNNER == 'enabled'
+    runs-on: [self-hosted, windows, harmonyos]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build debug HAP
+        shell: pwsh
+        run: ./scripts/build-hap.ps1 -BuildMode debug -OutputDirectory ./artifacts
+      - name: Upload HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-debug-hap-${{ github.sha }}
+          path: artifacts/*.hap
+          if-no-files-found: error
+
+  build-gate-config:
+    name: Build gate configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate ArkTS/HAP build gate
+        run: node scripts/verify-build-gate.mjs
 
   # 叠加 PR：依赖分支（base）更新时，pull_request 事件不会重新触发。
   # 这里在 push 到任意分支时，找出以该分支为 base 的开放 PR，
