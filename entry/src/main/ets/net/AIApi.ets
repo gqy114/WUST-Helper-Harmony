@@ -2,6 +2,7 @@ import { HttpRequest } from './HttpRequest';
 import { AppStorage } from '../store/AppStorage';
 interface AIChatData { answer?: string; }
 export interface AIChatResponse { code?: number; message?: string; data?: AIChatData; }
+export interface AIChatTurn { role: string; content: string; }
 interface AIHeaders extends Record<string, string> { Authorization: string; Platform: string; Accept: string; }
 
 /** AI 服务状态：后端 /api/v1/ai/status 的探活结果。 */
@@ -41,8 +42,8 @@ export class AIApi {
     }
   }
 
-  static async chat(question: string): Promise<string> {
-    const body = JSON.stringify({ question, history: [] });
+  static async chat(question: string, history: AIChatTurn[] = []): Promise<string> {
+    const body = JSON.stringify({ question, history });
     const result = await HttpRequest.postRawJson<AIChatResponse>('https://lyzyy.love:8081/api/v1/ai/chat',
       body, await AIApi.headers());
     const status = result.response.responseCode;

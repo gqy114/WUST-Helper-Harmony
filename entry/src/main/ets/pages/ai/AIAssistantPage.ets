@@ -1,6 +1,8 @@
 import { promptAction } from '@kit.ArkUI';
 import { HotFeatureTopBar } from '../../components/HotFeatureTopBar';
-import { AIApi, AIStatusData, AIUnavailableError } from '../../net/AIApi';
+import { AIApi, AIChatTurn, AIStatusData, AIUnavailableError } from '../../net/AIApi';
+import { AIHistorySession, AIHistoryMessage, historyTitle } from '../../utils/AIHistoryModel';
+import { AIHistoryStore } from '../../store/AIHistoryStore';
 
 interface AiChatMessage {
   id: number;
@@ -32,12 +34,19 @@ struct AIAssistantPage {
   @State private loading: boolean = false;
   /** 探活结果：false 时在空态/顶部提示服务不可用，避免用户白问一次。 */
   @State private serviceAvailable: boolean = true;
+  @State private historyVisible: boolean = false;
+  @State private historySessions: AIHistorySession[] = [];
+  private currentHistoryId: string = '';
+  private currentHistoryCreatedAt: number = 0;
+  private currentHistoryOwner: string = '';
+  private historyStore: AIHistoryStore = AIHistoryStore.getInstance();
   private nextMessageId: number = 0;
   private requestGeneration: number = 0;
   private listScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     this.checkStatus();
+    this.loadHistory();
   }
 
   aboutToDisappear(): void {
@@ -49,6 +58,84 @@ struct AIAssistantPage {
     const generation = this.requestGeneration;
     const status: AIStatusData = await AIApi.status();
     if (generation === this.requestGeneration) this.serviceAvailable = status.available !== false;
+  }
+
+  private async loadHistory(): Promise<void> {
+    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+      this.currentHistoryOwner = await this.historyStore.ownerId();
+    }
+    this.historySessions = await this.historyStore.list();
+  }
+
+  private newConversation(): void {
+    this.messages = [];
+    this.question = '';
+    this.currentHistoryId = '';
+    this.currentHistoryCreatedAt = 0;
+    this.currentHistoryOwner = '';
+    this.historyVisible = false;
+  }
+
+  private openHistory(): void {
+    this.historyVisible = true;
+    this.loadHistory();
+  }
+
+  private restoreHistory(session: AIHistorySession): void {
+    this.currentHistoryId = session.id;
+    this.currentHistoryCreatedAt = session.createdAt;
+    this.nextMessageId = 0;
+    this.messages = session.messages.map((item: AIHistoryMessage) => ({
+      id: ++this.nextMessageId,
+      role: item.role,
+      text: item.text,
+      failed: item.failed === true,
+      question: item.failed === true ? this.lastQuestionBefore(session.messages, item) : undefined
+    }));
+    this.historyVisible = false;
+    this.scrollToBottom();
+  }
+
+  private lastQuestionBefore(items: AIHistoryMessage[], target: AIHistoryMessage): string {
+    const index = items.indexOf(target);
+    for (let i = index - 1; i >= 0; i--) {
+      if (items[i].role === 'user') return items[i].text;
+    }
+    return '';
+  }
+
+  private apiHistory(items: AiChatMessage[] = this.messages): AIChatTurn[] {
+    return items.filter((item: AiChatMessage) => !item.failed && item.text.trim().length > 0)
+      .map((item: AiChatMessage) => ({ role: item.role === 'user' ? 'user' : 'assistant', content: item.text }));
+  }
+
+  private async persistHistory(): Promise<void> {
+    if (!this.currentHistoryId || this.messages.length === 0) return;
+    const historyMessages: AIHistoryMessage[] = this.messages.map((item: AiChatMessage) => ({
+      role: item.role === 'user' ? 'user' : 'ai', text: item.text, failed: item.failed === true
+    }));
+    const session: AIHistorySession = {
+      id: this.currentHistoryId,
+      title: historyTitle(historyMessages),
+      createdAt: this.currentHistoryCreatedAt || Date.now(),
+      updatedAt: Date.now(),
+      messages: historyMessages
+    };
+    if (this.currentHistoryOwner && typeof this.historyStore.upsertForOwner === 'function') {
+      if (!await this.historyStore.upsertForOwner(this.currentHistoryOwner, session)) return;
+    } else {
+      await this.historyStore.upsert(session);
+    }
+    this.historySessions = await this.historyStore.list();
+  }
+
+  private async clearHistory(): Promise<void> {
+    const answer = await promptAction.showDialog({ title: '清空 AI 历史？', message: '删除后无法恢复。',
+      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#D64545' }] });
+    if (answer.index !== 1) return;
+    await this.historyStore.removeAll();
+    this.historySessions = [];
+    promptAction.showToast({ message: 'AI 历史已清空', duration: 1500 });
   }
 
   private scrollToBottom(): void {
@@ -114,10 +201,57 @@ struct AIAssistantPage {
     .alignItems(HorizontalAlign.Start).margin({ bottom: 6 })
   }
 
+  @Builder
+  private historyPanel() {
+    Column() {
+      Row() {
+        Text('历史对话').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333333').layoutWeight(1)
+        Text('清空').fontSize(14).fontColor('#D64545').onClick(() => this.clearHistory())
+      }.width('100%').margin({ bottom: 12 })
+      if (this.historySessions.length === 0) {
+        Column() {
+          Text('还没有保存的对话').fontSize(16).fontColor('#888888')
+          Text('完成一次 AI 问答后，会自动保存在这里').fontSize(13).fontColor('#AAAAAA').margin({ top: 8 })
+        }.width('100%').padding({ top: 80 }).alignItems(HorizontalAlign.Center)
+      } else {
+        List() {
+          ForEach(this.historySessions, (session: AIHistorySession) => {
+            ListItem() {
+              Row() {
+                Column() {
+                  Text(session.title).fontSize(16).fontColor('#333333').maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                  Text(`${new Date(session.updatedAt).toLocaleString()} · ${session.messages.length} 条消息`)
+                    .fontSize(12).fontColor('#999999').margin({ top: 6 })
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                Text('›').fontSize(24).fontColor('#BBBBBB')
+              }.width('100%').padding(14).backgroundColor(Color.White).borderRadius(12)
+                .onClick(() => this.restoreHistory(session))
+            }.margin({ bottom: 10 })
+          }, (session: AIHistorySession) => session.id)
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+      }
+      Button('新建对话').width('100%').height(44).fontColor('#1EC98D').backgroundColor(Color.White)
+        .border({ width: 1, color: '#1EC98D' }).borderRadius(10).margin({ top: 12 }).onClick(() => this.newConversation())
+    }.width('100%').layoutWeight(1).padding(16).backgroundColor('#F5F6F8')
+  }
+
   build() {
     Column() {
       HotFeatureTopBar({ title: 'AI问答' })
 
+      Row() {
+        Text(this.historyVisible ? '返回对话' : '历史对话').fontSize(14).fontColor('#1EC98D')
+          .onClick(() => { this.historyVisible ? this.historyVisible = false : this.openHistory(); })
+        Blank().layoutWeight(1)
+        if (!this.historyVisible && this.messages.length > 0) {
+          Text('新对话').fontSize(14).fontColor('#1EC98D').onClick(() => this.newConversation())
+        }
+      }.width('100%').height(42).padding({ left: 16, right: 16 }).backgroundColor(Color.White)
+
+      if (this.historyVisible) {
+        this.historyPanel()
+      } else {
       List({ scroller: this.listScroller }) {
         if (this.messages.length === 0) {
           ListItem() {
@@ -199,33 +333,48 @@ struct AIAssistantPage {
           .height(44).margin({ left: 10 }).backgroundColor('#1EC98D')
           .onClick(() => this.ask());
       }.width('100%').padding(12).backgroundColor(Color.White);
+      }
     }.width('100%').height('100%').backgroundColor('#F5F6F8');
   }
 
   private async ask(): Promise<void> {
     const question = this.question.trim();
     if (!question || this.loading) return;
+    // 保持请求方法可独立测试，也兼容旧页面实例没有历史字段的情况。
+    const history = typeof this.apiHistory === 'function' ? this.apiHistory() : [];
+    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+      this.currentHistoryOwner = await this.historyStore.ownerId();
+    }
+    if (!this.currentHistoryId) {
+      this.currentHistoryId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      this.currentHistoryCreatedAt = Date.now();
+    }
     const message: AiChatMessage = { id: ++this.nextMessageId, role: 'user', text: question };
     this.messages = this.messages.concat([message]);
     this.question = '';
-    await this.requestAnswer(question, ++this.nextMessageId, false);
+    await this.requestAnswer(question, ++this.nextMessageId, false, history);
   }
 
   private async retryAnswer(id: number): Promise<void> {
     if (this.loading) return;
     const message = this.messages.find((item: AiChatMessage) => item.id === id && item.failed === true);
     const question = message?.question;
-    if (question) await this.requestAnswer(question, id, true);
+    if (question) {
+      const index = this.messages.findIndex((item: AiChatMessage) => item.id === id);
+      const previous = index >= 0 ? this.messages.slice(0, index) : this.messages;
+      const history = typeof this.apiHistory === 'function' ? this.apiHistory(previous) : [];
+      await this.requestAnswer(question, id, true, history);
+    }
   }
 
-  private async requestAnswer(question: string, id: number, replace: boolean): Promise<void> {
+  private async requestAnswer(question: string, id: number, replace: boolean, history: AIChatTurn[] = []): Promise<void> {
     const generation = ++this.requestGeneration;
     this.loading = true;
     try {
       if (!replace) this.scrollToBottom();
       let result: AiChatMessage;
       try {
-        const answer = await AIApi.chat(question);
+        const answer = await AIApi.chat(question, history);
         if (generation !== this.requestGeneration) return;
         result = { id, role: 'ai', text: answer };
         this.serviceAvailable = true;
@@ -239,6 +388,7 @@ struct AIAssistantPage {
       this.messages = replace
         ? this.messages.map((item: AiChatMessage) => item.id === id ? result : item)
         : this.messages.concat([result]);
+      if (!result.failed && typeof this.persistHistory === 'function') await this.persistHistory();
       if (result.failed) promptAction.showToast({ message: result.text, duration: 2000 });
     } finally {
       if (generation === this.requestGeneration) {

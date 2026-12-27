@@ -6,7 +6,7 @@ import { AppStorage } from '../store/AppStorage';
 
 const TAG = 'HttpRequest';
 
-export type HttpMethod = 'GET' | 'POST' | 'PUT';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 export interface RequestResult<T> {
   response: http.HttpResponse;
@@ -99,7 +99,8 @@ export class HttpRequest {
 
       let requestUrl = url;
       let requestMethod = method === 'GET' ? http.RequestMethod.GET
-        : (method === 'PUT' ? http.RequestMethod.PUT : http.RequestMethod.POST);
+        : (method === 'PUT' ? http.RequestMethod.PUT
+          : (method === 'DELETE' ? http.RequestMethod.DELETE : http.RequestMethod.POST));
       // 代理请求会把原始 header（可能含令牌/Cookie）打包进 body，
       // 所以要在改写之前先判断是否敏感。
       let secureRequest = HttpRequest.needsSecure(options, header);
@@ -247,6 +248,14 @@ export class HttpRequest {
       rawBody: jsonBody,
       secure
     });
+  }
+
+  static async delete<T>(
+    url: string,
+    extraHeaders?: Record<string, string>,
+    secure: boolean = false,
+  ): Promise<RequestResult<T>> {
+    return HttpRequest.request<T>(url, 'DELETE', { headers: extraHeaders, secure });
   }
 }
 
