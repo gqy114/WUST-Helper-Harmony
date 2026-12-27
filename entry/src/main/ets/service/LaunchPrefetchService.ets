@@ -16,6 +16,7 @@ import { TeachingSessionService } from './TeachingSessionService';
 import { CourseApi } from '../net/CourseApi';
 import { HomeContentApi } from '../net/HomeContentApi';
 import { CourseData } from '../model/CourseModel';
+import { mergeCustomCourses } from '../model/CourseEditModel';
 
 const TAG = 'LaunchPrefetch';
 /** 预取完成后这段时间内，课表页直接使用预取结果，不再重复请求。 */
@@ -82,17 +83,6 @@ export class LaunchPrefetchService {
     return await storage.getCurrentArchiveId() === 'mine';
   }
 
-  private static sameCourse(left: CourseData, right: CourseData): boolean {
-    return left.courseName === right.courseName &&
-      (left.teacher || '') === (right.teacher || '') &&
-      (left.location || '') === (right.location || '') &&
-      (left.classNo || '') === (right.classNo || '') &&
-      left.dayOfWeek === right.dayOfWeek &&
-      left.startPeriod === right.startPeriod &&
-      left.endPeriod === right.endPeriod &&
-      (left.weekRanges || '') === (right.weekRanges || '');
-  }
-
   /** 预算课表：写进本地存档，课表页 mount 后立刻有数据。 */
   private static async prefetchCourse(storage: AppStorage): Promise<void> {
     // 先同步记下版本号，再读账号/学期：期间任何切号或切学期都会让它对不上。
@@ -129,17 +119,12 @@ export class LaunchPrefetchService {
       return;
     }
     if (list.length === 0 || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
-    // 手动添加/编辑的课程按学期保存在单独列表中，预取覆盖 currentCourses 前必须合并回来。
+    // 手动添加/编辑的课程按学期保存在单独列表中，预取覆盖 currentCourses 前必须合并回来；
+    // 编辑过的教务课用自定义版本替换原课，避免冷启动时原课与副本同时出现。
     try {
       const custom: CourseData[] = await storage.getCustomCourses();
       if (!(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
-      for (let i = 0; i < custom.length; i++) {
-        let exists = false;
-        for (let j = 0; j < list.length; j++) {
-          if (LaunchPrefetchService.sameCourse(list[j], custom[i])) { exists = true; break; }
-        }
-        if (!exists) list.push(custom[i]);
-      }
+      list = mergeCustomCourses(list, custom);
     } catch {
       // 读取自定义课程失败不影响预取的教务课表。
     }

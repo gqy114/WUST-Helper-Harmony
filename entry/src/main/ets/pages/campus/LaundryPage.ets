@@ -176,7 +176,12 @@ struct LaundryPage {
       const result: Record<string, string[]> = {};
       let hasError = false;
       await Promise.all(ids.map(async (id: string): Promise<void> => {
-        try { result[id] = await CampusHomeApi.machines(id); } catch { hasError = true; }
+        try {
+        const machines = await CampusHomeApi.machines(id);
+        // 后端异常时可能返回对象/空值；非法结构按空列表处理，避免 legacyState 的 includes 抛错。
+        result[id] = Array.isArray(machines)
+          ? machines.filter((name: string): boolean => typeof name === 'string') : [];
+      } catch { hasError = true; }
       }));
       if (!this.current()) return;
       this.legacySnapshots = result;

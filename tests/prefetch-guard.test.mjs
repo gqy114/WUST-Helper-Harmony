@@ -144,6 +144,20 @@ async function createService(scenario) {
   const model = new SyntheticModule(['CourseData'], function () {
     this.setExport('CourseData', undefined);
   });
+  // 预取会把按学期保存的自定义课程合并回课表；这里用等价的最小实现，
+  // 合并语义本身由 course-edit-model / course-custom-store 覆盖。
+  const editModel = new SyntheticModule(['mergeCustomCourses'], function () {
+    this.setExport('mergeCustomCourses', (serverCourses, customCourses) => {
+      if (!customCourses || customCourses.length === 0) return serverCourses.slice();
+      const key = (course) => [course.courseName, course.teacher, course.location, course.classNo || '',
+        course.dayOfWeek, course.startPeriod, course.endPeriod, course.weekRanges].join('|');
+      const result = serverCourses.slice();
+      for (const custom of customCourses) {
+        if (!result.some((item) => key(item) === key(custom))) result.push(custom);
+      }
+      return result;
+    });
+  });
   const reminders = new SyntheticModule(['CourseReminderService'], function () {
     this.setExport('CourseReminderService', { refreshInBackground() {} });
   });
@@ -155,6 +169,7 @@ async function createService(scenario) {
     if (name === '../net/CourseApi') return courseApi;
     if (name === '../net/HomeContentApi') return homeApi;
     if (name === '../model/CourseModel') return model;
+    if (name === '../model/CourseEditModel') return editModel;
     if (name === './CourseReminderService') return reminders;
     throw new Error(`Unexpected import: ${name}`);
   });

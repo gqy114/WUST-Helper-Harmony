@@ -22,6 +22,8 @@ export interface CourseData {
   classNo?: string;
   /** 用户手动添加或编辑的课程；教务处刷新时会保留（对应 Android isDefault=IS_MYSELF）。 */
   isCustom?: boolean;
+  /** 来源课程键：编辑教务课程时记录原课身份，刷新时用自定义版本替换原课，避免原课与副本并存。 */
+  originKey?: string;
 }
 
 /**

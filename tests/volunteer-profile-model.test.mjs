@@ -58,11 +58,33 @@ test('资料草稿把数字字段转为文本，多选意向转数字数组并�
   assert.equal(result.nationId, 1);
 });
 
-test('未修改时只按安卓习惯提交门牌号，不携带其他字段', () => {
+test('未修改时不提交任何字段（门牌号不再恒定提交）', () => {
   const profile = baseProfile();
   const plan = buildProfileSavePlan(profile, draft(profile));
   assert.equal(plan.error, '');
-  assert.deepEqual(plan.changes, { dormitoryHouseNum: 305 });
+  assert.deepEqual(plan.changes, {});
+});
+
+test('存量门牌号为空/非纯数字时，只改手机号也能保存', () => {
+  for (const stored of ['', '东101', '30A', '12']) {
+    const profile = { ...baseProfile(), dormitoryHouseNum: stored };
+    const current = draft(profile);
+    current.phone = '13900000000';
+    const plan = buildProfileSavePlan(profile, current);
+    assert.equal(plan.error, '', `存量门牌号 ${stored} 不应阻塞其他字段保存`);
+    assert.deepEqual(plan.changes, { phone: '13900000000' });
+    assert.equal(plan.changes.dormitoryHouseNum, undefined, '未修改的门牌号不应被归一化重写');
+  }
+});
+
+test('修改门牌号时仍要求 >= 100 的纯数字；修改楼层仍需整数', () => {
+  const profile = { ...baseProfile(), dormitoryHouseNum: '' };
+  const invalidRoom = draft(profile);
+  invalidRoom.dormitoryHouseNum = '12';
+  assert.equal(buildProfileSavePlan(profile, invalidRoom).error, '请填写完整的宿舍门牌号');
+  const validRoom = draft(profile);
+  validRoom.dormitoryHouseNum = '1203';
+  assert.equal(buildProfileSavePlan(profile, validRoom).changes.dormitoryHouseNum, 1203);
 });
 
 test('只提交变化字段并 trim，未变化的选择不提交', () => {
@@ -79,7 +101,6 @@ test('只提交变化字段并 trim，未变化的选择不提交', () => {
     nativePlace: '湖北黄冈',
     nationId: 2,
     serverIntention: [2],
-    dormitoryHouseNum: 305,
   });
 });
 
@@ -156,7 +177,7 @@ test('服务意向按集合比较，顺序不同不算修改；勾选变化时�
   const profile = baseProfile();
   const reordered = draft(profile);
   reordered.serverIntention = [2, 1];
-  assert.deepEqual(buildProfileSavePlan(profile, reordered).changes, { dormitoryHouseNum: 305 });
+  assert.deepEqual(buildProfileSavePlan(profile, reordered).changes, {});
 
   const changed = draft(profile);
   changed.serverIntention = [1, 3, 4];

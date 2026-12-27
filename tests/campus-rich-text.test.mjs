@@ -47,3 +47,14 @@ test('真实 <br> 仍换行，未知 HTML 标签仍被剥离', async () => {
   assert.equal(parse('第一行<br>第二行').map(run => run.text).join(''), '第一行\n第二行');
   assert.equal(parse('a<span class="x">b</span>c').map(run => run.text).join(''), 'abc');
 });
+
+test('普通尖括号文本不会被当成标签剥掉', async () => {
+  const parse = await loadParser();
+  // 标题/正文里的比较运算、商品描述、领养信息都是普通文本
+  for (const text of ['9<10>8 出售', '求领养 <3个月小猫> 一只', 'a < b > c', '单价<50>元']) {
+    assert.equal(parse(text).map(run => run.text).join(''), text, `${text} 不应丢字`);
+    assert.equal(parse(text).some(run => run.bold || run.italic || run.underline || run.strike), false);
+  }
+  // 仍能识别真实标签：<b> 粗体、<br> 换行
+  assert.equal(parse('<b>加粗</b>9<10>8').map(run => run.text).join(''), '加粗9<10>8');
+});

@@ -1,5 +1,6 @@
 import { HomeworkStore } from '../../service/HomeworkStore';
 import { CourseReminderService } from '../../service/CourseReminderService';
+import { GradeStore } from '../../store/GradeStore';
 /**
  * MinePage — 个人中心主页面
  *
@@ -283,6 +284,8 @@ struct MinePage {
     if (!cleared) throw new Error('登录状态已变更，请重试');
     await TeachingEvaluationReminder.cancel();
     CourseStore.getInstance().setCourses([]);
+    // 成绩单例是进程级的：退出登录必须清空，否则下一个账号的图表/奖学金可能读到旧数据。
+    GradeStore.getInstance().clear();
     CourseReminderService.refreshInBackground();
     await StorageUtil.clearLoginInfo();
   }

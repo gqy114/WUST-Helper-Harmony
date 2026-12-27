@@ -921,16 +921,65 @@ export class AppStorage {
     return `customCourses_${encodeURIComponent(studentId)}_${encodeURIComponent(semester)}`;
   }
 
+  /** 把任意周次写法（"1-16" / "1,3,5" / "1-16单"）归一化，避免仅写法不同被当成不同课程。 */
+  private static normalizeWeekRanges(weekRanges: string): string {
+    let text = (weekRanges || '').split(' ').join('').split('周').join('').split('第').join('');
+    if (text.length === 0) return '';
+    const weeks: number[] = [];
+    const parts: string[] = text.split(',');
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part.length === 0) continue;
+      const dash = part.indexOf('-');
+      if (dash > 0) {
+        const start = parseInt(part.substring(0, dash));
+        const end = parseInt(part.substring(dash + 1));
+        if (isNaN(start) || isNaN(end) || start > end) continue;
+        for (let week = Math.max(1, start); week <= Math.min(25, end); week++) {
+          if (part.indexOf('单') >= 0 && week % 2 === 0) continue;
+          if (part.indexOf('双') >= 0 && week % 2 === 1) continue;
+          if (weeks.indexOf(week) < 0) weeks.push(week);
+        }
+      } else {
+        const week = parseInt(part);
+        if (!isNaN(week) && week >= 1 && week <= 25 && weeks.indexOf(week) < 0) weeks.push(week);
+      }
+    }
+    weeks.sort((left: number, right: number) => left - right);
+    const ranges: string[] = [];
+    let rangeStart = 0;
+    let rangeEnd = 0;
+    let open = false;
+    for (let k = 0; k < weeks.length; k++) {
+      const week = weeks[k];
+      if (open && week === rangeEnd + 1) {
+        rangeEnd = week;
+        continue;
+      }
+      if (open) ranges.push(rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}-${rangeEnd}`);
+      rangeStart = week;
+      rangeEnd = week;
+      open = true;
+    }
+    if (open) ranges.push(rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}-${rangeEnd}`);
+    return ranges.join(',');
+  }
+
+  /** 课程身份键：忽略颜色与 isCustom，周次按归一化结果比较。 */
+  private static courseKey(course: CourseData): string {
+    return [course.courseName.trim(), (course.teacher || '').trim(), (course.location || '').trim(),
+      (course.classNo || '').trim(), `${course.dayOfWeek}`, `${course.startPeriod}`, `${course.endPeriod}`,
+      AppStorage.normalizeWeekRanges(course.weekRanges || '')].join('|');
+  }
+
+  private static courseOrigin(course: CourseData): string {
+    return course.originKey && course.originKey.length > 0 ? course.originKey : AppStorage.courseKey(course);
+  }
+
+  /** 是否是“同一门课”：来源相同或内容相同（编辑教务课程后原课与副本都能命中）。 */
   private isSameCourseForEdit(left: CourseData, right: CourseData): boolean {
-    return left.courseName === right.courseName &&
-      (left.teacher || '') === (right.teacher || '') &&
-      (left.location || '') === (right.location || '') &&
-      (left.classNo || '') === (right.classNo || '') &&
-      left.dayOfWeek === right.dayOfWeek &&
-      left.startPeriod === right.startPeriod &&
-      left.endPeriod === right.endPeriod &&
-      (left.weekRanges || '') === (right.weekRanges || '') &&
-      (left.isCustom === true) === (right.isCustom === true);
+    return AppStorage.courseOrigin(left) === AppStorage.courseOrigin(right) ||
+      AppStorage.courseKey(left) === AppStorage.courseKey(right);
   }
 
   /** 读取当前账号、当前学期手动添加/编辑的课程。 */
@@ -997,7 +1046,13 @@ export class AppStorage {
     });
   }
 
-  /** 删除当前课表中的一条课程；自定义课程和实验课会同步清理各自缓存。 */
+  /**
+   * 删除当前课表中的课程。
+   *
+   * 编辑过的教务课会同时存在「教务原课」与「自定义副本」两条记录，删除时必须一次清掉所有
+   * 匹配记录（否则界面提示已删除、色块仍在），并且无论目标是否 isCustom 都要清理自定义缓存，
+   * 否则下一次刷新会把删掉的课合并回来。
+   */
   async deleteCourseFromCurrent(course: CourseData): Promise<boolean> {
     const sessionEpoch = this.sessionEpoch;
     const dataEpoch = this.courseDataEpoch;
@@ -1005,45 +1060,53 @@ export class AppStorage {
       if (!this.isSessionCurrent(sessionEpoch) || !this.isCourseDataCurrent(dataEpoch)) return false;
       if (await this.getCurrentArchiveId() !== 'mine' || !this.isCourseDataCurrent(dataEpoch)) return false;
       const current = await this.readCurrentCoursesUnlocked('mine');
-      let index = -1;
+      const next: CourseData[] = [];
+      const removedExperiments: CourseData[] = [];
+      let removed = false;
       for (let i = 0; i < current.length; i++) {
-        if (this.isSameCourseForEdit(current[i], course)) { index = i; break; }
+        if (this.isSameCourseForEdit(current[i], course)) {
+          removed = true;
+          if (this.isPhysicalExperimentCourse(current[i])) removedExperiments.push(current[i]);
+          continue;
+        }
+        next.push(current[i]);
       }
-      if (index < 0) return false;
-      const target = current[index];
-      const next = current.slice();
-      next.splice(index, 1);
-      if (this.isPhysicalExperimentCourse(target)) {
+      if (!removed) return false;
+      if (removedExperiments.length > 0) {
         const experiments = await this.readPhysicalExperimentCoursesUnlocked('mine');
         const kept: CourseData[] = [];
-        let removedExperiment = false;
         for (let i = 0; i < experiments.length; i++) {
-          if (!removedExperiment && this.isSamePhysicalExperiment(experiments[i], target)) {
-            removedExperiment = true;
-            continue;
+          let dropped = false;
+          for (let j = 0; j < removedExperiments.length; j++) {
+            if (this.isSamePhysicalExperiment(experiments[i], removedExperiments[j])) {
+              dropped = true;
+              break;
+            }
           }
-          kept.push(experiments[i]);
+          if (!dropped) kept.push(experiments[i]);
         }
         if (!this.isCourseDataCurrent(dataEpoch)) return false;
         await this.writePhysicalExperimentCoursesUnlocked(kept, 'mine', dataEpoch);
         if (!this.isCourseDataCurrent(dataEpoch)) return false;
       }
-      if (target.isCustom) {
-        const sid = (await this.getStudentId()).trim();
-        const semester = (await this.getSemester()).trim();
-        if (!sid || !semester) return false;
+      const sid = (await this.getStudentId()).trim();
+      const semester = (await this.getSemester()).trim();
+      if (sid && semester) {
         const customKey = await this.customCoursesKey(sid, semester);
         const custom = await this.getStoredCourses(customKey);
         const nextCustom: CourseData[] = [];
-        let removedCustom = false;
+        let customChanged = false;
         for (let i = 0; i < custom.length; i++) {
-          if (!removedCustom && this.isSameCourseForEdit(custom[i], target)) {
-            removedCustom = true;
+          if (this.isSameCourseForEdit(custom[i], course)) {
+            customChanged = true;
             continue;
           }
           nextCustom.push(custom[i]);
         }
-        await this.putStr(customKey, JSON.stringify(nextCustom));
+        if (customChanged) {
+          await this.putStr(customKey, JSON.stringify(nextCustom));
+          if (!this.isCourseDataCurrent(dataEpoch)) return false;
+        }
       }
       if (!this.isCourseDataCurrent(dataEpoch)) return false;
       this.courseCacheMarker = `manual_remove_${Date.now()}`;
@@ -1240,6 +1303,38 @@ export class AppStorage {
   }
 
   /**
+   * 教务刷新写入：只有缓存标记仍等于刷新开始读取时的标记才覆盖。
+   *
+   * 刷新会在写入队列外先读 currentCourses + 自定义课程再整体写回；若期间用户保存/删除课程，
+   * 那里会写入新的标记，此处检测到变化就放弃旧快照，避免把刚保存的课程覆盖掉。
+   */
+  async setCurrentCoursesIfMarker(value: CourseData[], expectedMarker: string,
+    expectedArchive: string = 'mine'): Promise<boolean> {
+    const epochAtStart = this.courseDataEpoch;
+    return this.enqueueCourseWrite(async (): Promise<boolean> => {
+      if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return false;
+      if (this.courseCacheMarker !== expectedMarker) return false;
+      const archiveId = await this.getCurrentArchiveId();
+      if (archiveId !== expectedArchive) return false;
+      const savedExperiments = await this.readPhysicalExperimentCoursesUnlocked(archiveId);
+      const incomingExperiments: CourseData[] = [];
+      for (let i = 0; i < value.length; i++) {
+        if (this.isPhysicalExperimentCourse(value[i])) incomingExperiments.push(value[i]);
+      }
+      const experiments = this.mergePhysicalExperiments(savedExperiments, incomingExperiments);
+      if (!this.isCourseDataCurrent(epochAtStart)) return false;
+      await this.writePhysicalExperimentCoursesUnlocked(experiments, archiveId, epochAtStart);
+      if (!this.isCourseDataCurrent(epochAtStart)) return false;
+      if (await this.getCurrentArchiveId() !== expectedArchive) return false;
+      if (this.courseCacheMarker !== expectedMarker) return false;
+      const merged = this.mergePhysicalExperiments(value, experiments);
+      this.courseCacheMarker = `refresh_${Date.now()}`;
+      await this.putStr('currentCourses', JSON.stringify(merged));
+      return this.isCourseDataCurrent(epochAtStart);
+    });
+  }
+
+  /**
    * 切换课表档案：实验课缓存必须一起替换成该档案自己的内容。
    * 否则切到别人的档案再切回来时，别人的实验课会留在全局缓存里、混进自己的课表。
    */
@@ -1307,12 +1402,16 @@ export class AppStorage {
   async removePhysicalExperimentCourses(): Promise<number> {
     return this.enqueueCourseWrite(async () => {
       const archiveId = await this.getCurrentArchiveId();
-      const current = archiveId.startsWith('shared_') ? await this.readCurrentCoursesUnlocked(archiveId)
-        : await this.getStoredCourses('currentCourses');
+      // 始终从当前档案读取合并后的课表。我的课表中的实验课可能只存在
+      // 在按账号隔离的 physicalExperimentCourses_* 缓存里，不能只读全局
+      // currentCourses，否则删除会返回 0，独立缓存也不会被清理。
+      const current = await this.readCurrentCoursesUnlocked(archiveId);
       const remaining: CourseData[] = [];
       let removed = 0;
       for (let i = 0; i < current.length; i++) {
-        if (this.isPhysicalExperimentCourse(current[i])) {
+        // 用户手动添加/编辑的课程属于用户数据，即使名字像实验课也不能被「移除实验课」清掉，
+        // 否则移除后它们还会从自定义列表合并回来，表现为删不掉。
+        if (this.isPhysicalExperimentCourse(current[i]) && current[i].isCustom !== true) {
           removed++;
           continue;
         }
@@ -1347,7 +1446,9 @@ export class AppStorage {
       if (archivesChanged) {
         await this.putStr(await this.archiveKey('courseArchives'), JSON.stringify(archives));
       }
-      await this.putStr('currentCourses', JSON.stringify(remaining));
+      // 共享档案已经在上面的 archives 数据中更新，不能把共享内容写入
+      // 全局 currentCourses，否则会覆盖“我的课表”。
+      if (archiveId === 'mine') await this.putStr('currentCourses', JSON.stringify(remaining));
       return removed;
     });
   }

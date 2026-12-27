@@ -47,15 +47,29 @@ interface BookTradeExtra extends SecondhandContactFields {
   bookLocation?: string; book_location?: string;
 }
 export class SecondHandBookApi {
+  /** 读接口统一校验：网关错误页不是 JSON，没有 code，只判 code 会把失败当成空列表。 */
+  private static ensureRead(status: number, code: number | undefined, message: string | undefined, fallback: string): void {
+    if (status < 200 || status >= 300) {
+      throw new Error(message || `${fallback}（HTTP ${status}）`);
+    }
+    if (code !== undefined && code !== 0 && code !== 200 && code !== 10000 && code !== 11000) {
+      throw new Error(message || fallback);
+    }
+  }
   private static async headers(): Promise<Headers> { const token = await AppStorage.getInstance().getAppAuthAccessToken(); return { Authorization: `Bearer ${token}`, Platform: 'android', Accept: 'application/json' }; }
   static async feed(keyword: string = '', category: string = '', major: string = '', page: number = 1, limit: number = 20): Promise<SecondhandListing[]> {
     const query = `?page=${page}&limit=${limit}&keyword=${encodeURIComponent(keyword)}&category=${encodeURIComponent(category)}${major.length > 0 ? `&major=${encodeURIComponent(major)}` : ''}`;
     const response = await HttpRequest.get<Response<SecondhandListing[] | ListingPage>>(`https://lyzyy.love:8081/api/v1/secondhand/listings${query}`, await SecondHandBookApi.headers());
+    SecondHandBookApi.ensureRead(response.response.responseCode, response.data.code, response.data.message, '二手书列表加载失败');
     const data = response.data.data;
     const values: SecondhandListing[] = Array.isArray(data) ? data : (data?.items || data?.list || data?.listings || data?.records || data?.content || data?.data || []);
     return values.map((item: SecondhandListing) => SecondHandBookApi.normalizeListing(item));
   }
-  static async categories(): Promise<string[]> { const response = await HttpRequest.get<Response<string[]>>('https://lyzyy.love:8081/api/v1/secondhand/categories', await SecondHandBookApi.headers()); return Array.isArray(response.data.data) ? response.data.data : []; }
+  static async categories(): Promise<string[]> {
+    const response = await HttpRequest.get<Response<string[]>>('https://lyzyy.love:8081/api/v1/secondhand/categories', await SecondHandBookApi.headers());
+    SecondHandBookApi.ensureRead(response.response.responseCode, response.data.code, response.data.message, '分类加载失败');
+    return Array.isArray(response.data.data) ? response.data.data : [];
+  }
 
   /** 社区二手书帖子不会在普通详情中返回联系方式，需要单独按帖子 ID 获取。 */
   static async communityContact(postId: number): Promise<string> {
@@ -276,20 +290,26 @@ export class SecondHandBookApi {
       sellerAvatar: post.avatarUrl, avatarUrl: post.avatarUrl, college: post.college, redFlowers: post.redFlowers, replies });
   }
 
+  /**
+   * 社区二手书帖子：后端的板块名有多个历史别名（book_trade / book-trade / book …），
+   * 每个别名是独立分页游标，因此一页要并发查所有别名再按 id 去重。
+   * 并发而不是串行，翻页时也不再是一次 5 个请求排队等待。
+   */
   static async communityFeed(page: number = 1): Promise<SecondhandListing[]> {
     const tags: string[] = ['book_trade', 'book-trade', 'book', 'secondhand', 'second_hand_book'];
+    const lists: CampusWallPost[][] = await Promise.all(tags.map((tag: string): Promise<CampusWallPost[]> =>
+      CampusWallApi.list(page, tag).catch((): CampusWallPost[] => [])));
     const result: SecondhandListing[] = [];
     const seen: Set<number> = new Set<number>();
-    for (const tag of tags) {
-      try {
-        const posts = await CampusWallApi.list(page, tag);
-        posts.forEach((post: CampusWallPost) => {
-          const id = post.id || 0;
-          if (id <= 0 || seen.has(id)) return;
-          seen.add(id);
-          result.push(SecondHandBookApi.fromCommunityPost(post));
-        });
-      } catch {}
+    for (let i = 0; i < lists.length; i++) {
+      const posts: CampusWallPost[] = lists[i];
+      if (!Array.isArray(posts)) continue;
+      posts.forEach((post: CampusWallPost) => {
+        const id = post.id || 0;
+        if (id <= 0 || seen.has(id)) return;
+        seen.add(id);
+        result.push(SecondHandBookApi.fromCommunityPost(post));
+      });
     }
     return result;
   }
@@ -378,20 +398,28 @@ export class SecondHandBookApi {
       throw new Error(message || '留言发送失败，请稍后重试');
     }
   }
+  /** 写接口先判 HTTP 状态：网关错误页不是 JSON，没有 code，只判 code 会把失败当成功。 */
+  private static ensureWriteStatus(status: number, message: string | undefined, fallback: string): void {
+    if (status < 200 || status >= 300) {
+      throw new Error(message || `${fallback}（HTTP ${status}）`);
+    }
+  }
   static async removeListing(listingId: number): Promise<void> {
     const response = await HttpRequest.postJson<Response<Object>>(
       `https://lyzyy.love:8081/api/v1/secondhand/listings/${listingId}/status`,
       { status: 'removed' }, await SecondHandBookApi.headers());
-    const code = response.data.code;
-    if (code !== undefined && code !== 0 && code !== 200) throw new Error(response.data.message || 'remove listing failed');
+    const body = response.data;
+    const message = body && typeof body === 'object' ? body.message : undefined;
+    SecondHandBookApi.ensureWriteStatus(response.response.responseCode, message, '下架失败，请稍后重试');
+    if (!body || typeof body !== 'object') throw new Error('下架失败，请稍后重试');
+    const code = body.code;
+    if (code !== undefined && code !== 0 && code !== 200) throw new Error(body.message || 'remove listing failed');
   }
   static async majors(): Promise<string[]> {
     // 专业数据来自校园社区二手书接口。旧的 /secondhand/majors 路由未部署，
     // 请求它只会得到 404，页面随后把异常吞掉并表现为专业列表为空。
     const response = await HttpRequest.get<Response<MajorValue[] | MajorPage>>('https://lyzyy.love:8081/api/v1/campus-wall/book-trade/majors', await SecondHandBookApi.headers());
-    if (response.data.code !== undefined && response.data.code !== 0 && response.data.code !== 200) {
-      throw new Error(response.data.message || 'major list load failed');
-    }
+    SecondHandBookApi.ensureRead(response.response.responseCode, response.data.code, response.data.message, '专业列表加载失败');
     const data = response.data.data;
     let values: MajorValue[] = [];
     if (Array.isArray(data)) values = data;
@@ -410,8 +438,12 @@ export class SecondHandBookApi {
     const headers = await SecondHandBookApi.headers();
     const recognize: RecognizeRequest = { isbn, title, author, publisher, edition, category: major, coverUrl: '', listPrice: 0, ocrRaw: '', source: 'manual' };
     const recognized = await HttpRequest.postRawJson<Response<RecognizeData>>('https://lyzyy.love:8081/api/v1/secondhand/recognize', JSON.stringify(recognize), headers);
-    const bookId = recognized.data.data?.book?.id || 0;
-    if (bookId <= 0) throw new Error(recognized.data.message || 'book recognize failed');
+    const recognizedBody = recognized.data;
+    const recognizedMessage = recognizedBody && typeof recognizedBody === 'object' ? recognizedBody.message : undefined;
+    SecondHandBookApi.ensureWriteStatus(recognized.response.responseCode, recognizedMessage, '书籍信息识别失败，请稍后重试');
+    if (!recognizedBody || typeof recognizedBody !== 'object') throw new Error('书籍信息识别失败，请稍后重试');
+    const bookId = recognizedBody.data?.book?.id || 0;
+    if (bookId <= 0) throw new Error(recognizedBody.message || 'book recognize failed');
     const details: string[] = [];
     if (major.trim()) details.push(`适用专业：${major.trim()}`);
     if (campus.trim()) details.push(`面交校区：${campus.trim()}`);
@@ -420,6 +452,10 @@ export class SecondHandBookApi {
     const listing: ListingRequest = { bookId, price, condition, note: details.join('\n'), images,
       contact: contactType.trim() ? `${contactType.trim()}：${contact.trim()}` : contact.trim(), ocrRaw: '' };
     const result = await HttpRequest.postRawJson<Response<SecondhandListing>>('https://lyzyy.love:8081/api/v1/secondhand/listings', JSON.stringify(listing), headers);
-    if (result.data.code !== undefined && result.data.code !== 0 && result.data.code !== 200) throw new Error(result.data.message || 'publish failed');
+    const resultBody = result.data;
+    const resultMessage = resultBody && typeof resultBody === 'object' ? resultBody.message : undefined;
+    SecondHandBookApi.ensureWriteStatus(result.response.responseCode, resultMessage, '发布失败，请稍后重试');
+    if (!resultBody || typeof resultBody !== 'object') throw new Error('发布失败，请稍后重试');
+    if (resultBody.code !== undefined && resultBody.code !== 0 && resultBody.code !== 200) throw new Error(resultBody.message || 'publish failed');
   }
 }

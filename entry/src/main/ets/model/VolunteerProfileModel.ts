@@ -161,15 +161,18 @@ export function sameNumberList(left: number[], right: number[]): boolean {
 
 /**
  * 生成保存请求：
- * - 校验门牌号（必须 >= 100）、校区/省份变更后必须选择对应宿舍楼/城市、楼层必须是整数；
- * - 只发送变化字段；门牌号与安卓一致始终提交；
+ * - 只校验用户真正改动的字段：门牌号改过才要求 >= 100 的纯数字，楼层改过才要求整数；
+ * - 校区/省份变更后必须选择对应宿舍楼/城市；
+ * - 只发送变化字段（未修改的空/非数字门牌号不会阻塞保存，也不会被归一化重写）；
  * - 多选服务意向按集合比较。
  */
 export function buildProfileSavePlan(profile: VolunteerProfile, draft: VolunteerProfileDraft): VolunteerProfileSavePlan {
   const changes: VolunteerProfileChanges = {};
+  const initialRoom: string = valueText(profile.dormitoryHouseNum).trim();
   const roomText: string = draft.dormitoryHouseNum.trim();
+  const roomChanged: boolean = roomText !== initialRoom;
   const roomNumber: number = Number(roomText);
-  if (!/^\d+$/.test(roomText) || roomNumber < 100) {
+  if (roomChanged && (!/^\d+$/.test(roomText) || roomNumber < 100)) {
     return { changes, error: '请填写完整的宿舍门牌号' };
   }
   const initialCampus: number = valueNumber(profile.campus);
@@ -221,7 +224,7 @@ export function buildProfileSavePlan(profile: VolunteerProfile, draft: Volunteer
     changes.serverIntention = draft.serverIntention.slice();
   }
 
-  // 安卓端同样始终提交完整门牌号（含未修改的原值）。
-  changes.dormitoryHouseNum = roomNumber;
+  // 门牌号只在修改后提交：后端存量是空值/非纯数字的账号也能只改手机号等字段。
+  if (roomChanged) changes.dormitoryHouseNum = roomNumber;
   return { changes, error: '' };
 }

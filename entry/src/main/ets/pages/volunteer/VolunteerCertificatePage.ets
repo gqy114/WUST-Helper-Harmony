@@ -49,37 +49,44 @@ struct VolunteerCertificatePage {
 
   private copyToUri(sourcePath: string, targetUri: string): void {
     const source = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
-    const target = fileIo.openSync(targetUri, fileIo.OpenMode.WRITE_ONLY);
+    // target 打开失败时也必须关闭 source，否则每次失败都泄漏一个文件描述符。
     try {
-      const chunk = new ArrayBuffer(64 * 1024);
-      let read = 0;
-      while ((read = fileIo.readSync(source.fd, chunk)) > 0) {
-        fileIo.writeSync(target.fd, chunk, { length: read });
+      const target = fileIo.openSync(targetUri, fileIo.OpenMode.WRITE_ONLY);
+      try {
+        const chunk = new ArrayBuffer(64 * 1024);
+        let read = 0;
+        while ((read = fileIo.readSync(source.fd, chunk)) > 0) {
+          fileIo.writeSync(target.fd, chunk, { length: read });
+        }
+      } finally {
+        fileIo.closeSync(target);
       }
     } finally {
       fileIo.closeSync(source);
-      fileIo.closeSync(target);
     }
   }
 
   private async saveCertificate(): Promise<void> {
     if (this.saving) return;
     this.saving = true;
+    // pixelMap 与临时文件都在方法级 finally 回收：中途任意一步抛异常（创建 packer、写文件等）
+    // 也不会泄漏解码图像或留下含姓名学号的缓存图。
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let path: string = '';
     try {
-      const pixelMap: image.PixelMap = await this.getUIContext().getComponentSnapshot().get('volunteerCertificate', {
+      pixelMap = await this.getUIContext().getComponentSnapshot().get('volunteerCertificate', {
         scale: 2,
         waitUntilRenderFinished: true
       });
-      let buffer: ArrayBuffer;
       const packer: image.ImagePacker = image.createImagePacker();
+      let buffer: ArrayBuffer;
       try {
         buffer = await packer.packing(pixelMap, { format: 'image/jpeg', quality: 100 });
       } finally {
         await packer.release().catch(() => {});
-        await pixelMap.release().catch(() => {});
       }
       const context = getContext(this) as common.UIAbilityContext;
-      const path = `${context.cacheDir}/volunteer_certificate_${Date.now()}.jpg`;
+      path = `${context.cacheDir}/volunteer_certificate_${Date.now()}.jpg`;
       const file = fileIo.openSync(path,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       try {
@@ -87,32 +94,32 @@ struct VolunteerCertificatePage {
       } finally {
         fileIo.closeSync(file);
       }
-      try {
-        const helper = photoAccessHelper.getPhotoAccessHelper(context);
-        const configs: photoAccessHelper.PhotoCreationConfig[] = [{
-          title: '志愿者证书',
-          fileNameExtension: 'jpg',
-          photoType: photoAccessHelper.PhotoType.IMAGE
-        }];
-        // SDK 要求传应用文件 URI，不能手拼 file:// + 路径。
-        const uris = await helper.showAssetsCreationDialog([fileUri.getUriFromPath(path)], configs);
-        if (!uris || uris.length === 0) {
-          promptAction.showToast({ message: '已取消保存', duration: 1500 });
-          return;
-        }
-        this.copyToUri(path, uris[0]);
-        promptAction.showToast({ message: '证书已生成并保存到相册！', duration: 1800 });
-      } finally {
+      const helper = photoAccessHelper.getPhotoAccessHelper(context);
+      const configs: photoAccessHelper.PhotoCreationConfig[] = [{
+        title: '志愿者证书',
+        fileNameExtension: 'jpg',
+        photoType: photoAccessHelper.PhotoType.IMAGE
+      }];
+      // SDK 要求传应用文件 URI，不能手拼 file:// + 路径。
+      const uris = await helper.showAssetsCreationDialog([fileUri.getUriFromPath(path)], configs);
+      if (!uris || uris.length === 0) {
+        promptAction.showToast({ message: '已取消保存', duration: 1500 });
+        return;
+      }
+      this.copyToUri(path, uris[0]);
+      promptAction.showToast({ message: '证书已生成并保存到相册！', duration: 1800 });
+    } catch (error) {
+      console.warn('VolunteerCertificatePage', `save certificate failed: ${JSON.stringify(error)}`);
+      promptAction.showToast({ message: '生成证书失败，请稍后重试', duration: 1800 });
+    } finally {
+      if (pixelMap) await pixelMap.release().catch(() => {});
+      if (path.length > 0) {
         try {
           await fileIo.unlink(path);
         } catch {
           // 临时文件清理失败不影响已经保存到相册的证书。
         }
       }
-    } catch (error) {
-      console.warn('VolunteerCertificatePage', `save certificate failed: ${JSON.stringify(error)}`);
-      promptAction.showToast({ message: '生成证书失败，请稍后重试', duration: 1800 });
-    } finally {
       this.saving = false;
     }
   }
