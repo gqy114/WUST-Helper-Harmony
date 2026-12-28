@@ -56,7 +56,9 @@ if ([string]::IsNullOrWhiteSpace($env:DEVECO_SDK_HOME) -or -not (Test-Path -Lite
 
 Push-Location $repoRoot
 try {
-    & $hvigor --stop-daemon *> $null
+    # hvigor 在没有可停止的守护进程时会向 stderr 输出提示，PowerShell 5.1
+    # 在 Stop 模式下会把该提示当成异常。停止失败不影响后续的全量构建。
+    & $hvigor --stop-daemon 1>$null 2>$null
     & $hvigor assembleHap --mode module -p 'product=default' -p "buildMode=$BuildMode"
     if ($LASTEXITCODE -ne 0) {
         throw "Hvigor build failed with exit code $LASTEXITCODE."

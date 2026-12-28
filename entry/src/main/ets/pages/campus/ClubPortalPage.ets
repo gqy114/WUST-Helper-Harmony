@@ -71,8 +71,8 @@ struct ClubPortalPage {
       try {
         const result = await ClubSpaceApi.followDelta(id, next.includes(id) ? 1 : -1);
         if (result.followers !== undefined) {
-          this.clubs = this.clubs.map((item: Club) => item.id === id ? { ...item, followers: result.followers } : item);
-          if (this.detail?.id === id) this.detail = { ...this.detail, followers: result.followers };
+          this.clubs = this.clubs.map((item: Club) => item.id === id ? this.withFollowers(item, result.followers as number) : item);
+          if (this.detail?.id === id) this.detail = this.withFollowers(this.detail, result.followers as number);
         }
       } catch {
         // 本地关注仍然保留。服务端同步失败时不伪造回滚，下一次进入页面会重新尝试。
@@ -90,6 +90,27 @@ struct ClubPortalPage {
 
   private portalClubs(): Club[] {
     return this.portalTab === 1 ? this.mineClubs : this.shownClubs();
+  }
+
+  private withFollowers(club: Club, followers: number): Club {
+    return {
+      id: club.id,
+      name: club.name,
+      description: club.description,
+      cover_image: club.cover_image,
+      college_name: club.college_name,
+      category_name: club.category_name,
+      tag: club.tag,
+      members: club.members,
+      followers,
+      contact: club.contact,
+      join_info: club.join_info
+    };
+  }
+
+  private isPortalEmpty(): boolean {
+    if (this.portalTab === 2) return this.applications.length === 0;
+    return this.portalClubs().length === 0;
   }
 
   private async load(club?: Club): Promise<void> {
@@ -145,10 +166,11 @@ struct ClubPortalPage {
       promptAction.showToast({ message: '请填写简介或申请说明', duration: 1800 }); return;
     }
     this.createBusy = true;
-    const levels: ClubCreatePayload['level'][] = ['school', 'college', 'personal'];
+    const level: 'college' | 'school' | 'personal' = this.createLevel === 1 ? 'college' :
+      this.createLevel === 2 ? 'personal' : 'school';
     try {
       await ClubSpaceApi.create({
-        name, level: levels[this.createLevel], college_name: this.createCollege.trim(),
+        name, level, college_name: this.createCollege.trim(),
         emoji: '', badge: '', description, evidence, image_url: ''
       });
       this.showCreate = false;
@@ -285,12 +307,10 @@ struct ClubPortalPage {
             ClubSpacePanel({ clubId: this.detail.id })
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           } else {
-            const records = this.portalClubs();
-            const empty = this.portalTab === 2 ? this.applications.length === 0 : records.length === 0;
-            if (!this.loading && !this.message && empty) {
+            if (!this.loading && !this.message && this.isPortalEmpty()) {
               Text(this.portalTab === 2 ? '暂无负责人申请记录' : this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
             }
-            ForEach(this.portalTab === 2 ? [] : records, (item: Club) => {
+            ForEach(this.portalTab === 2 ? [] : this.portalClubs(), (item: Club) => {
               Column() { this.summary(item, false) }.width('100%').onClick(() => { this.load(item); })
             }, (item: Club) => String(item.id))
             if (this.portalTab === 2) {

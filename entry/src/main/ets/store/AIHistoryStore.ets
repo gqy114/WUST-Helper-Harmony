@@ -26,7 +26,7 @@ export class AIHistoryStore {
   async list(): Promise<AIHistorySession[]> {
     const raw = await AppStorage.getInstance().getSettingString(await this.key(), '[]');
     try {
-      const parsed = JSON.parse(raw);
+      const parsed: Object = JSON.parse(raw) as Object;
       return Array.isArray(parsed) ? limitHistorySessions(parsed as AIHistorySession[]) : [];
     } catch {
       return [];
@@ -52,7 +52,7 @@ export class AIHistoryStore {
   private async listForOwner(owner: string): Promise<AIHistorySession[]> {
     const raw = await AppStorage.getInstance().getSettingString(this.keyFor(owner), '[]');
     try {
-      const parsed = JSON.parse(raw);
+      const parsed: Object = JSON.parse(raw) as Object;
       return Array.isArray(parsed) ? limitHistorySessions(parsed as AIHistorySession[]) : [];
     } catch {
       return [];

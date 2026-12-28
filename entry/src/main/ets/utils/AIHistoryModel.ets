@@ -31,11 +31,17 @@ export function historyTitle(messages: AIHistoryMessage[]): string {
 
 export function sanitizeHistorySession(input: AIHistorySession): AIHistorySession | undefined {
   if (!input || !input.id || !Array.isArray(input.messages)) return undefined;
-  const messages: AIHistoryMessage[] = input.messages.slice(-AI_HISTORY_MAX_MESSAGES).map((item: AIHistoryMessage) => ({
-    role: item.role === 'user' ? 'user' : 'ai',
-    text: String(item.text || '').substring(0, AI_HISTORY_MAX_TEXT_LENGTH),
-    failed: item.failed === true
-  })).filter((item: AIHistoryMessage) => item.text.length > 0);
+  const messages: AIHistoryMessage[] = [];
+  const source: AIHistoryMessage[] = input.messages.slice(-AI_HISTORY_MAX_MESSAGES);
+  for (let i = 0; i < source.length; i++) {
+    const item = source[i];
+    const normalized: AIHistoryMessage = {
+      role: item.role === 'user' ? 'user' : 'ai',
+      text: String(item.text || '').substring(0, AI_HISTORY_MAX_TEXT_LENGTH),
+      failed: item.failed === true
+    };
+    if (normalized.text.length > 0) messages.push(normalized);
+  }
   if (messages.length === 0) return undefined;
   const now = Date.now();
   return {

@@ -85,13 +85,19 @@ struct AIAssistantPage {
     this.currentHistoryId = session.id;
     this.currentHistoryCreatedAt = session.createdAt;
     this.nextMessageId = 0;
-    this.messages = session.messages.map((item: AIHistoryMessage) => ({
-      id: ++this.nextMessageId,
-      role: item.role,
-      text: item.text,
-      failed: item.failed === true,
-      question: item.failed === true ? this.lastQuestionBefore(session.messages, item) : undefined
-    }));
+    const restored: AiChatMessage[] = [];
+    for (let i = 0; i < session.messages.length; i++) {
+      const item = session.messages[i];
+      const restoredItem: AiChatMessage = {
+        id: ++this.nextMessageId,
+        role: item.role,
+        text: item.text,
+        failed: item.failed === true,
+        question: item.failed === true ? this.lastQuestionBefore(session.messages, item) : undefined
+      };
+      restored.push(restoredItem);
+    }
+    this.messages = restored;
     this.historyVisible = false;
     this.scrollToBottom();
   }
@@ -105,15 +111,31 @@ struct AIAssistantPage {
   }
 
   private apiHistory(items: AiChatMessage[] = this.messages): AIChatTurn[] {
-    return items.filter((item: AiChatMessage) => !item.failed && item.text.trim().length > 0)
-      .map((item: AiChatMessage) => ({ role: item.role === 'user' ? 'user' : 'assistant', content: item.text }));
+    const result: AIChatTurn[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.failed || item.text.trim().length === 0) continue;
+      const turn: AIChatTurn = {
+        role: item.role === 'user' ? 'user' : 'assistant',
+        content: item.text
+      };
+      result.push(turn);
+    }
+    return result;
   }
 
   private async persistHistory(): Promise<void> {
     if (!this.currentHistoryId || this.messages.length === 0) return;
-    const historyMessages: AIHistoryMessage[] = this.messages.map((item: AiChatMessage) => ({
-      role: item.role === 'user' ? 'user' : 'ai', text: item.text, failed: item.failed === true
-    }));
+    const historyMessages: AIHistoryMessage[] = [];
+    for (let i = 0; i < this.messages.length; i++) {
+      const item = this.messages[i];
+      const historyMessage: AIHistoryMessage = {
+        role: item.role === 'user' ? 'user' : 'ai',
+        text: item.text,
+        failed: item.failed === true
+      };
+      historyMessages.push(historyMessage);
+    }
     const session: AIHistorySession = {
       id: this.currentHistoryId,
       title: historyTitle(historyMessages),

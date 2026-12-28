@@ -10,6 +10,21 @@ interface McpEnvelope<T> {
   data?: T;
 }
 
+interface McpHeaders extends Record<string, string> {
+  Authorization: string;
+  Platform: string;
+  Accept: string;
+}
+
+interface McpGenerateData {
+  key?: string;
+  createdAt?: number;
+}
+
+interface McpRevokeData {
+  revoked?: boolean;
+}
+
 export interface McpKeyStatus {
   exists: boolean;
   createdAt?: number;
@@ -22,7 +37,7 @@ export interface McpKeyResult {
 }
 
 export class McpKeyApi {
-  private static async headers(): Promise<Record<string, string>> {
+  private static async headers(): Promise<McpHeaders> {
     const token = await AppStorage.getInstance().getAppAuthAccessToken();
     return { Authorization: `Bearer ${token}`, Platform: 'android', Accept: 'application/json' };
   }
@@ -46,7 +61,7 @@ export class McpKeyApi {
 
   /** 生成会替换旧密钥，返回值只交给当前页面展示，不写入本地存储。 */
   static async generate(): Promise<McpKeyResult> {
-    const result = await HttpRequest.postRawJson<McpEnvelope<{ key?: string; createdAt?: number }>>(
+    const result = await HttpRequest.postRawJson<McpEnvelope<McpGenerateData>>(
       MCP_KEY_URL, '{}', await McpKeyApi.headers(), true);
     const data = McpKeyApi.ensureSuccess(result.response.responseCode, result.data);
     const key = typeof data.key === 'string' ? data.key.trim() : '';
@@ -55,7 +70,7 @@ export class McpKeyApi {
   }
 
   static async revoke(): Promise<void> {
-    const result = await HttpRequest.delete<McpEnvelope<unknown>>(MCP_KEY_URL, await McpKeyApi.headers(), true);
+    const result = await HttpRequest.delete<McpEnvelope<McpRevokeData>>(MCP_KEY_URL, await McpKeyApi.headers(), true);
     McpKeyApi.ensureSuccess(result.response.responseCode, result.data);
   }
 }
