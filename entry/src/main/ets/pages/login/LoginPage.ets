@@ -273,11 +273,14 @@ struct LoginPage {
   }
 
   private sanitizeNoticeContent(content: string): string {
-    return (content || '')
-      .replace(/[^。\n！？；]*底部[^。\n！？；]*检查更新[^。\n！？；]*[。！？；]?/g, '')
+    const raw = (content || '').trim();
+    const cleaned = raw
+      .replace(/[^。\n！？；，,]*底部[^。\n！？；，,]*检查更新[^。\n！？；，,]*[。！？；，,]?/g, '')
+      .replace(/^[，,、；：。！？\s]+/, '')
       .replace(/[ \t]{2,}/g, ' ')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
+    return cleaned || raw;
   }
 
   private noticeSignature(notices: HomeNotice[]): string {
@@ -540,10 +543,15 @@ struct LoginPage {
             '学校认证已返回，但教务会话没有建立。请先确认学号、密码是否正确，账号是否被锁定；如果学校教务网页可以正常登录，请稍后重试，并把这条提示反馈给管理员。');
         } else if (Number(resp?.code) >= 500) {
           const rawMsg = (resp?.msg ?? '').trim();
-          const detail = rawMsg.length > 0 && !/^[a-z0-9\s:._\-/()]+$/i.test(rawMsg)
-            ? `${rawMsg}\n\n这通常是教务系统或服务器暂时异常导致，并非您的密码问题，请稍后重试。`
-            : `服务器或教务系统暂时异常（状态码 ${String(resp?.code)}），请稍后重试；如持续出现，请点击「寻求帮助」查看说明。`;
-          this.showErrorDialog('登录服务暂时不可用', detail);
+          const isCredentialError = /密码|口令|(?:用户名|学号|账号).{0,6}(?:错误|不正确|不存在|无效|锁定|冻结|禁用)/.test(rawMsg);
+          if (isCredentialError) {
+            this.handleLoginFail(sid, rawMsg, true);
+          } else {
+            const detail = rawMsg.length > 0 && !/^[a-z0-9\s:._\-/()]+$/i.test(rawMsg)
+              ? `${rawMsg}\n\n请稍后重试；如持续出现，请点击「寻求帮助」查看说明。`
+              : `服务器或教务系统暂时异常（状态码 ${String(resp?.code)}），请稍后重试；如持续出现，请点击「寻求帮助」查看说明。`;
+            this.showErrorDialog('登录服务暂时不可用', detail);
+          }
         } else {
           this.handleLoginFail(sid, resp?.msg ?? '登录失败', resp?.code === 400 || resp?.code === 401 || resp?.code === 403);
         }

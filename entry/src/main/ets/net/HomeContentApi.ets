@@ -59,7 +59,7 @@ export class HomeContentApi {
   static async preLoginNotices(): Promise<HomeNotice[]> {
     const response = await HttpRequest.request<NoticeResponse>(
       'https://port.happylandmc.cc:52145/operationLog/list/preLoginButAndroid', 'GET',
-      { headers: { Accept: 'application/json' }, readTimeoutMs: 5000, secure: true });
+      { headers: { Accept: 'application/json' }, readTimeoutMs: 5000, pinBackend: true, updatePreferredBackend: false, secure: true });
     if (response.response.responseCode !== 200 || !response.data ||
       (response.data.code !== 200 && response.data.code !== 0) || !Array.isArray(response.data.data)) return [];
     const notices: HomeNotice[] = [];

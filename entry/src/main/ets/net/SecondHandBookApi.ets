@@ -167,9 +167,12 @@ export class SecondHandBookApi {
     merged.id = (incoming.id || 0) > 0 ? incoming.id : merged.id;
     merged.bookId = (incoming.bookId || 0) > 0 ? incoming.bookId : merged.bookId;
     merged.sellerId = SecondHandBookApi.text(incoming.sellerId) || merged.sellerId;
-    if (incoming.price !== undefined && incoming.price !== null &&
-      (Number(incoming.price) > 0 || !(Number(merged.price) > 0))) {
-      merged.price = incoming.price;
+    const rawIncomingPrice = incoming.price ?? incoming.sellPrice ?? incoming.salePrice ?? incoming.bookPrice ?? incoming.amount;
+    if (rawIncomingPrice !== undefined && rawIncomingPrice !== null && String(rawIncomingPrice).trim() !== '') {
+      const parsedPrice = Number(rawIncomingPrice);
+      if (Number.isFinite(parsedPrice) && parsedPrice >= 0) {
+        merged.price = parsedPrice;
+      }
     }
     merged.condition = SecondHandBookApi.text(incoming.condition) || merged.condition;
     merged.note = SecondHandBookApi.text(incoming.note) || merged.note;

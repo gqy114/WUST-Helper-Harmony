@@ -39,7 +39,7 @@ export class PasswordRecoveryApi {
 
   static async captcha(): Promise<RecoveryCaptcha> {
     const response = await HttpRequest.request<RecoveryResponse<RecoveryCaptcha>>(
-      `${PasswordRecoveryApi.BASE}/captcha`, 'GET');
+      `${PasswordRecoveryApi.BASE}/captcha`, 'GET', { pinBackend: true, secure: true });
     const data = PasswordRecoveryApi.result<RecoveryCaptcha>(response, '获取图形验证码失败');
     if (!data.recovery_id || !data.image_base64 || data.image_base64.length > 1048576) {
       throw new PasswordRecoveryError('图形验证码加载失败，请重试', -1);
