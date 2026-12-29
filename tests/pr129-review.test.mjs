@@ -68,6 +68,9 @@ async function loadAiPage(state, deps) {
     question: '', messages: [], loading: false, nextMessageId: 0, requestGeneration: 0,
     currentHistoryId: '', currentHistoryCreatedAt: 0, currentHistoryOwner: '',
     historyStore: deps.historyStore,
+    getUIContext: () => ({ getPromptAction: () => ({
+      showToast() {}, showDialog: async () => ({ index: 1 }),
+    }) }),
     scrollToBottom() {},
     ...state,
   });

@@ -1,4 +1,3 @@
-import { promptAction } from '@kit.ArkUI';
 import { HotFeatureTopBar } from '../../components/HotFeatureTopBar';
 import { AIApi, AIChatTurn, AIStatusData, AIUnavailableError } from '../../net/AIApi';
 import { AIHistorySession, AIHistoryMessage, historyTitle } from '../../utils/AIHistoryModel';
@@ -181,7 +180,7 @@ struct AIAssistantPage {
     const storage = AppStorage.getInstance();
     const epoch = storage.getSessionEpoch();
     const owner = this.currentHistoryOwner || await this.historyStore.ownerId();
-    const answer = await promptAction.showDialog({ title: '清空 AI 历史？', message: '删除后无法恢复。',
+    const answer = await this.getUIContext().getPromptAction().showDialog({ title: '清空 AI 历史？', message: '删除后无法恢复。',
       buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#D64545' }] });
     if (answer.index !== 1) return;
     if (!owner || !storage.isSessionCurrent(epoch) || (await this.historyStore.ownerId()) !== owner) return;
@@ -192,7 +191,7 @@ struct AIAssistantPage {
     this.loading = false;
     if (!await this.historyStore.removeAllForOwner(owner, epoch)) return;
     this.historySessions = [];
-    promptAction.showToast({ message: 'AI 历史已清空', duration: 1500 });
+    this.getUIContext().getPromptAction().showToast({ message: 'AI 历史已清空', duration: 1500 });
   }
 
   private scrollToBottom(): void {
@@ -483,7 +482,7 @@ struct AIAssistantPage {
       if (!result.failed && typeof this.persistHistory === 'function') {
         await this.persistHistory(owner, generation, sessionEpoch);
       }
-      if (result.failed) promptAction.showToast({ message: result.text, duration: 2000 });
+      if (result.failed) this.getUIContext().getPromptAction().showToast({ message: result.text, duration: 2000 });
     } finally {
       if (generation === this.requestGeneration) {
         this.loading = false;
