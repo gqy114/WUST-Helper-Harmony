@@ -34,6 +34,14 @@ test('智慧树导入器覆盖密钥交换、两类课程和作业考试分页',
   assert.match(code, /fetchFlippedList/);
 });
 
+test('智慧树 RSA 响应使用公钥模幂，避免调用只接受私钥的 Harmony 解密模式', async () => {
+  const crypto = await source('service/homework/ZhihuishuCrypto.ets');
+  assert.match(crypto, /function modPow\(base: bigint, exponent: bigint, modulus: bigint\)/);
+  assert.match(crypto, /decodeRsaPublicNumbers\(publicKeyDer\)/);
+  assert.match(crypto, /modPow\(bytesToBigInt\(cipherText\), key\.exponent, key\.modulus\)/);
+  assert.doesNotMatch(crypto, /rsaPkcs1PublicDecrypt[\s\S]*?CryptoMode\.DECRYPT_MODE/);
+});
+
 test('业务后端备用节点全部使用 HTTPS', async () => {
   const files = [
     'net/HttpRequest.ts', 'net/ApiService.ts', 'net/CampusNewsApi.ets',
