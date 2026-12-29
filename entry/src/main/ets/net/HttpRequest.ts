@@ -21,7 +21,7 @@ interface BackendTarget {
 export class HttpRequest {
   private static readonly BACKENDS: string[] = [
     'https://lyzyy.love:8081',
-    'http://port.happylandmc.cc:52144'
+    'https://port.happylandmc.cc:52145'
   ];
   private static preferredBackend: number = 0;
 
@@ -32,7 +32,7 @@ export class HttpRequest {
   private static backendTargets(url: string, pinBackend: boolean = false,
     secure: boolean = false): BackendTarget[] {
     const mainMatch = url.match(/^https?:\/\/(?:www\.)?lyzyy\.love(?::8081)?(?=\/|$)/i);
-    const backupMatch = url.match(/^http:\/\/port\.happylandmc\.cc:52144(?=\/|$)/i);
+    const backupMatch = url.match(/^https?:\/\/port\.happylandmc\.cc:(?:52144|52145)(?=\/|$)/i);
     const matched = mainMatch?.[0] || backupMatch?.[0] || '';
     let targets: BackendTarget[];
     if (!matched) {
@@ -116,7 +116,7 @@ export class HttpRequest {
       const targets = HttpRequest.backendTargets(requestUrl, options?.pinBackend ?? false, secureRequest);
       if (targets.length === 0) {
         // 敏感请求找不到 HTTPS 节点时直接失败，绝不降级到 HTTP。
-        throw new Error('sensitive request requires https backend');
+        throw new Error('当前安全请求需要 HTTPS 服务节点，请稍后重试');
       }
       for (let index = 0; index < targets.length; index++) {
         const target = targets[index];
@@ -159,7 +159,7 @@ export class HttpRequest {
           httpRequest.destroy();
         }
       }
-      throw new Error('all backend nodes unavailable');
+      throw new Error('服务暂时不可用，请稍后重试');
     }
   }
 

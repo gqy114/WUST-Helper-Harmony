@@ -319,7 +319,7 @@ struct ScheduleSetting {
           .textAlign(TextAlign.Center)
           .onClick(() => router.back())
 
-        Text('课表~~日程')
+        Text('课表设置')
           .fontSize(18)
           .fontColor('#333333')
           .fontWeight(FontWeight.Medium)

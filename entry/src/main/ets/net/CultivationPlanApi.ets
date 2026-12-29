@@ -20,7 +20,7 @@ interface CultivationPlanHeaders extends Record<string, string> {
 export class CultivationPlanApi {
   private static readonly UNDERGRADUATE_URLS: string[] = [
     'https://lyzyy.love:8081/UnderGraduate/Support/getTrainingPlanPage',
-    'http://port.happylandmc.cc:52144/UnderGraduate/Support/getTrainingPlanPage'
+    'https://port.happylandmc.cc:52145/UnderGraduate/Support/getTrainingPlanPage'
   ];
 
   private static successful(code: number | undefined): boolean {
@@ -105,9 +105,9 @@ export class CultivationPlanApi {
     const graduate = await AppStorage.getInstance().getIsGraduate();
     const urls: string[] = graduate
       ? ['https://lyzyy.love/Graduate/Support/getTrainingPlan',
-         'http://port.happylandmc.cc:52144/Graduate/Support/getTrainingPlan']
+         'https://port.happylandmc.cc:52145/Graduate/Support/getTrainingPlan']
       : ['https://lyzyy.love/UnderGraduate/Support/getTrainingPlan',
-         'http://port.happylandmc.cc:52144/UnderGraduate/Support/getTrainingPlan'];
+         'https://port.happylandmc.cc:52145/UnderGraduate/Support/getTrainingPlan'];
     let lastMessage: string = '';
     let unauthorized: boolean = false;
     for (let attempt = 0; attempt < 2; attempt++) {

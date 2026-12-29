@@ -58,5 +58,5 @@ test('Tabs 绑定可见索引，onChange 回调换算回逻辑 TabIndex', async 
   assert.match(page, /index: this\.visibleTabIndex\(this\.currentTab\)/, 'Tabs.index 仍在直接使用逻辑索引');
   assert.match(page, /this\.currentTab = this\.tabFromVisibleIndex\(index\);/, 'onChange 未把可见索引换算回逻辑 TabIndex');
   assert.match(page, /if \(this\.currentTab === TabIndex\.HOME && this\.homeBanners\.length > 0/, 'onChange 里的首页判断未使用换算后的逻辑值');
-  assert.match(page, /CoursePage\(\{ active: this\.currentTab === TabIndex\.COURSE \}\)/, '课表 active 应继续使用逻辑 TabIndex');
+  assert.match(page, /CoursePage\(\{[\s\S]*?active: this\.currentTab === TabIndex\.COURSE/, '课表 active 应继续使用逻辑 TabIndex');
 });

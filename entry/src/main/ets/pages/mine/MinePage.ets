@@ -469,7 +469,7 @@ struct MinePage {
               .margin({ left: 12 })
               .onClick(() => this.openInfoSettings())
 
-              Text('注销')
+              Text('退出登录')
                 .fontSize(13)
                 .fontColor(Color.White)
                 .padding({ left: 12, right: 12, top: 6, bottom: 6 })

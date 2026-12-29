@@ -301,14 +301,14 @@ export struct VolunteerPage {
   @Builder
   private codeInput() {
     Stack({ alignContent: Alignment.Center }) {
-      Row() {
+      Row({ space: 8 }) {
         ForEach([0, 1, 2, 3, 4, 5], (index: number) => {
-          Text(this.codeCharacter(index)).width(46).height(60).fontSize(25).fontWeight(FontWeight.Bold)
+          Text(this.codeCharacter(index)).layoutWeight(1).height(56).fontSize(24).fontWeight(FontWeight.Bold)
             .fontColor('#444444').textAlign(TextAlign.Center).backgroundColor('#FAFBFB')
             .border({ width: 1, color: this.hourCode.length === index ? '#9EDDC8' : '#E2E7E5' })
-            .borderRadius(12).margin({ right: index < 5 ? 8 : 0 })
+            .borderRadius(12)
         })
-      }.width('100%').justifyContent(FlexAlign.Center)
+      }.width('100%').constraintSize({ maxWidth: 316 }).justifyContent(FlexAlign.Center)
       TextInput({ text: this.hourCode }).width('100%').height(64).maxLength(6).type(InputType.Number)
         .fontColor(Color.Transparent).caretColor(Color.Transparent).backgroundColor(Color.Transparent)
         .onChange((value: string) => { this.hourCode = value.replace(/[^0-9]/g, '').substring(0, 6); })

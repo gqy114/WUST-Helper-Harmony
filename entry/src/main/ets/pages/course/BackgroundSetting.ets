@@ -269,7 +269,7 @@ struct BackgroundSetting {
             router.back();
           })
 
-        Text('背景~~字体')
+        Text('背景与字体')
           .fontSize(18)
           .fontColor('#333333')
           .fontWeight(FontWeight.Medium)

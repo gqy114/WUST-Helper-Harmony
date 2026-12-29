@@ -70,7 +70,7 @@ const toolList: CardItem[] = [
   { title: "第二课堂", desc: "素质发展学分", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.second_classroom'), route: "pages/main/SecondClassroomPage" },
   { title: '校园 WiFi', desc: '连接与状态', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_campus_network'), route: 'pages/campus/CampusWifiPage' },
   { title: '学生评价', desc: '学期教学评价', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_teaching_evaluation'), route: 'pages/campus/TeachingEvaluationPage' },
-  { title: '洗衣机', desc: '按楼栋查询洗衣机', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_laundry'), route: 'pages/campus/LaundryPage' },
+  { title: '洗衣机', desc: '楼栋洗衣查询', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.home_laundry'), route: 'pages/campus/LaundryPage' },
   { title: '作业安排', desc: '网课作业条目', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.ic_homework'), route: 'pages/homework/HomeworkPage' },
   { title: '校园地图', desc: '找教学楼和教室', bgColor: '#ffffff', titleColor: '#333333', icon: $r('app.media.location_on'), route: 'pages/campus/CampusMapPage' },
   { title: "饮水机", desc: "扫码取水与结算", bgColor: "#ffffff", titleColor: "#333333", icon: $r('app.media.water_dispenser'), route: "pages/main/WaterDispenserPage" }
@@ -135,6 +135,7 @@ struct MainPage {
   @State private barHidden: boolean = false;
   // ── 非 @State 内部变量 ──
   private lastBackTime: number = 0;
+  private courseBackHandler?: () => boolean;
   private tabsController: TabsController = new TabsController();
   private teachingRetryTimer: number = -1;
   private communityBadgeTimer: number = -1;
@@ -186,7 +187,8 @@ struct MainPage {
     this.startCommunityBadgeRefresh();
     // 断网恢复后返回首页 / 切回首页时：只对还没拿到图的 banner 重试一次。
     if (this.homeBanners.length > 0 && (this.bannerCacheGeneration !== BannerImageLoader.generation() ||
-      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner))))) {
+      this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)) &&
+        !BannerImageLoader.isPermanentlyFailed(banner.imageUrl)))) {
       BannerImageLoader.clearFailures();
       this.failedBannerKeys = [];
       this.loadBannerPixels();
@@ -467,8 +469,8 @@ struct MainPage {
 
   /** 只返回图片可用的 banner；全部失败时由 Swiper 显示默认渐变占位。 */
   private visibleBanners(): HomeBanner[] {
-    if (this.failedBannerKeys.length === 0) return this.homeBanners;
     return this.homeBanners.filter((banner: HomeBanner) => {
+      if (BannerImageLoader.isPermanentlyFailed(banner.imageUrl)) return false;
       const key = this.bannerKey(banner);
       // 网络加载失败过，但自行下载解码成功：仍然显示，不能一直隐藏。
       return this.failedBannerKeys.indexOf(key) < 0 || this.bannerPixels.has(key);
@@ -610,7 +612,8 @@ struct MainPage {
       console.warn(TAG, `load home banners failed: ${JSON.stringify(error)}`);
     }
     try {
-      const notices: HomeNotice[] = await HomeContentApi.notices();
+      const notices: HomeNotice[] = (await HomeContentApi.notices())
+        .filter((item: HomeNotice) => !this.isIosOnlyNotice(item));
       if (notices.length > 0) {
         const latest = notices[notices.length - 1];
         const noticeText = latest.title || latest.content;
@@ -633,8 +636,17 @@ struct MainPage {
     if (!this.showCampusTab && this.currentTab === TabIndex.CAMPUS) this.currentTab = TabIndex.HOME;
   }
 
+  private isIosOnlyNotice(item: HomeNotice): boolean {
+    const text = `${item.title || ''} ${item.content || ''}`;
+    if (/鸿蒙|harmony/i.test(text)) return false;
+    return /\bios\b|iphone|ipad|app\s*store|苹果版|苹果端|苹果用户/i.test(text) && !/安卓|android/i.test(text);
+  }
+
   /** onBackPress — 双击退出 */
   onBackPress(): boolean {
+    if (this.currentTab === TabIndex.COURSE && this.courseBackHandler?.()) {
+      return true;
+    }
     return this.handleExit();
   }
 
@@ -796,7 +808,10 @@ struct MainPage {
 
         // ── Tab 2：课表 ──
         TabContent() {
-          CoursePage({ active: this.currentTab === TabIndex.COURSE })
+          CoursePage({
+            active: this.currentTab === TabIndex.COURSE,
+            registerBackHandler: (handler: () => boolean) => { this.courseBackHandler = handler; }
+          })
         }
         .tabBar(this.TabBarBuilder(TabIndex.COURSE))
 
@@ -823,7 +838,8 @@ struct MainPage {
         this.currentTab = this.tabFromVisibleIndex(index);
         // 底部 Tab 切回首页时，补一次失败轮播图重试（页面不会重新走 onPageShow）。
         if (this.currentTab === TabIndex.HOME && this.homeBanners.length > 0 &&
-          this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)))) {
+          this.homeBanners.some((banner: HomeBanner) => !this.bannerPixels.has(this.bannerKey(banner)) &&
+            !BannerImageLoader.isPermanentlyFailed(banner.imageUrl))) {
           BannerImageLoader.clearFailures();
           this.loadBannerPixels();
         }
@@ -832,8 +848,8 @@ struct MainPage {
         Image(this.catGirl
           ? (this.catSleep ? $r('app.media.campus_cat_girl_sleep') : $r('app.media.campus_cat_girl'))
           : (this.catSleep ? $r('app.media.campus_cat_sleep') : $r('app.media.campus_cat')))
-          .width(108).height(108).objectFit(ImageFit.Contain)
-          .margin({ right: 8, bottom: 62 })
+          .width(64).height(64).objectFit(ImageFit.Contain)
+          .margin({ right: 4, bottom: 66 })
           .zIndex(10)
           .onClick(() => { this.refreshCatEasterEgg(); router.pushUrl({ url: 'pages/campus/CampusCatPage' }); });
       }

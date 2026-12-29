@@ -208,14 +208,13 @@ struct CampusWallPage {
             });
           }.width('100%').margin({ top: 12 });
         }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ bottom: 12 })
-          .transition(campusFilterTransition())
-          .gesture(TapGesture().onAction(() => this.closeFilter()));
+          .transition(campusFilterTransition());
       }
       if (this.searching) { Row() { Text('⌕').fontSize(30).fontColor('#555555'); TextInput({ placeholder: '搜索当前板块', text: this.query }).layoutWeight(1).fontSize(20).onChange((value: string) => { this.query = value; }); Text('×').fontSize(32).fontColor('#777777').onClick(() => { this.query = ''; animateTo({ duration: 260, curve: Curve.EaseInOut }, () => { this.searching = false; }); }); }.width('92%').height(58).padding({ left: 16, right: 14 }).backgroundColor(Color.White).borderRadius(30).margin({ bottom: 12 }); }
       Refresh({ refreshing: this.refreshing }) {
       List({ scroller: this.listScroller }) {
-        if (this.loading) { ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').margin({ top: 36 }); } }
-        else if (this.visiblePosts().length === 0) { ListItem() { Text('暂无符合条件的校园墙信息').fontSize(18).fontColor('#999999').margin({ top: 36 }); } }
+        if (this.loading) { ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); } }
+        else if (this.visiblePosts().length === 0) { ListItem() { Text('暂无符合条件的校园墙信息').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); } }
         else { ForEach(this.visiblePosts(), (post: CampusWallPost) => ListItem() { Column() {
           Row() { if (post.avatarUrl) { Image(post.avatarUrl).width(42).height(42).borderRadius(21).objectFit(ImageFit.Cover).margin({ right: 12 }); } else { Image($r('app.media.ic_default_avatar')).width(42).height(42).borderRadius(21).objectFit(ImageFit.Cover).margin({ right: 12 }); } Column() { Text(post.displayName || post.realName || '同学').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#655C86').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }); Text(post.college || post.major || '').fontSize(12).fontColor('#888888').margin({ top: 2 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }); }.alignItems(HorizontalAlign.Start).layoutWeight(1); Text((post.replyCount || 0) > 0 ? `${post.replyCount} 个回复` : '暂无回复').fontSize(13).fontColor('#777777').backgroundColor('#F1F2F4').borderRadius(20).padding({ left: 13, right: 13, top: 6, bottom: 6 }); }.width('100%');
           if (post.title) { CampusRichText({ content: post.title, fontSize: 18, textColor: '#222222', baseBold: true, lineHeight: 26 }); }

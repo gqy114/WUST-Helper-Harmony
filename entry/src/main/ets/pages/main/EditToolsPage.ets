@@ -24,7 +24,7 @@ struct EditToolsPage {
     { title: '第二课堂', desc: '素质发展学分', icon: $r('app.media.second_classroom'), enabled: true },
     { title: '校园 WiFi', desc: '连接与状态', icon: $r('app.media.home_campus_network'), enabled: true },
     { title: '学生评价', desc: '学期教学评价', icon: $r('app.media.home_teaching_evaluation'), enabled: true },
-    { title: '洗衣机', desc: '按楼栋查询洗衣机', icon: $r('app.media.home_laundry'), enabled: true },
+    { title: '洗衣机', desc: '楼栋洗衣查询', icon: $r('app.media.home_laundry'), enabled: true },
     { title: '作业安排', desc: '网课作业条目', icon: $r('app.media.ic_homework'), enabled: true },
     { title: '校园地图', desc: '找教学楼和教室', icon: $r('app.media.location_on'), enabled: true },
     { title: '饮水机', desc: '扫码取水与结算', icon: $r('app.media.water_dispenser'), enabled: false }
@@ -61,8 +61,8 @@ struct EditToolsPage {
   @Builder private toolCard(item: ToolEntry) {
     Row() {
       Column() {
-        Text(item.title).fontSize(18).fontWeight(FontWeight.Bold).maxLines(1).draggable(false)
-        Text(item.desc).fontSize(11).fontColor('#777777').maxLines(1).margin({ top: 4 }).draggable(false)
+        Text(item.title).fontSize(18).fontWeight(FontWeight.Bold).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).draggable(false)
+        Text(item.desc).fontSize(11).fontColor('#777777').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 4 }).draggable(false)
       }.layoutWeight(1).alignItems(HorizontalAlign.Start).draggable(false)
       Image(item.icon).width(54).height(54).objectFit(ImageFit.Contain).draggable(false)
     }.width('100%').height(100).padding({ left: 12, right: 12 }).backgroundColor(Color.White).borderRadius(12)

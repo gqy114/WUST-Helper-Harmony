@@ -237,7 +237,15 @@ struct LoginPage {
       return true;
     }
     if (this.noticeOpen) {
-      this.noticeOpen = false;
+      this.dismissLoginNotice();
+      return true;
+    }
+    if (this.isShowErrorDialog) {
+      this.isShowErrorDialog = false;
+      return true;
+    }
+    if (this.showTwoVerifyPanel) {
+      this.showTwoVerifyPanel = false;
       return true;
     }
     if (this.cancelDeviceLogin) {
@@ -264,6 +272,26 @@ struct LoginPage {
     this.cancelDeviceLogin?.();
   }
 
+  private sanitizeNoticeContent(content: string): string {
+    return (content || '')
+      .replace(/[^。\n！？；]*底部[^。\n！？；]*检查更新[^。\n！？；]*[。！？；]?/g, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  private noticeSignature(notices: HomeNotice[]): string {
+    return notices.map((n: HomeNotice) => `${n.id}|${n.updateTime}|${n.title}|${n.content}`).join('||');
+  }
+
+  private dismissLoginNotice(): void {
+    this.noticeOpen = false;
+    const sig = this.noticeSignature(this.loginNotices);
+    if (sig) {
+      AppStorage.getInstance().setSettingString('loginNoticeSeenSig', sig).catch(() => {});
+    }
+  }
+
   private async loadLoginNotices(): Promise<void> {
     const request = ++this.noticeRequest;
     try {
@@ -271,7 +299,13 @@ struct LoginPage {
       if (!this.isPageAlive || this.noticeRequest !== request || this.noticeOpen) return;
       this.loginNotices = notices;
       if (notices.length && this.noticeAutoAllowed && !this.helpOpen && !this.isLoggingIn && !this.showTwoVerifyPanel &&
-        !this.schoolVerification && !this.isShowErrorDialog && !this.isShowLoadingDialog) this.openLoginNotices();
+        !this.schoolVerification && !this.isShowErrorDialog && !this.isShowLoadingDialog) {
+        const seenSig = await AppStorage.getInstance().getSettingString('loginNoticeSeenSig', '');
+        if (!this.isPageAlive || this.noticeRequest !== request || this.noticeOpen || !this.noticeAutoAllowed) return;
+        if (this.noticeSignature(notices) !== seenSig) {
+          this.openLoginNotices();
+        }
+      }
     } catch {
       // An unavailable bulletin must not prevent access to the login form.
     }
@@ -293,12 +327,12 @@ struct LoginPage {
 
   private nextLoginNotice(): void {
     if (this.noticeIndex + 1 < this.loginNotices.length) this.noticeIndex++;
-    else this.noticeOpen = false;
+    else this.dismissLoginNotice();
   }
 
   private noticeHeadline(): string {
     return this.loginNotices.map((notice: HomeNotice) =>
-      ('【' + notice.title + '】' + notice.content).replace(/\s+/g, ' ')).join('   ·   ');
+      ('【' + notice.title + '】' + this.sanitizeNoticeContent(notice.content)).replace(/\s+/g, ' ')).join('   ·   ');
   }
   // ══════════ 恢复凭据 & 检查协议 ══════════
 
@@ -504,6 +538,12 @@ struct LoginPage {
         } else if (!isGraduate && String(resp?.code) === '502' && (resp?.msg ?? '').indexOf('教务系统登录失败') >= 0) {
           this.showErrorDialog('本科教务登录未完成',
             '学校认证已返回，但教务会话没有建立。请先确认学号、密码是否正确，账号是否被锁定；如果学校教务网页可以正常登录，请稍后重试，并把这条提示反馈给管理员。');
+        } else if (Number(resp?.code) >= 500) {
+          const rawMsg = (resp?.msg ?? '').trim();
+          const detail = rawMsg.length > 0 && !/^[a-z0-9\s:._\-/()]+$/i.test(rawMsg)
+            ? `${rawMsg}\n\n这通常是教务系统或服务器暂时异常导致，并非您的密码问题，请稍后重试。`
+            : `服务器或教务系统暂时异常（状态码 ${String(resp?.code)}），请稍后重试；如持续出现，请点击「寻求帮助」查看说明。`;
+          this.showErrorDialog('登录服务暂时不可用', detail);
         } else {
           this.handleLoginFail(sid, resp?.msg ?? '登录失败', resp?.code === 400 || resp?.code === 401 || resp?.code === 403);
         }
@@ -956,7 +996,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
         .fontColor('#137354').fontSize(14).layoutWeight(1)
       Text('查看 ›').fontSize(14).fontColor('#137354')
     }.width('92%').height(44).padding({ left: 12, right: 12 })
-      .margin({ top: 12 }).borderRadius(14).backgroundColor('#E5F6EE')
+      .borderRadius(14).backgroundColor('#E5F6EE')
       .accessibilityText('登录公告，查看详情')
       .onClick(() => this.openLoginNotices())
   }
@@ -967,12 +1007,14 @@ private async fetchUserInfo(_sid: string): Promise<void> {
       Column().width('100%').height('100%').backgroundColor('#88000000').onClick(() => {})
       Column({ space: 12 }) {
         Text(this.loginNotices[this.noticeIndex].title).fontSize(20).fontWeight(FontWeight.Bold).width('100%')
+          .wordBreak(WordBreak.BREAK_ALL)
         if (this.loginNotices.length > 1) {
           Text(`${this.noticeIndex + 1} / ${this.loginNotices.length}`).fontSize(13).width('100%')
         }
         Scroll() {
-          Text(this.loginNotices[this.noticeIndex].content).fontSize(16).lineHeight(26)
+          Text(this.sanitizeNoticeContent(this.loginNotices[this.noticeIndex].content)).fontSize(16).lineHeight(26)
             .textAlign(TextAlign.Start).width('100%').height('auto')
+            .wordBreak(WordBreak.BREAK_ALL)
         }.width('100%').layoutWeight(1).align(Alignment.TopStart)
         Divider()
         Button(this.noticeIndex + 1 < this.loginNotices.length ? '下一条' : '我知道了',
@@ -1032,9 +1074,11 @@ private async fetchUserInfo(_sid: string): Promise<void> {
 
       Scroll() {
         Column() {
-          if (this.loginNotices.length > 0) {
-            this.loginNoticeBanner()
-          }
+          Row() {
+            if (this.loginNotices.length > 0) {
+              this.loginNoticeBanner()
+            }
+          }.width('100%').height(56).padding({ top: 12 }).justifyContent(FlexAlign.Center)
           // ── Logo + 标题 ──
           Row() {
             Image($r('app.media.logo')).width(60).height(60).borderRadius(8).objectFit(ImageFit.Contain)
@@ -1042,7 +1086,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
               Text('武科大助手').fontSize(24).fontWeight(FontWeight.Bold).fontColor('#484747')
               Text('随时随地  开启校园之旅').fontSize(14).fontColor('#979797').margin({ top: 5 })
             }.alignItems(HorizontalAlign.Start).margin({ left: 10 })
-          }.justifyContent(FlexAlign.Center).width('100%').margin({ top: '12%' })
+          }.justifyContent(FlexAlign.Center).width('100%').margin({ top: '8%' })
 
           // ── 本科生/研究生 切换 ──
           Stack({ alignContent: Alignment.Start }) {
@@ -1121,7 +1165,7 @@ private async fetchUserInfo(_sid: string): Promise<void> {
 
       // ── 底部版权 ──
       Column() {
-        Text('Copyright ©2015-2022').fontSize(13).fontColor(C_LINK)
+        Text(`Copyright ©2015-${new Date().getFullYear()}`).fontSize(13).fontColor(C_LINK)
         Text('LingHang Studio.武科大领航工作室').fontSize(13).fontColor(C_LINK).margin({ top: 2 })
       }.width('100%').alignItems(HorizontalAlign.Center).position({ x: 0, y: '92%' })
 

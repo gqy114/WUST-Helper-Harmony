@@ -301,14 +301,6 @@ struct TeachingEvaluationPage {
   }
 
   @Builder
-  private stat(value: number, label: string) {
-    Column({ space: 6 }) {
-      Text(String(value)).fontSize(21).fontWeight(FontWeight.Bold).fontColor(ACCENT)
-      Text(label).fontSize(13).fontColor(MUTED)
-    }.layoutWeight(1)
-  }
-
-  @Builder
   private courseCard(course: EvaluationCourse, open: boolean) {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
@@ -376,11 +368,24 @@ struct TeachingEvaluationPage {
             this.section('课程评价')
             Text(this.batch.name || this.batch.term).fontSize(14).fontColor(MUTED).width('100%').padding({ left: 13 })
             Row() {
-              this.stat(this.courses.length, '课程总数')
-              this.stat(pendingEvaluationCount(this.courses), '待评价')
-              this.stat(this.courses.length - pendingEvaluationCount(this.courses), '已提交')
+              Column({ space: 6 }) {
+                Text(String(this.courses.length)).fontSize(21).fontWeight(FontWeight.Bold).fontColor(ACCENT)
+                Text('课程总数').fontSize(13).fontColor(MUTED)
+              }.layoutWeight(1)
+              Column({ space: 6 }) {
+                Text(String(pendingEvaluationCount(this.courses))).fontSize(21).fontWeight(FontWeight.Bold).fontColor(ACCENT)
+                Text('待评价').fontSize(13).fontColor(MUTED)
+              }.layoutWeight(1)
+              Column({ space: 6 }) {
+                Text(String(this.courses.length - pendingEvaluationCount(this.courses))).fontSize(21).fontWeight(FontWeight.Bold).fontColor(ACCENT)
+                Text('已提交').fontSize(13).fontColor(MUTED)
+              }.layoutWeight(1)
             }.width('100%').padding({ top: 14, bottom: 14 }).backgroundColor(CARD).borderRadius(10)
-            this.section('课程列表', `共 ${this.courses.length} 门`)
+            Row({ space: 9 }) {
+              Column().width(4).height(16).borderRadius(2).backgroundColor('#48A451')
+              Text('课程列表').fontSize(16).fontWeight(FontWeight.Bold).layoutWeight(1)
+              Text(`共 ${this.courses.length} 门`).fontSize(13).fontColor(MUTED)
+            }.width('100%')
             if (this.batch && isEvaluationBatchOpen(this.batch) &&
               this.courses.some((course: EvaluationCourse) => this.selectable(course))) {
               Row({ space: 10 }) {
