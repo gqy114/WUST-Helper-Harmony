@@ -13,11 +13,18 @@ struct HomeNoticePage {
     this.loadNotices();
   }
 
+  private isIosOnlyNotice(item: HomeNotice): boolean {
+    const text = `${item.title || ''} ${item.content || ''}`;
+    if (/鸿蒙|harmony/i.test(text)) return false;
+    return /\bios\b|iphone|ipad|app\s*store|苹果版|苹果端|苹果用户/i.test(text) && !/安卓|android/i.test(text);
+  }
+
   private async loadNotices(): Promise<void> {
     this.loading = true;
     this.loadFailed = false;
     try {
-      this.notices = await HomeContentApi.notices();
+      const notices = await HomeContentApi.notices();
+      this.notices = notices.filter((item: HomeNotice) => !this.isIosOnlyNotice(item));
     } catch (error) {
       this.loadFailed = true;
       console.warn('HomeNoticePage', `load notices failed: ${JSON.stringify(error)}`);

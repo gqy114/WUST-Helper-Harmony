@@ -296,9 +296,11 @@ struct ClubPortalPage {
         }.padding({ left: 16, right: 16 })
         Row({ space: 10 }) {
           Select([{ value: '全部类型' }, { value: '社团' }, { value: '学生部门' }, { value: '兴趣小组' }])
-            .selected(this.type).onSelect((index: number) => { this.type = index; this.load(); })
+            .selected(this.type).value(['全部类型', '社团', '学生部门', '兴趣小组'][this.type] || '全部类型')
+            .onSelect((index: number) => { this.type = index; this.load(); })
           Select([{ value: '全部范围' }, { value: '校级' }, { value: '院级' }])
-            .selected(this.level).onSelect((index: number) => { this.level = index; this.load(); })
+            .selected(this.level).value(['全部范围', '校级', '院级'][this.level] || '全部范围')
+            .onSelect((index: number) => { this.level = index; this.load(); })
         }.padding(12)
         if (this.followKey) {
           Button(this.showFollowed ? '查看全部社团' : '查看已关注').backgroundColor('#704696')

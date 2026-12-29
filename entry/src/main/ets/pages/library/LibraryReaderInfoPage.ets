@@ -1,6 +1,6 @@
-import { router } from '@kit.ArkUI';
 import { AppStorage } from '../../store/AppStorage';
 import { LibraryApi, LibraryReaderInfo, librarySuccess } from '../../net/LibraryApi';
+import { HotFeatureTopBar } from '../../components/HotFeatureTopBar';
 
 @Entry
 @Component
@@ -41,11 +41,7 @@ struct LibraryReaderInfoPage {
 
   build() {
     Column() {
-      Row() {
-        Text('‹').fontSize(48).fontColor(Color.White).width(52).onClick(() => router.back())
-        Text('读者信息').fontSize(27).fontWeight(FontWeight.Bold).fontColor(Color.White).layoutWeight(1)
-        Text('↻').fontSize(35).fontColor(Color.White).onClick(() => this.load())
-      }.width('100%').height(92).padding({ left: 22, right: 28, top: 22 }).backgroundColor('#20C894')
+      HotFeatureTopBar({ title: '读者信息', onAction: () => this.load() })
 
       if (this.loading) {
         Column() { LoadingProgress().width(42).height(42).color('#20C894') }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)

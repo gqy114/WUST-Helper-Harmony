@@ -279,7 +279,7 @@ struct CountdownPage {
               .fontColor(Color.White)
               .width('100%')
 
-            Text('正当利用时间!你要理解什么，不要急近求远。')
+            Text('正当利用时间！你要理解什么，不要舍近求远。')
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
@@ -293,7 +293,14 @@ struct CountdownPage {
 
         Stack({ alignContent: Alignment.Top }) {
           if (this.loading) {
-            LoadingProgress().width(44).height(44)
+            Column() {
+              LoadingProgress().width(44).height(44).color(HOT_FEATURE_BAR_COLOR)
+            }
+            .width('100%')
+            .height('100%')
+            .padding({ top: 40 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
           } else if (this.events.length === 0) {
             Column() {
               Image($r('app.media.empty')).width(92).height(92).objectFit(ImageFit.Contain).margin({ bottom: 14 })

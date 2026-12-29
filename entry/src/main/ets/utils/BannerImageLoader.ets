@@ -30,6 +30,11 @@ export class BannerImageLoader {
   private static totalBytes: number = 0;
   private static cacheGeneration: number = 0;
   private static readonly failedAt: Map<string, number> = new Map();
+  private static readonly permanentlyFailed: Set<string> = new Set();
+
+  static isPermanentlyFailed(url: string): boolean {
+    return BannerImageLoader.permanentlyFailed.has((url || '').trim());
+  }
 
   static setActive(keys: string[]): void {
     BannerImageLoader.activeKeys = keys.slice();
@@ -126,6 +131,9 @@ export class BannerImageLoader {
         readTimeout: 20000,
         usingCache: true,
       });
+      if (response.responseCode === 404 || response.responseCode === 410) {
+        BannerImageLoader.permanentlyFailed.add(url.trim());
+      }
       // 只接受 2xx；部分图床的 404 会返回占位/错误图，不能当作轮播内容。
       if (response.responseCode < 200 || response.responseCode >= 300) return undefined;
       const body = response.result as ArrayBuffer;
@@ -159,6 +167,7 @@ export class BannerImageLoader {
   static peek(url: string, displayWidth: number = 0, displayHeight: number = 0): image.PixelMap | undefined {
     const key = (url || '').trim();
     if (!key) return undefined;
+    if (BannerImageLoader.isPermanentlyFailed(key)) return undefined;
     const width = displayWidth > 0 ? displayWidth : 360;
     const height = displayHeight > 0 ? displayHeight : 150;
     const cacheKey = BannerImageLoader.displayKey(key, width, height);
@@ -171,6 +180,7 @@ export class BannerImageLoader {
   static async load(url: string, displayWidth: number = 0, displayHeight: number = 0): Promise<image.PixelMap | undefined> {
     const key = (url || '').trim();
     if (!key) return undefined;
+    if (BannerImageLoader.isPermanentlyFailed(key)) return undefined;
     const width = displayWidth > 0 ? displayWidth : 360;
     const height = displayHeight > 0 ? displayHeight : 150;
     const cacheKey = BannerImageLoader.displayKey(key, width, height);

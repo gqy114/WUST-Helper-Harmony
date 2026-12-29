@@ -387,7 +387,7 @@ export struct CampusPage {
     .backgroundColor(Color.White).borderRadius(12).clip(true).zIndex(10)
     .margin({ top: 76 })
     .transition(campusFilterTransition())
-    .gesture(TapGesture().onAction(() => this.closeFilter()))
+    .onClick(() => {})
   }
 
   @Builder
@@ -619,6 +619,8 @@ export struct CampusPage {
     }
     .width('100%').height('100%').backgroundColor('#F5F6F7')
   if (this.filterOpen) {
+    Column().width('100%').height('100%').margin({ top: 76 }).backgroundColor('#33000000').zIndex(9)
+      .onClick(() => this.closeFilter())
     this.filterPanel()
   }
   }

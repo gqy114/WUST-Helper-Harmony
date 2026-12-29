@@ -18,7 +18,7 @@ import { UndergradDeviceLogin } from './UndergradDeviceLogin';
 // 当前 Go 后端与其余本科教务接口统一部署在 8081 端口；443 反向代理保留为故障回退。
 export const UG_LOGIN_V2 = 'https://lyzyy.love:8081/UnderGraduate/Support/loginGetCookie';
 const UG_LOGIN_V2_BACKUP = 'https://www.lyzyy.love/UnderGraduate/Support/loginGetCookie';
-const GO_BACKUP_BASE = 'http://port.happylandmc.cc:52144';
+const GO_BACKUP_BASE = 'https://port.happylandmc.cc:52145';
 const UG_LOGIN_BACKEND_BACKUP = `${GO_BACKUP_BASE}/UnderGraduate/Support/loginGetCookie`;
 // 研究生登录：首选 Go 后端（与课表/培养方案同一套凭据校验），旧 8009 服务仅作回退。
 export const GRADUATE_LOGIN_GO = 'https://lyzyy.love:8081/Graduate/Support/loginPage';
