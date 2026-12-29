@@ -4,8 +4,8 @@ import { campusJson, Club } from './CampusHomeApi';
 import { http } from '@kit.NetworkKit';
 import { DEVICE_LOGIN_BASE } from './UndergradDeviceLogin';
 
-export interface ClubAlbumImage { image_url: string; caption?: string; }
-export interface ClubSection { title: string; content: string; }
+export interface ClubAlbumImage { image_url: string; caption?: string; sort_order?: number; }
+export interface ClubSection { title: string; content: string; sort_order?: number; }
 export interface ClubHistory { year: string; event: string; }
 export interface ClubSpace extends Club {
   images?: ClubAlbumImage[];
@@ -20,6 +20,7 @@ export interface ClubAccess {
   role?: string;
   is_member?: boolean;
   is_hidden?: boolean;
+  is_admin?: boolean;
 }
 export interface ClubMember {
   user_id: number;
@@ -71,6 +72,23 @@ export interface ClubInviteResult {
   token?: string;
   expires_at?: string;
   already_member?: boolean;
+}
+export interface ClubReview {
+  id: number;
+  club_id?: number;
+  club_name?: string;
+  name?: string;
+  title?: string;
+  content?: string;
+  description?: string;
+  evidence?: string;
+  image_url?: string;
+  student_id?: string;
+  status?: string;
+  reason?: string;
+  created_at?: string;
+  start_date?: string;
+  end_date?: string;
 }
 interface ClubEnvelope<T> { code: number; data?: T; message?: string; }
 
@@ -136,6 +154,30 @@ export class ClubSpaceApi {
   }
   static deleteReply(id: number, postId: number, replyId: number): Promise<boolean> {
     return ClubSpaceApi.request<boolean>(id, `/posts/${postId}/replies/${replyId}`, undefined, http.RequestMethod.DELETE);
+  }
+  static updateClub(id: number, fields: Record<string, Object>): Promise<boolean> {
+    return ClubSpaceApi.request<boolean>(id, '', JSON.stringify(fields), http.RequestMethod.PUT);
+  }
+  static createBoard(id: number, title: string, content: string, imageUrl: string = ''): Promise<boolean> {
+    return ClubSpaceApi.request<boolean>(id, '/board', JSON.stringify({ title, content, image_url: imageUrl }), http.RequestMethod.POST);
+  }
+  static updateBoard(id: number, postId: number, title: string, content: string, imageUrl: string = ''): Promise<boolean> {
+    return ClubSpaceApi.request<boolean>(id, `/board/${postId}`,
+      JSON.stringify({ title, content, image_url: imageUrl }), http.RequestMethod.PUT);
+  }
+  static deleteBoard(id: number, postId: number): Promise<boolean> {
+    return ClubSpaceApi.request<boolean>(id, `/board/${postId}`, undefined, http.RequestMethod.DELETE);
+  }
+  static permissions(): Promise<{ is_admin?: boolean }> {
+    return ClubSpaceApi.portalRequest<{ is_admin?: boolean }>('/permissions');
+  }
+  static adminReviews(kind: 'claims' | 'creations' | 'banners'): Promise<ClubReview[]> {
+    return ClubSpaceApi.portalRequest<ClubReview[]>(`/admin/reviews/${kind}`);
+  }
+  static reviewAdmin(kind: 'claims' | 'creations' | 'banners', id: number,
+    approve: boolean, reason: string = ''): Promise<boolean> {
+    return ClubSpaceApi.portalRequest<boolean>(`/admin/reviews/${kind}/${id}`,
+      JSON.stringify({ approve, reason }));
   }
 
   private static async portalRequest<T>(path: string, body?: string, method?: http.RequestMethod): Promise<T> {

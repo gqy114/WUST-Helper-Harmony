@@ -5,7 +5,7 @@ import { promptAction } from '@kit.ArkUI';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import abilityAccessCtrl from '@ohos.abilityAccessCtrl';
 import { CampusHomeApi, Club, CLUB_SITE } from '../../net/CampusHomeApi';
-import { ClubApplication, ClubCreatePayload, ClubSpaceApi } from '../../net/ClubSpaceApi';
+import { ClubApplication, ClubCreatePayload, ClubReview, ClubSpaceApi } from '../../net/ClubSpaceApi';
 import { CampusToolHeader } from '../../components/CampusToolHeader';
 import { RouterUtil } from '../../utils/RouterUtil';
 
@@ -33,10 +33,14 @@ struct ClubPortalPage {
   @State private createBusy: boolean = false;
   @State private followBusy: boolean = false;
   @State private followKey: string = '';
+  @State private isAdmin: boolean = false;
+  @State private reviewKind: 'claims' | 'creations' | 'banners' = 'claims';
+  @State private reviews: ClubReview[] = [];
+  @State private reviewBusy: boolean = false;
   private followEpoch: number = -1;
   private generation: number = 0;
 
-  aboutToAppear(): void { this.load(); this.loadFollowing(); }
+  aboutToAppear(): void { this.load(); this.loadFollowing(); this.loadPermissions(); }
   aboutToDisappear(): void { this.generation++; }
   onBackPress(): boolean {
     if (!this.detail) return false;
@@ -57,6 +61,14 @@ struct ClubPortalPage {
       this.followKey = key;
       this.followEpoch = epoch;
     } catch { this.message = '暂时无法读取本机的社团关注'; }
+  }
+
+  private async loadPermissions(): Promise<void> {
+    const generation = this.generation;
+    try {
+      const result = await ClubSpaceApi.permissions();
+      if (generation === this.generation) this.isAdmin = result.is_admin === true;
+    } catch (_) { if (generation === this.generation) this.isAdmin = false; }
   }
 
   private async toggleFollow(id: number): Promise<void> {
@@ -96,6 +108,10 @@ struct ClubPortalPage {
     return this.portalTab === 1 ? this.mineClubs : this.shownClubs();
   }
 
+  private portalLabels(): string[] {
+    return this.isAdmin ? ['社团广场', '我的社团', '申请记录', '管理员审核'] : ['社团广场', '我的社团', '申请记录'];
+  }
+
   private withFollowers(club: Club, followers: number): Club {
     return {
       id: club.id,
@@ -114,6 +130,7 @@ struct ClubPortalPage {
 
   private isPortalEmpty(): boolean {
     if (this.portalTab === 2) return this.applications.length === 0;
+    if (this.portalTab === 3) return this.reviews.length === 0;
     return this.portalClubs().length === 0;
   }
 
@@ -162,7 +179,7 @@ struct ClubPortalPage {
         if (generation !== this.generation) return;
         if (!Array.isArray(clubs)) throw new Error('社团数据格式异常，请刷新重试');
         this.mineClubs = clubs;
-      } else {
+      } else if (this.portalTab === 2) {
         // 申请记录包含「负责人申请」和「新社团创建申请」两类，必须都拉取并按 kind 展示。
         const claims = await ClubSpaceApi.applications('claims');
         if (generation !== this.generation) return;
@@ -175,12 +192,60 @@ struct ClubPortalPage {
         for (const item of claims) merged.push(this.withApplicationKind(item, 'claims'));
         for (const item of creations) merged.push(this.withApplicationKind(item, 'creations'));
         this.applications = merged;
+      } else if (this.portalTab === 3 && this.isAdmin) {
+        this.reviews = await ClubSpaceApi.adminReviews(this.reviewKind);
       }
     } catch (e) {
       if (generation === this.generation) this.message = (e as Error).message || '社团记录加载失败';
     } finally {
       if (generation === this.generation) this.loading = false;
     }
+  }
+
+  private async reviewAdminItem(item: ClubReview, approve: boolean): Promise<void> {
+    if (this.reviewBusy || !this.isAdmin || !item.id) return;
+    const kind = this.reviewKind;
+    const generation = this.generation;
+    this.reviewBusy = true;
+    try {
+      await ClubSpaceApi.reviewAdmin(kind, item.id, approve, approve ? '通过' : '鸿蒙端管理员审核拒绝');
+      if (generation === this.generation) {
+        this.reviews = this.reviews.filter((row: ClubReview) => row.id !== item.id);
+        promptAction.showToast({ message: approve ? '已通过审核' : '已拒绝审核', duration: 1600 });
+      }
+    } catch (e) {
+      promptAction.showToast({ message: (e as Error).message || '审核操作失败', duration: 2000 });
+    } finally { this.reviewBusy = false; }
+  }
+
+  @Builder
+  private reviewPanel() {
+    Column({ space: 10 }) {
+      Text('管理员审核').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#704696')
+      Select([{ value: '负责人申请' }, { value: '社团创建' }, { value: '轮播预约' }])
+        .selected(this.reviewKind === 'claims' ? 0 : (this.reviewKind === 'creations' ? 1 : 2))
+        .onSelect((index: number) => {
+          this.reviewKind = index === 0 ? 'claims' : (index === 1 ? 'creations' : 'banners');
+          this.loadPortalTab();
+        })
+      if (this.reviewBusy) LoadingProgress().width(28).height(28)
+      if (!this.reviewBusy && this.reviews.length === 0) Text('暂无待审核申请').fontSize(14).fontColor('#666')
+      ForEach(this.reviews, (item: ClubReview) => {
+        Column({ space: 6 }) {
+          Text(item.club_name || item.name || item.title || `申请 #${item.id}`)
+            .fontSize(16).fontWeight(FontWeight.Bold).width('100%')
+          Text([item.title, item.description, item.content, item.evidence, item.reason, item.student_id]
+            .filter((value?: string) => !!value).join(' · '))
+            .fontSize(13).fontColor('#666').maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: 8 }) {
+            Button('通过').layoutWeight(1).backgroundColor('#27865D').fontColor(Color.White)
+              .enabled(!this.reviewBusy).onClick(() => this.reviewAdminItem(item, true))
+            Button('拒绝').layoutWeight(1).fontColor('#b42318').enabled(!this.reviewBusy)
+              .onClick(() => this.reviewAdminItem(item, false))
+          }.width('100%')
+        }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(14)
+      }, (item: ClubReview) => `${this.reviewKind}-${item.id}`)
+    }.width('100%')
   }
 
   private async createClub(): Promise<void> {
@@ -282,7 +347,7 @@ struct ClubPortalPage {
         refresh: () => { if (this.detail) this.load(this.detail); else this.loadPortalTab(); } })
       if (!this.detail) {
         Row({ space: 8 }) {
-          ForEach(['社团广场', '我的社团', '申请记录'], (label: string, index: number) => {
+          ForEach(this.portalLabels(), (label: string, index: number) => {
             Button(label).layoutWeight(1).backgroundColor(this.portalTab === index ? '#704696' : '#eee7f4')
               .fontColor(this.portalTab === index ? Color.White : '#704696')
               .onClick(() => { this.portalTab = index; this.loadPortalTab(); })
@@ -341,9 +406,9 @@ struct ClubPortalPage {
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           } else {
             if (!this.loading && !this.message && this.isPortalEmpty()) {
-              Text(this.portalTab === 2 ? '暂无申请记录' : this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
+              Text(this.portalTab === 2 ? '暂无申请记录' : this.portalTab === 3 ? '暂无待审核申请' : this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
             }
-            ForEach(this.portalTab === 2 ? [] : this.portalClubs(), (item: Club) => {
+            ForEach(this.portalTab >= 2 ? [] : this.portalClubs(), (item: Club) => {
               Column() { this.summary(item, false) }.width('100%').onClick(() => { this.load(item); })
             }, (item: Club) => String(item.id))
             if (this.portalTab === 2) {
@@ -357,6 +422,7 @@ struct ClubPortalPage {
                 }.alignItems(HorizontalAlign.Start).width('100%').padding(14).backgroundColor(Color.White).borderRadius(14)
               }, (item: ClubApplication) => `${item.kind || 'claims'}-${item.id || item.club_id || item.created_at || ''}`)
             }
+            if (this.portalTab === 3 && this.isAdmin) this.reviewPanel()
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           }
         }.width('100%').padding(16)
