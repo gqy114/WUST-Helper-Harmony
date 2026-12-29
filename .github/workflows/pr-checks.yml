@@ -42,7 +42,7 @@ jobs:
   # this job an enforced ArkTS/HAP build check.
   arkts-hap-build:
     name: ArkTS / HAP build
-    if: vars.HARMONYOS_BUILD_RUNNER == 'enabled' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/p3-audit')
+    if: vars.HARMONYOS_BUILD_RUNNER == 'enabled' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, windows, harmonyos]
     timeout-minutes: 30
     steps:
