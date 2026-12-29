@@ -138,11 +138,22 @@ struct SecondHandBookDetailPage {
     return this.major().split(/[、,，]/).map((value: string) => value.trim()).filter((value: string) => value.length > 0);
   }
   private campus(): string { return this.listing.campusName || this.listing.campus || this.metadata('面交校区'); }
-  private sellerName(): string {
-    const name = (this.listing.displayName || this.listing.sellerName || this.listing.realName || '').trim();
-    if (name) return name;
-    const sid = (this.listing.sellerId || '').trim();
+  private formatPersonName(candidates: Array<string | undefined>, studentId?: string): string {
+    const sid = (studentId || '').trim();
+    for (const candidate of candidates) {
+      const value = (candidate || '').trim();
+      if (!value) continue;
+      if (sid && value === sid) continue;
+      if (/^\d{8,}$/.test(value)) continue;
+      return value;
+    }
     return sid.length >= 8 ? `${sid.substring(0, 4)}****${sid.substring(sid.length - 4)}` : '同学';
+  }
+  private sellerName(): string {
+    return this.formatPersonName(
+      [this.listing.displayName, this.listing.sellerName, this.listing.realName],
+      this.listing.sellerId
+    );
   }
   private sellerAvatar(): string { return this.listing.avatarUrl || this.listing.sellerAvatar || ''; }
   private isOwnPost(): boolean { return !!this.myStudentId && this.listing.sellerId === this.myStudentId; }
@@ -260,7 +271,17 @@ struct SecondHandBookDetailPage {
   }
 
   private openReplyTo(reply: SecondhandReply): void {
-    this.replyTargetName = (reply.displayName || reply.realName || '同学').trim() || '同学';
+    const sid = (reply.studentId || '').trim();
+    const candidates: Array<string | undefined> = [reply.displayName, reply.realName];
+    let targetName = '';
+    for (const candidate of candidates) {
+      const value = (candidate || '').trim();
+      if (!value || (sid && value === sid) || /^\d{8,}$/.test(value)) continue;
+      targetName = value;
+      break;
+    }
+    this.replyTargetName = targetName ||
+      (sid.length >= 8 ? `${sid.substring(0, 4)}****${sid.substring(sid.length - 4)}` : '同学');
     const excerpt = (reply.content || '').replace(/\s+/g, ' ').trim();
     this.replyTargetExcerpt = excerpt.length > 48 ? `${excerpt.substring(0, 48)}…` : excerpt;
     this.replyOpen = true;
@@ -316,10 +337,8 @@ struct SecondHandBookDetailPage {
       Image(reply.avatarUrl || $r('app.media.ic_default_avatar')).width(50).height(50).borderRadius(25).objectFit(ImageFit.Cover).alignSelf(ItemAlign.Start)
       Column() {
         Row() {
-          Text((reply.displayName || reply.realName || '').trim() ||
-            ((reply.studentId || '').trim().length >= 8
-              ? `${(reply.studentId || '').trim().substring(0, 4)}****${(reply.studentId || '').trim().substring((reply.studentId || '').trim().length - 4)}`
-              : '同学')).fontSize(19).fontWeight(FontWeight.Bold).fontColor('#655C86').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.formatPersonName([reply.displayName, reply.realName], reply.studentId))
+            .fontSize(19).fontWeight(FontWeight.Bold).fontColor('#655C86').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           if ((reply.redFlowers || 0) > 0) {
             Image($r('app.media.flower')).width(18).height(18).objectFit(ImageFit.Contain).margin({ left: 7 })
             Text(`${reply.redFlowers}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#B83D5B').margin({ left: 4 })

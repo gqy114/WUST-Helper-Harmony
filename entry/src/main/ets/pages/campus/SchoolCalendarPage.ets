@@ -131,8 +131,8 @@ struct SchoolCalendarPage {
               .width('100%')
               .aspectRatio(this.imageAspectRatio > 0 ? this.imageAspectRatio : 0.7)
               .objectFit(ImageFit.Contain)
-              .onComplete(() => { promptAction.showToast({ message: '校历加载完成', duration: 800 }); })
-              .onError(() => { this.failed = true; });
+              .onComplete(() => { if (this.isPageActive) promptAction.showToast({ message: '校历加载完成', duration: 800 }); })
+              .onError(() => { this.releasePixelMap(); this.failed = true; });
           }.width('100%').padding(12);
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).align(Alignment.TopStart);
       }

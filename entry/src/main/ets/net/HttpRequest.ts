@@ -39,7 +39,7 @@ export class HttpRequest {
       // 未识别的域名（例如第三方服务）保持原样，不做节点改写。
       targets = [{ url, index: -1 }];
     } else if (pinBackend) {
-      targets = [{ url, index: backupMatch ? 1 : 0 }];
+      targets = [{ url, index: -1 }];
     } else {
       const path = url.substring(matched.length);
       // 调用方显式传入备用节点地址时从该节点开始；否则从当前首选节点开始故障切换。
@@ -68,6 +68,8 @@ export class HttpRequest {
       isForm?: boolean;
       /** 多步骤会话必须固定在创建会话的节点，不参与故障切换。 */
       pinBackend?: boolean;
+      /** 是否允许本次请求更新全局首选节点；显式备用地址或探测请求应设为 false。 */
+      updatePreferredBackend?: boolean;
       /** 自定义读取超时；研究生登录/课表要后端现登录，耗时明显长于普通接口。 */
       readTimeoutMs?: number;
       /** 敏感请求（学号、密码、令牌）：只允许 HTTPS 节点。 */
@@ -114,6 +116,9 @@ export class HttpRequest {
         console.info(TAG, `campus proxy enabled for ${method} ${url}`);
       }
 
+      const isExplicitBackup = /^https?:\/\/port\.happylandmc\.cc:(?:52144|52145)(?=\/|$)/i.test(requestUrl);
+      const allowUpdatePreferred = !(options?.pinBackend ?? false) &&
+        options?.updatePreferredBackend !== false && !isExplicitBackup;
       const targets = HttpRequest.backendTargets(requestUrl, options?.pinBackend ?? false, secureRequest);
       if (targets.length === 0) {
         // 敏感请求找不到 HTTPS 节点时直接失败，绝不降级到 HTTP。
@@ -135,11 +140,15 @@ export class HttpRequest {
           console.info(TAG, `${method} ${target.url} responseCode=${response.responseCode}`);
           const unavailable = response.responseCode === 502 || response.responseCode === 503 || response.responseCode === 504;
           if (target.index >= 0 && unavailable && index + 1 < targets.length) {
-            HttpRequest.preferredBackend = targets[index + 1].index;
+            if (allowUpdatePreferred) {
+              HttpRequest.preferredBackend = targets[index + 1].index;
+            }
             // 写请求可能已经到达后端，不在公共层自动重放；下次请求使用新首选节点。
             if (method === 'GET') continue;
           } else if (target.index >= 0 && !unavailable) {
-            HttpRequest.preferredBackend = target.index;
+            if (allowUpdatePreferred) {
+              HttpRequest.preferredBackend = target.index;
+            }
           }
           let data: T;
           try {
@@ -152,7 +161,9 @@ export class HttpRequest {
         } catch (err) {
           console.error(TAG, `网络请求异常 ${target.url}：${JSON.stringify(err)}`);
           if (target.index >= 0 && index + 1 < targets.length) {
-            HttpRequest.preferredBackend = targets[index + 1].index;
+            if (allowUpdatePreferred) {
+              HttpRequest.preferredBackend = targets[index + 1].index;
+            }
             if (method === 'GET') continue;
           }
           throw err;
