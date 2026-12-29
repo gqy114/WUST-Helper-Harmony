@@ -65,3 +65,13 @@ test('社团动态使用最旧帖 ID 加载下一页，结束后关闭更多入�
   assert.equal(page.posts.at(-1).id, 10);
   assert.equal(page.more, false);
 });
+
+test('社团扫码在页面离开或切号后丢弃迟到结果', async () => {
+  const page = await readFile(new URL('../entry/src/main/ets/pages/campus/ClubPortalPage.ets', import.meta.url), 'utf8');
+  assert.match(page, /private scanGeneration: number = 0;/);
+  assert.match(page, /const epoch = storage\.getSessionEpoch\(\);/);
+  assert.match(page, /const scanGeneration = \+\+this\.scanGeneration;/);
+  assert.match(page, /scanGeneration === this\.scanGeneration && storage\.isSessionCurrent\(epoch\)/);
+  assert.match(page, /if \(!current\(\)\) return;/);
+  assert.match(page, /if \(current\(\)\) this\.loading = false;/);
+});

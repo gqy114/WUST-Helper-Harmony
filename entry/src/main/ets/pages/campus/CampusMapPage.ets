@@ -105,6 +105,7 @@ struct CampusMapPage {
   private pendingClassroom: string = '';
   private pendingCenter: boolean = false;
   private recentKey: string = '';
+  private recentEpoch: number = -1;
   private startZoom: number = 1;
   private startX: number = 0;
   private startY: number = 0;
@@ -125,6 +126,11 @@ struct CampusMapPage {
       this.loadMap();
       this.loadRecent();
     }
+  }
+
+  onPageShow(): void {
+    // 页面可能在后台期间完成切号，重新显示时必须换成新账号的最近记录。
+    this.loadRecent();
   }
 
   private loadMap(): void {
@@ -153,9 +159,20 @@ struct CampusMapPage {
 
   private async loadRecent(): Promise<void> {
     try {
+      const storage = AppStorage.getInstance();
+      const epoch = storage.getSessionEpoch();
+      // Clear the previous account immediately. This prevents a visible
+      // window where the old account's recent places remain while the new
+      // account key is being read.
+      this.recent = [];
+      this.recentKey = '';
+      this.recentEpoch = epoch;
       const key = await this.recentStorageKey();
+      if (!storage.isSessionCurrent(epoch)) return;
+      const raw = await storage.getSettingString(key, '[]');
+      if (!storage.isSessionCurrent(epoch)) return;
       this.recentKey = key;
-      const raw = await AppStorage.getInstance().getSettingString(key, '[]');
+      this.recentEpoch = epoch;
       const items = JSON.parse(raw) as RecentPlace[];
       if (Array.isArray(items)) {
         this.recent = items.filter((item: RecentPlace) =>
@@ -167,10 +184,11 @@ struct CampusMapPage {
   }
 
   private saveRecent(next: RecentPlace[]): void {
-    this.recent = next;
+    const storage = AppStorage.getInstance();
     const key = this.recentKey;
-    if (!key) return;
-    AppStorage.getInstance().setSettingString(key, JSON.stringify(next)).catch(() => {});
+    if (!key || !storage.isSessionCurrent(this.recentEpoch)) return;
+    this.recent = next;
+    storage.setSettingString(key, JSON.stringify(next)).catch(() => {});
   }
 
   private currentCampus(): CampusMap | undefined {

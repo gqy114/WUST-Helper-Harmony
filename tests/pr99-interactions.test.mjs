@@ -15,6 +15,15 @@ async function loadPage(path, methods, state, dependencies) {
   }).join('\n');
   const Page = runInNewContext(stripTypeScriptTypes(`(class { ${code} })`), {
     promptAction: { showToast() {} },
+    // AIAssistantPage now guards asynchronous writes with the active account
+    // session epoch. Keep extracted-method tests independent from the full
+    // ArkUI runtime while providing the same storage contract.
+    AppStorage: {
+      getInstance: () => ({
+        getSessionEpoch: () => 0,
+        isSessionCurrent: () => true,
+      }),
+    },
     ...dependencies,
   });
   return Object.assign(new Page(), state);
