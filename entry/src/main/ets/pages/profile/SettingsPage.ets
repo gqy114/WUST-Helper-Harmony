@@ -212,7 +212,7 @@ struct SettingsPage {
               BetaUpdateService.disable();
             }
           })
-          if (this.betaEnabled) this.navItem('打开测试版下载地址', () => this.openBetaDownload())
+          if (this.betaEnabled && !this.showBetaInput) this.navItem('打开测试版下载地址', () => this.openBetaDownload())
           if (this.showBetaInput) {
             Column({ space: 8 }) {
               Text('填写安卓端提供的测试版密钥，鸿蒙会保存解码后的下载地址。').fontSize(13).fontColor('#777777')

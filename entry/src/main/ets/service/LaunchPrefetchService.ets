@@ -87,6 +87,9 @@ export class LaunchPrefetchService {
   private static async prefetchCourse(storage: AppStorage): Promise<void> {
     // 先同步记下版本号，再读账号/学期：期间任何切号或切学期都会让它对不上。
     const epoch = storage.getCourseDataEpoch();
+    // 预取开始时就捕获课表缓存标记。预取网络请求在途时用户可能保存或删除课程，
+    // 之后必须用这个旧标记拒绝覆盖用户的新数据。
+    const expectedMarker = storage.getCourseCacheMarker();
     const expectedSid = (await storage.getStudentId()).trim();
     if (!expectedSid || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
     const expectedGraduate = await storage.getIsGraduate();
@@ -136,7 +139,6 @@ export class LaunchPrefetchService {
     }
     const writeMarker = `prefetch_${epoch}_${Date.now()}`;
     // 预取开始后用户可能在首屏手动保存/删除课程：只有缓存标记未变化时才允许覆盖。
-    const expectedMarker = storage.getCourseCacheMarker();
     const written = await storage.setCurrentCoursesIfMarker(list, expectedMarker, 'mine', writeMarker);
     if (!written) {
       console.info(TAG, 'user course change detected, discard prefetch');

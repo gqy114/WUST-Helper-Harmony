@@ -150,6 +150,8 @@ struct ClubPortalPage {
   }
 
   private async loadPortalTab(): Promise<void> {
+    // 从详情返回时无论当前 Tab 是广场、我的社团还是申请记录，都先退出详情态。
+    this.detail = undefined;
     if (this.portalTab === 0) return this.load();
     const generation = ++this.generation;
     this.loading = true;
@@ -353,7 +355,7 @@ struct ClubPortalPage {
                   if (item.created_at) Text(item.created_at).fontSize(12).fontColor('#999')
                   if (item.reason) Text(item.reason).fontSize(13).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
                 }.alignItems(HorizontalAlign.Start).width('100%').padding(14).backgroundColor(Color.White).borderRadius(14)
-              }, (item: ClubApplication) => String(item.id || item.club_id || item.created_at))
+              }, (item: ClubApplication) => `${item.kind || 'claims'}-${item.id || item.club_id || item.created_at || ''}`)
             }
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           }

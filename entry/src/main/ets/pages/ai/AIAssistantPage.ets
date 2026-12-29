@@ -134,10 +134,10 @@ struct AIAssistantPage {
     return result;
   }
 
-  private async persistHistory(): Promise<void> {
+  private async persistHistory(owner: string, generation: number): Promise<void> {
+    if (generation !== this.requestGeneration) return;
     if (!this.currentHistoryId || this.messages.length === 0) return;
     if (!this.historyStore || typeof this.historyStore.upsertForOwner !== 'function') return;
-    const owner = this.currentHistoryOwner || (await this.historyStore.ownerId());
     // 没有归属账号就不写：绝不能退回按“当前账号”upsert 的旧路径，否则迟到结果会串号。
     if (!owner) return;
     const historyMessages: AIHistoryMessage[] = [];
@@ -157,7 +157,9 @@ struct AIAssistantPage {
       updatedAt: Date.now(),
       messages: historyMessages
     };
+    if (generation !== this.requestGeneration) return;
     if (!await this.historyStore.upsertForOwner(owner, session)) return;
+    if (generation !== this.requestGeneration) return;
     this.historySessions = await this.historyStore.list();
   }
 
@@ -372,14 +374,16 @@ struct AIAssistantPage {
   private async ask(): Promise<void> {
     const question = this.question.trim();
     if (!question || this.loading) return;
+    const startGeneration = this.requestGeneration;
     // 入口立即占用 loading：ownerId/历史读取都是异步的，否则快速连点会并发发问。
     this.loading = true;
     try {
       // 保持请求方法可独立测试，也兼容旧页面实例没有历史字段的情况。
       const history = typeof this.apiHistory === 'function' ? this.apiHistory() : [];
-      if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
-        this.currentHistoryOwner = await this.historyStore.ownerId();
-      }
+      const owner = this.historyStore && typeof this.historyStore.ownerId === 'function'
+        ? await this.historyStore.ownerId() : this.currentHistoryOwner;
+      if (startGeneration !== this.requestGeneration) return;
+      this.currentHistoryOwner = owner;
       if (!this.currentHistoryId) {
         this.currentHistoryId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
         this.currentHistoryCreatedAt = Date.now();
@@ -387,9 +391,9 @@ struct AIAssistantPage {
       const message: AiChatMessage = { id: ++this.nextMessageId, role: 'user', text: question };
       this.messages = this.messages.concat([message]);
       this.question = '';
-      await this.requestAnswer(question, ++this.nextMessageId, false, history);
+      await this.requestAnswer(question, ++this.nextMessageId, false, history, owner);
     } catch {
-      this.loading = false;
+      if (startGeneration === this.requestGeneration) this.loading = false;
     }
   }
 
@@ -398,11 +402,13 @@ struct AIAssistantPage {
     const message = this.messages.find((item: AiChatMessage) => item.id === id && item.failed === true);
     const question = message?.question;
     if (!question) return;
+    const startGeneration = this.requestGeneration;
     this.loading = true;
     try {
-      if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
-        this.currentHistoryOwner = await this.historyStore.ownerId();
-      }
+      const owner = this.historyStore && typeof this.historyStore.ownerId === 'function'
+        ? await this.historyStore.ownerId() : this.currentHistoryOwner;
+      if (startGeneration !== this.requestGeneration) return;
+      this.currentHistoryOwner = owner;
       const index = this.messages.findIndex((item: AiChatMessage) => item.id === id);
       const previous: AiChatMessage[] = index >= 0 ? this.messages.slice(0, index) : this.messages;
       // 失败气泡前面就是被重发的那条用户问题：从 history 里去掉，否则后端会收到重复提问。
@@ -412,13 +418,14 @@ struct AIAssistantPage {
         else break;
       }
       const history = typeof this.apiHistory === 'function' ? this.apiHistory(previous) : [];
-      await this.requestAnswer(question, id, true, history);
+      await this.requestAnswer(question, id, true, history, owner);
     } catch {
-      this.loading = false;
+      if (startGeneration === this.requestGeneration) this.loading = false;
     }
   }
 
-  private async requestAnswer(question: string, id: number, replace: boolean, history: AIChatTurn[] = []): Promise<void> {
+  private async requestAnswer(question: string, id: number, replace: boolean, history: AIChatTurn[] = [],
+    owner: string): Promise<void> {
     const generation = ++this.requestGeneration;
     this.loading = true;
     try {
@@ -439,7 +446,7 @@ struct AIAssistantPage {
       this.messages = replace
         ? this.messages.map((item: AiChatMessage) => item.id === id ? result : item)
         : this.messages.concat([result]);
-      if (!result.failed && typeof this.persistHistory === 'function') await this.persistHistory();
+      if (!result.failed && typeof this.persistHistory === 'function') await this.persistHistory(owner, generation);
       if (result.failed) promptAction.showToast({ message: result.text, duration: 2000 });
     } finally {
       if (generation === this.requestGeneration) {
