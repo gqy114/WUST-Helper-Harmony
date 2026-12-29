@@ -41,7 +41,7 @@ test('关闭「上课期间持续显示」时，上课中的通知仍提示真�
 // ── 2. AI 会话 ──
 async function loadAiPage(state, deps) {
   const code = await source('ets/pages/ai/AIAssistantPage.ets');
-  const methods = ['newConversation', 'restoreHistory', 'persistHistory', 'ask', 'retryAnswer',
+  const methods = ['newConversation', 'restoreHistory', 'persistHistory', 'clearHistory', 'ask', 'retryAnswer',
     'requestAnswer', 'apiHistory', 'lastQuestionBefore', 'scrollToBottom'];
   const body = methods.map((name) => {
     let at = code.indexOf(`  private async ${name}(`);
@@ -53,6 +53,15 @@ async function loadAiPage(state, deps) {
   }).join('\n');
   const P = runInNewContext(stripTypeScriptTypes(`class P { ${body} }; P;`, { mode: 'transform' }), {
     console, Date, Math, setTimeout, promptAction: { showToast() {}, showDialog: async () => ({ index: 1 }) },
+    // The extracted AI methods still use the real session guard. Provide a
+    // minimal storage facade so these interaction tests do not depend on
+    // ArkUI/AppStorage initialization.
+    AppStorage: {
+      getInstance: () => ({
+        getSessionEpoch: () => 0,
+        isSessionCurrent: () => true,
+      }),
+    },
     ...deps,
   });
   return Object.assign(new P(), {
@@ -176,16 +185,57 @@ test('AI 重试等待 ownerId 期间切换对话时，不应重试旧问题', as
   assert.deepEqual(Array.from(page.messages), []);
 });
 
+test('账号会话失效后，AI 请求释放旧账号的 loading 状态', async () => {
+  const page = await loadAiPage({ question: '旧问题' }, {
+    AIUnavailableError: class extends Error {},
+    AIApi: { chat: async () => '不应发送' },
+    AppStorage: {
+      getInstance: () => ({
+        getSessionEpoch: () => 7,
+        isSessionCurrent: () => false,
+      }),
+    },
+    historyStore: { ownerId: async () => 'student-A', upsertForOwner: async () => true, list: async () => [] },
+  });
+  await page.ask();
+  assert.equal(page.loading, false);
+  assert.deepEqual(Array.from(page.messages), []);
+});
+
+test('清空 AI 历史会作废在途回答，迟到结果不会重新填充历史', async () => {
+  const pending = Promise.withResolvers();
+  let upserts = 0;
+  const page = await loadAiPage({ question: '旧问题', currentHistoryId: 's1', currentHistoryOwner: 'student-A' }, {
+    AIUnavailableError: class extends Error {},
+    AIApi: { chat: () => pending.promise },
+    historyStore: {
+      ownerId: async () => 'student-A',
+      upsertForOwner: async () => { upserts++; return true; },
+      removeAllForOwner: async () => true,
+      list: async () => [],
+    },
+  });
+  const asking = page.ask();
+  await Promise.resolve();
+  await page.clearHistory();
+  pending.resolve('迟到回答');
+  await asking;
+  assert.equal(upserts, 0);
+  assert.equal(page.loading, false);
+  assert.equal(page.historySessions.length, 0);
+  assert.equal(page.messages.some((item) => item.text === '迟到回答'), false);
+});
+
 test('持久化历史只按发起账号写回，不退回通用 upsert', async () => {
   const page = await source('ets/pages/ai/AIAssistantPage.ets');
   assert.match(page, /this\.historyStore\.upsertForOwner\(owner, session\)/);
   assert.doesNotMatch(page, /historyStore\.upsert\(session\)/, 'persistHistory 不能退回不校验账号的 upsert');
-  assert.match(page, /private async persistHistory\(owner: string, generation: number\)/);
-  assert.match(page, /if \(generation !== this\.requestGeneration\) return;/);
+  assert.match(page, /private async persistHistory\(owner: string, generation: number, epoch: number\)/);
+  assert.match(page, /if \(generation !== this\.requestGeneration \|\| !storage\.isSessionCurrent\(epoch\)\) return;/);
   assert.match(page, /const startGeneration = this\.requestGeneration;/);
-  assert.match(page, /if \(startGeneration !== this\.requestGeneration\) return;/);
-  assert.match(page, /requestAnswer\(question, \+\+this\.nextMessageId, false, history, owner\)/);
-  assert.match(page, /requestAnswer\(question, id, true, history, owner\)/);
+  assert.match(page, /if \(startGeneration !== this\.requestGeneration \|\| !AppStorage\.getInstance\(\)\.isSessionCurrent\(sessionEpoch\)\) \{/);
+  assert.match(page, /requestAnswer\(question, \+\+this\.nextMessageId, false, history, owner, sessionEpoch\)/);
+  assert.match(page, /requestAnswer\(question, id, true, history, owner, sessionEpoch\)/);
   assert.match(page, /this\.loading = true;\s*\n\s*try \{\s*\n\s*\/\/ 保持请求方法可独立测试/);
 });
 

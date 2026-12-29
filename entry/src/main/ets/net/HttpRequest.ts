@@ -24,9 +24,21 @@ export class HttpRequest {
     'http://port.happylandmc.cc:52144'
   ];
   private static preferredBackend: number = 0;
+  // 并发请求可能在不同时间返回。只有仍基于当前路由代次的结果才能更新首选节点，
+  // 迟到的旧请求不能把新请求已经选定的节点改回去。
+  private static routingRevision: number = 0;
 
   static getPreferredBackendBase(): string {
     return HttpRequest.BACKENDS[HttpRequest.preferredBackend];
+  }
+
+  private static updatePreferredBackend(index: number, expectedRevision: number): boolean {
+    if (expectedRevision !== HttpRequest.routingRevision || index < 0 || index >= HttpRequest.BACKENDS.length) {
+      return false;
+    }
+    HttpRequest.preferredBackend = index;
+    HttpRequest.routingRevision++;
+    return true;
   }
 
   private static backendTargets(url: string, pinBackend: boolean = false,
@@ -119,6 +131,7 @@ export class HttpRequest {
         // 敏感请求找不到 HTTPS 节点时直接失败，绝不降级到 HTTP。
         throw new Error('sensitive request requires https backend');
       }
+      let routeRevision = HttpRequest.routingRevision;
       for (let index = 0; index < targets.length; index++) {
         const target = targets[index];
         const httpRequest = http.createHttp();
@@ -134,12 +147,14 @@ export class HttpRequest {
           });
           console.info(TAG, `${method} ${target.url} responseCode=${response.responseCode}`);
           const unavailable = response.responseCode === 502 || response.responseCode === 503 || response.responseCode === 504;
-          if (target.index >= 0 && unavailable && index + 1 < targets.length) {
-            HttpRequest.preferredBackend = targets[index + 1].index;
+          if (!options?.pinBackend && target.index >= 0 && unavailable && index + 1 < targets.length) {
+            if (HttpRequest.updatePreferredBackend(targets[index + 1].index, routeRevision)) {
+              routeRevision = HttpRequest.routingRevision;
+            }
             // 写请求可能已经到达后端，不在公共层自动重放；下次请求使用新首选节点。
             if (method === 'GET') continue;
-          } else if (target.index >= 0 && !unavailable) {
-            HttpRequest.preferredBackend = target.index;
+          } else if (!options?.pinBackend && target.index >= 0 && !unavailable) {
+            HttpRequest.updatePreferredBackend(target.index, routeRevision);
           }
           let data: T;
           try {
@@ -151,8 +166,10 @@ export class HttpRequest {
           return { response, data };
         } catch (err) {
           console.error(TAG, `网络请求异常 ${target.url}：${JSON.stringify(err)}`);
-          if (target.index >= 0 && index + 1 < targets.length) {
-            HttpRequest.preferredBackend = targets[index + 1].index;
+          if (!options?.pinBackend && target.index >= 0 && index + 1 < targets.length) {
+            if (HttpRequest.updatePreferredBackend(targets[index + 1].index, routeRevision)) {
+              routeRevision = HttpRequest.routingRevision;
+            }
             if (method === 'GET') continue;
           }
           throw err;

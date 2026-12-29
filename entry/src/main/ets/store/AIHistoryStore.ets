@@ -4,6 +4,7 @@ import { AIHistorySession, limitHistorySessions, sanitizeHistorySession } from '
 /** AI 历史按学号隔离，退出或切换账号后不会混用另一账号的对话。 */
 export class AIHistoryStore {
   private static instance: AIHistoryStore;
+  private writeChains: Map<string, Promise<void>> = new Map<string, Promise<void>>();
   private constructor() {}
 
   static getInstance(): AIHistoryStore {
@@ -39,14 +40,28 @@ export class AIHistoryStore {
 
   /** 只有请求开始时的账号仍是当前账号，才允许写入迟到的 AI 结果。 */
   async upsertForOwner(owner: string, session: AIHistorySession): Promise<boolean> {
-    if ((await this.ownerId()) !== owner) return false;
+    const account = owner.trim();
+    if (!account) return false;
     const normalized = sanitizeHistorySession(session);
     if (!normalized) return false;
-    const existing = await this.listForOwner(owner);
-    const next = existing.filter((item: AIHistorySession) => item.id !== normalized.id);
-    next.push(normalized);
-    await AppStorage.getInstance().setSettingString(this.keyFor(owner), JSON.stringify(limitHistorySessions(next)));
-    return true;
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    const previous = this.writeChains.get(account) || Promise.resolve();
+    const run: Promise<boolean> = previous.catch(() => {}).then(async (): Promise<boolean> => {
+      if (!storage.isSessionCurrent(epoch) || (await this.ownerId()) !== account) return false;
+      const existing = await this.listForOwner(account);
+      if (!storage.isSessionCurrent(epoch) || (await this.ownerId()) !== account) return false;
+      const next = existing.filter((item: AIHistorySession) => item.id !== normalized.id);
+      next.push(normalized);
+      await storage.setSettingString(this.keyFor(account), JSON.stringify(limitHistorySessions(next)));
+      return storage.isSessionCurrent(epoch) && (await this.ownerId()) === account;
+    });
+    const chain = run.then(() => {}, () => {});
+    this.writeChains.set(account, chain);
+    chain.then(() => {
+      if (this.writeChains.get(account) === chain) this.writeChains.delete(account);
+    });
+    return run;
   }
 
   private async listForOwner(owner: string): Promise<AIHistorySession[]> {
@@ -61,5 +76,23 @@ export class AIHistoryStore {
 
   async removeAll(): Promise<void> {
     await AppStorage.getInstance().setSettingString(await this.key(), '[]');
+  }
+
+  async removeAllForOwner(owner: string, epoch: number): Promise<boolean> {
+    const account = owner.trim();
+    const storage = AppStorage.getInstance();
+    if (!account) return false;
+    const previous = this.writeChains.get(account) || Promise.resolve();
+    const run: Promise<boolean> = previous.catch(() => {}).then(async (): Promise<boolean> => {
+      if (!storage.isSessionCurrent(epoch) || (await this.ownerId()) !== account) return false;
+      await storage.setSettingString(this.keyFor(account), '[]');
+      return storage.isSessionCurrent(epoch) && (await this.ownerId()) === account;
+    });
+    const chain = run.then(() => {}, () => {});
+    this.writeChains.set(account, chain);
+    chain.then(() => {
+      if (this.writeChains.get(account) === chain) this.writeChains.delete(account);
+    });
+    return run;
   }
 }

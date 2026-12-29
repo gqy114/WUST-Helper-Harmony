@@ -48,7 +48,12 @@ test('AI 历史有总存储上限，并校验迟到结果仍属于原账号', as
   const store = await source('ets/store/AIHistoryStore.ets');
   assert.match(store, /upsertForOwner/);
   assert.match(store, /ownerId\(\)/);
-  assert.match(store, /if \(\(await this\.ownerId\(\)\) !== owner\) return false/);
+  assert.match(store, /\(await this\.ownerId\(\)\) !== account/);
+  assert.match(store, /getSessionEpoch\(\)/, '历史写入没有捕获会话代次');
+  assert.match(store, /isSessionCurrent\(epoch\)/, '历史写入没有校验会话代次');
+  assert.match(store, /writeChains: Map<string, Promise<void>>/, '历史并发写入没有串行化');
+  assert.match(store, /async removeAllForOwner\(owner: string, epoch: number\)/);
+  assert.match(store, /const previous = this\.writeChains\.get\(account\)/, '清空历史没有和写入共用串行队列');
 });
 
 test('AI 页面持久化历史并把历史轮次发送给后端', async () => {
@@ -59,6 +64,9 @@ test('AI 页面持久化历史并把历史轮次发送给后端', async () => {
   assert.match(page, /persistHistory/);
   assert.match(page, /apiHistory/);
   assert.match(page, /currentHistoryOwner/);
+  assert.match(page, /sessionEpoch/, 'AI 请求没有携带会话代次');
+  assert.match(page, /removeAllForOwner/, '清空历史没有绑定账号');
+  assert.match(page, /this\.requestGeneration\+\+;\s*this\.loading = false;\s*if \(!await this\.historyStore\.removeAllForOwner/, '清空历史没有作废迟到回答');
   assert.match(api, /chat\(question: string, history: AIChatTurn\[\] = \[\]\)/);
   assert.match(api, /JSON\.stringify\(\{ question, history \}\)/);
 });

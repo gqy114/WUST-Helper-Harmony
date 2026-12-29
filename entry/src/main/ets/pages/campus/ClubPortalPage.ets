@@ -35,9 +35,13 @@ struct ClubPortalPage {
   @State private followKey: string = '';
   private followEpoch: number = -1;
   private generation: number = 0;
+  private scanGeneration: number = 0;
 
   aboutToAppear(): void { this.load(); this.loadFollowing(); }
-  aboutToDisappear(): void { this.generation++; }
+  aboutToDisappear(): void {
+    this.generation++;
+    this.scanGeneration++;
+  }
   onBackPress(): boolean {
     if (!this.detail) return false;
     this.back();
@@ -218,9 +222,14 @@ struct ClubPortalPage {
   }
 
   private async scanInvite(): Promise<void> {
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    const scanGeneration = ++this.scanGeneration;
+    const current = (): boolean => scanGeneration === this.scanGeneration && storage.isSessionCurrent(epoch);
     try {
       const context = getContext(this) as common.UIAbilityContext;
       const permission = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, ['ohos.permission.CAMERA']);
+      if (!current()) return;
       if (!permission.authResults || permission.authResults[0] !== 0) {
         promptAction.showToast({ message: '需要相机权限才能扫码加入社团', duration: 1800 });
         return;
@@ -228,10 +237,12 @@ struct ClubPortalPage {
       const result = await scanBarcode.startScanForResult(context, {
         scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false, enableAlbum: true
       });
+      if (!current()) return;
       const value = (result.originalValue || '').trim();
       if (!value) { promptAction.showToast({ message: '没有读取到二维码', duration: 1600 }); return; }
       this.loading = true;
       const joined = await ClubSpaceApi.redeemInvite(value);
+      if (!current()) return;
       const name = joined.club_name || '该社团';
       promptAction.showToast({ message: joined.already_member ? `你已是「${name}」成员` : `已加入「${name}」`, duration: 2200 });
       if (joined.club_id && joined.club_id > 0) {
@@ -242,8 +253,11 @@ struct ClubPortalPage {
         await this.loadPortalTab();
       }
     } catch (e) {
+      if (!current()) return;
       promptAction.showToast({ message: (e as Error).message || '扫码已取消或邀请二维码无效', duration: 2200 });
-    } finally { this.loading = false; }
+    } finally {
+      if (current()) this.loading = false;
+    }
   }
 
   private back(): void {

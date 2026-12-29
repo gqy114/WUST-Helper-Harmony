@@ -13,10 +13,14 @@ test('最近查看按账号隔离：不同学号写入不同存储键', async ()
   assert.match(page, /private async recentStorageKey\(\): Promise<string>/, '缺少账号存储键解析');
   assert.match(page, /private async loadRecent\(\): Promise<void>/, '缺少最近查看读取');
   assert.match(page, /this\.recentKey = key;/, '未记录当前账号的存储键');
+  assert.match(page, /private recentEpoch: number = -1;/, '未记录最近记录读取时的会话代次');
+  assert.match(page, /storage\.isSessionCurrent\(epoch\)/, '最近记录读取没有校验会话代次');
+  assert.match(page, /onPageShow\(\): void/, '页面重新显示时没有重新加载当前账号记录');
   assert.match(page, /private saveRecent\(next: RecentPlace\[\]\): void/, '缺少最近查看保存');
   // 直接调用原固定 key 的写法应已移除。
   assert.doesNotMatch(page, /setSettingString\(RECENT_KEY,/, '仍写入全局固定键');
   assert.doesNotMatch(page, /getSettingString\(RECENT_KEY,/, '仍读取全局固定键');
+  assert.match(page, /!key \|\| !storage\.isSessionCurrent\(this\.recentEpoch\)/, '最近记录写入没有阻止迟到账号');
 });
 
 test('最近查看里的失效校区会被移除并提示，且 openCampus 对未知校区回退到首个校区', async () => {

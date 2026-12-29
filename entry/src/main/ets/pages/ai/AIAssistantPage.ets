@@ -3,6 +3,7 @@ import { HotFeatureTopBar } from '../../components/HotFeatureTopBar';
 import { AIApi, AIChatTurn, AIStatusData, AIUnavailableError } from '../../net/AIApi';
 import { AIHistorySession, AIHistoryMessage, historyTitle } from '../../utils/AIHistoryModel';
 import { AIHistoryStore } from '../../store/AIHistoryStore';
+import { AppStorage } from '../../store/AppStorage';
 
 interface AiChatMessage {
   id: number;
@@ -61,10 +62,17 @@ struct AIAssistantPage {
   }
 
   private async loadHistory(): Promise<void> {
-    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
-      this.currentHistoryOwner = await this.historyStore.ownerId();
-    }
-    this.historySessions = await this.historyStore.list();
+    const generation = this.requestGeneration;
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    const owner = this.historyStore && typeof this.historyStore.ownerId === 'function'
+      ? await this.historyStore.ownerId() : '';
+    if (!storage.isSessionCurrent(epoch) || generation !== this.requestGeneration) return;
+    const sessions = await this.historyStore.list();
+    if (!storage.isSessionCurrent(epoch) || generation !== this.requestGeneration ||
+      (await this.historyStore.ownerId()) !== owner) return;
+    this.currentHistoryOwner = owner;
+    this.historySessions = sessions;
   }
 
   private newConversation(): void {
@@ -86,6 +94,10 @@ struct AIAssistantPage {
 
   private async restoreHistory(session: AIHistorySession): Promise<void> {
     // 切换历史会话同样要放弃在途回答，否则旧回答会写到当前会话里。
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    const owner = this.currentHistoryOwner || await this.historyStore.ownerId();
+    if (!owner || !storage.isSessionCurrent(epoch) || (await this.historyStore.ownerId()) !== owner) return;
     this.requestGeneration++;
     this.loading = false;
     this.currentHistoryId = session.id;
@@ -105,10 +117,8 @@ struct AIAssistantPage {
     }
     this.messages = restored;
     this.historyVisible = false;
-    // 恢复后立即刷新归属账号：persistHistory 只按 owner 写回，不能留空退回通用 upsert。
-    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
-      this.currentHistoryOwner = await this.historyStore.ownerId();
-    }
+    // 恢复后固定归属账号，后续请求会继续携带这个账号和会话代次。
+    this.currentHistoryOwner = owner;
     this.scrollToBottom();
   }
 
@@ -134,8 +144,9 @@ struct AIAssistantPage {
     return result;
   }
 
-  private async persistHistory(owner: string, generation: number): Promise<void> {
-    if (generation !== this.requestGeneration) return;
+  private async persistHistory(owner: string, generation: number, epoch: number): Promise<void> {
+    const storage = AppStorage.getInstance();
+    if (generation !== this.requestGeneration || !storage.isSessionCurrent(epoch)) return;
     if (!this.currentHistoryId || this.messages.length === 0) return;
     if (!this.historyStore || typeof this.historyStore.upsertForOwner !== 'function') return;
     // 没有归属账号就不写：绝不能退回按“当前账号”upsert 的旧路径，否则迟到结果会串号。
@@ -157,17 +168,29 @@ struct AIAssistantPage {
       updatedAt: Date.now(),
       messages: historyMessages
     };
-    if (generation !== this.requestGeneration) return;
+    if (generation !== this.requestGeneration || !storage.isSessionCurrent(epoch)) return;
     if (!await this.historyStore.upsertForOwner(owner, session)) return;
-    if (generation !== this.requestGeneration) return;
-    this.historySessions = await this.historyStore.list();
+    if (generation !== this.requestGeneration || !storage.isSessionCurrent(epoch)) return;
+    const sessions = await this.historyStore.list();
+    if (generation !== this.requestGeneration || !storage.isSessionCurrent(epoch) ||
+      (await this.historyStore.ownerId()) !== owner) return;
+    this.historySessions = sessions;
   }
 
   private async clearHistory(): Promise<void> {
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
+    const owner = this.currentHistoryOwner || await this.historyStore.ownerId();
     const answer = await promptAction.showDialog({ title: '清空 AI 历史？', message: '删除后无法恢复。',
       buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#D64545' }] });
     if (answer.index !== 1) return;
-    await this.historyStore.removeAll();
+    if (!owner || !storage.isSessionCurrent(epoch) || (await this.historyStore.ownerId()) !== owner) return;
+    // Clearing history is a user-level session boundary. Invalidate any
+    // answer currently waiting on the network before deleting storage, so a
+    // late response cannot repopulate the just-cleared conversation.
+    this.requestGeneration++;
+    this.loading = false;
+    if (!await this.historyStore.removeAllForOwner(owner, epoch)) return;
     this.historySessions = [];
     promptAction.showToast({ message: 'AI 历史已清空', duration: 1500 });
   }
@@ -375,6 +398,7 @@ struct AIAssistantPage {
     const question = this.question.trim();
     if (!question || this.loading) return;
     const startGeneration = this.requestGeneration;
+    const sessionEpoch = AppStorage.getInstance().getSessionEpoch();
     // 入口立即占用 loading：ownerId/历史读取都是异步的，否则快速连点会并发发问。
     this.loading = true;
     try {
@@ -382,7 +406,13 @@ struct AIAssistantPage {
       const history = typeof this.apiHistory === 'function' ? this.apiHistory() : [];
       const owner = this.historyStore && typeof this.historyStore.ownerId === 'function'
         ? await this.historyStore.ownerId() : this.currentHistoryOwner;
-      if (startGeneration !== this.requestGeneration) return;
+      if (startGeneration !== this.requestGeneration || !AppStorage.getInstance().isSessionCurrent(sessionEpoch)) {
+        // A session switch invalidates this request. If the page generation
+        // is still current, also release the loading state so the old account
+        // cannot leave the send button permanently disabled.
+        if (startGeneration === this.requestGeneration) this.loading = false;
+        return;
+      }
       this.currentHistoryOwner = owner;
       if (!this.currentHistoryId) {
         this.currentHistoryId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
@@ -391,7 +421,7 @@ struct AIAssistantPage {
       const message: AiChatMessage = { id: ++this.nextMessageId, role: 'user', text: question };
       this.messages = this.messages.concat([message]);
       this.question = '';
-      await this.requestAnswer(question, ++this.nextMessageId, false, history, owner);
+      await this.requestAnswer(question, ++this.nextMessageId, false, history, owner, sessionEpoch);
     } catch {
       if (startGeneration === this.requestGeneration) this.loading = false;
     }
@@ -403,11 +433,15 @@ struct AIAssistantPage {
     const question = message?.question;
     if (!question) return;
     const startGeneration = this.requestGeneration;
+    const sessionEpoch = AppStorage.getInstance().getSessionEpoch();
     this.loading = true;
     try {
       const owner = this.historyStore && typeof this.historyStore.ownerId === 'function'
         ? await this.historyStore.ownerId() : this.currentHistoryOwner;
-      if (startGeneration !== this.requestGeneration) return;
+      if (startGeneration !== this.requestGeneration || !AppStorage.getInstance().isSessionCurrent(sessionEpoch)) {
+        if (startGeneration === this.requestGeneration) this.loading = false;
+        return;
+      }
       this.currentHistoryOwner = owner;
       const index = this.messages.findIndex((item: AiChatMessage) => item.id === id);
       const previous: AiChatMessage[] = index >= 0 ? this.messages.slice(0, index) : this.messages;
@@ -418,14 +452,14 @@ struct AIAssistantPage {
         else break;
       }
       const history = typeof this.apiHistory === 'function' ? this.apiHistory(previous) : [];
-      await this.requestAnswer(question, id, true, history, owner);
+      await this.requestAnswer(question, id, true, history, owner, sessionEpoch);
     } catch {
       if (startGeneration === this.requestGeneration) this.loading = false;
     }
   }
 
   private async requestAnswer(question: string, id: number, replace: boolean, history: AIChatTurn[] = [],
-    owner: string): Promise<void> {
+    owner: string, sessionEpoch: number): Promise<void> {
     const generation = ++this.requestGeneration;
     this.loading = true;
     try {
@@ -433,11 +467,11 @@ struct AIAssistantPage {
       let result: AiChatMessage;
       try {
         const answer = await AIApi.chat(question, history);
-        if (generation !== this.requestGeneration) return;
+        if (generation !== this.requestGeneration || !AppStorage.getInstance().isSessionCurrent(sessionEpoch)) return;
         result = { id, role: 'ai', text: answer };
         this.serviceAvailable = true;
       } catch (error) {
-        if (generation !== this.requestGeneration) return;
+        if (generation !== this.requestGeneration || !AppStorage.getInstance().isSessionCurrent(sessionEpoch)) return;
         const message = error instanceof AIUnavailableError
           ? error.message : '网络异常，未能连接 AI 服务';
         result = { id, role: 'ai', text: message, failed: true, question };
@@ -446,7 +480,9 @@ struct AIAssistantPage {
       this.messages = replace
         ? this.messages.map((item: AiChatMessage) => item.id === id ? result : item)
         : this.messages.concat([result]);
-      if (!result.failed && typeof this.persistHistory === 'function') await this.persistHistory(owner, generation);
+      if (!result.failed && typeof this.persistHistory === 'function') {
+        await this.persistHistory(owner, generation, sessionEpoch);
+      }
       if (result.failed) promptAction.showToast({ message: result.text, duration: 2000 });
     } finally {
       if (generation === this.requestGeneration) {
