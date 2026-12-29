@@ -198,11 +198,11 @@ test('构建脚本在 PowerShell 5.1 下不被 hvigor 的 stderr 提示打断', 
   assert.doesNotMatch(script, /\$LASTEXITCODE -ne 0\) \{\s*\n\s*throw "Hvigor build failed with exit code \$LASTEXITCODE\./, '仍用全局 LASTEXITCODE 判定');
 });
 
-// 注：`.github/workflows/pr-checks.yml` 移除 `refs/heads/fix/p3-audit` 的修改需要带
-// `workflow` scope 的 token 才能推送，当前凭据没有该权限（GitHub 会拒绝整个 push）。
-// 修复补丁保存在 out/pr-checks.yml.fixed，应用后应补回如下断言：
-//   assert.doesNotMatch(workflow, /refs\/heads\/fix\/p3-audit/);
-//   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+test('CI 构建任务不再硬编码临时分支', async () => {
+  const workflow = await file('.github/workflows/pr-checks.yml');
+  assert.doesNotMatch(workflow, /refs\/heads\/fix\/p3-audit/, 'CI 不应绑定临时分支');
+  assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+});
 // ── 7. 次要项 ──
 test('设置页取消测试版密钥会把开关复位并在关闭时收起输入框', async () => {
   const page = await source('ets/pages/profile/SettingsPage.ets');
