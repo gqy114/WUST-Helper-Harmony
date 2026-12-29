@@ -59,3 +59,17 @@ test('GET 与 POST 的方法映射保持不变', async () => {
   await HttpRequest.postJson('https://lyzyy.love:8081/api/test', { a: '1' }, { Accept: 'application/json' });
   assert.deepEqual(calls.map((call) => call.options.method), ['GET', 'POST']);
 });
+
+test('所有通用请求带响应体上限，特殊接口可以显式收紧上限', async () => {
+  const { HttpRequest, calls } = await loadHttpRequest();
+  await HttpRequest.get('https://lyzyy.love:8081/api/default');
+  await HttpRequest.request('https://lyzyy.love:8081/api/small', 'GET', {
+    maxResponseBytes: 64 * 1024,
+    readTimeoutMs: 5000,
+  });
+  assert.equal(calls[0].options.maxLimit, 8 * 1024 * 1024);
+  assert.equal(calls[0].options.connectTimeout, 10_000);
+  assert.equal(calls[0].options.readTimeout, 20_000);
+  assert.equal(calls[1].options.maxLimit, 64 * 1024);
+  assert.equal(calls[1].options.readTimeout, 5000);
+});

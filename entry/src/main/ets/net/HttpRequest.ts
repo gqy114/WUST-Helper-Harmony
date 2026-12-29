@@ -5,6 +5,11 @@ import { http } from '@kit.NetworkKit';
 import { AppStorage } from '../store/AppStorage';
 
 const TAG = 'HttpRequest';
+// 统一限制 JSON/文本接口的响应体，避免异常响应占满应用内存。
+// 图片、地图等大文件不经过此封装，使用各自更严格的下载上限。
+const DEFAULT_MAX_RESPONSE_BYTES: number = 8 * 1024 * 1024;
+const DEFAULT_CONNECT_TIMEOUT_MS: number = 10_000;
+const DEFAULT_READ_TIMEOUT_MS: number = 20_000;
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT';
 
@@ -72,6 +77,8 @@ export class HttpRequest {
       updatePreferredBackend?: boolean;
       /** 自定义读取超时；研究生登录/课表要后端现登录，耗时明显长于普通接口。 */
       readTimeoutMs?: number;
+      /** 自定义响应体上限，单位为字节。默认 8 MiB。 */
+      maxResponseBytes?: number;
       /** 敏感请求（学号、密码、令牌）：只允许 HTTPS 节点。 */
       secure?: boolean;
     },
@@ -133,8 +140,9 @@ export class HttpRequest {
             extraData,
             expectDataType: options?.expectDataType ?? http.HttpDataType.STRING,
             // 多节点按顺序尝试，单节点连接超时不宜过长。
-            connectTimeout: 10000,
-            readTimeout: options?.readTimeoutMs ?? 20000
+            connectTimeout: DEFAULT_CONNECT_TIMEOUT_MS,
+            readTimeout: options?.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS,
+            maxLimit: options?.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES
           });
           console.info(TAG, `${method} ${target.url} responseCode=${response.responseCode}`);
           const unavailable = response.responseCode === 502 || response.responseCode === 503 || response.responseCode === 504;
