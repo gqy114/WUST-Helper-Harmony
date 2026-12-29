@@ -7,7 +7,7 @@
 import { HttpRequest } from './HttpRequest';
 
 const PRIMARY = 'https://lyzyy.love:8081/News/Support';
-const BACKUP = 'http://port.happylandmc.cc:52144/News/Support';
+const BACKUP = 'https://www.lyzyy.love/News/Support';
 
 export interface NewsArticle {
   id?: string;

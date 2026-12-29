@@ -101,20 +101,20 @@ test('显式传入备用节点时从备用节点开始，标识主节点仍按�
   const sourceCode = await source('net/HttpRequest.ts');
   const method = between(sourceCode, '  private static backendTargets(', '  static async request<T>(');
   const HttpRequest = classFrom(`class HttpRequest {
-    static BACKENDS = ['https://lyzyy.love:8081', 'http://port.happylandmc.cc:52144'];
+    static BACKENDS = ['https://lyzyy.love:8081', 'https://www.lyzyy.love'];
     static preferredBackend = 0;
     ${method}
   }; HttpRequest;`);
-  const backupUrl = 'http://port.happylandmc.cc:52144/api/test';
+  const backupUrl = 'https://www.lyzyy.love/api/test';
   assert.deepEqual(Array.from(HttpRequest.backendTargets(backupUrl, false, false), item => item.url), [
     backupUrl, 'https://lyzyy.love:8081/api/test',
   ]);
   assert.deepEqual(Array.from(HttpRequest.backendTargets(backupUrl, false, true), item => item.url), [
-    'https://lyzyy.love:8081/api/test',
+    backupUrl, 'https://lyzyy.love:8081/api/test',
   ]);
   HttpRequest.preferredBackend = 1;
   assert.deepEqual(Array.from(HttpRequest.backendTargets('https://lyzyy.love:8081/api/test', false, false), item => item.url), [
-    'http://port.happylandmc.cc:52144/api/test', 'https://lyzyy.love:8081/api/test',
+    'https://www.lyzyy.love/api/test', 'https://lyzyy.love:8081/api/test',
   ]);
 });
 

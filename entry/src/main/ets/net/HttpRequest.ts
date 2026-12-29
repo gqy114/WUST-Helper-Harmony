@@ -21,7 +21,7 @@ interface BackendTarget {
 export class HttpRequest {
   private static readonly BACKENDS: string[] = [
     'https://lyzyy.love:8081',
-    'http://port.happylandmc.cc:52144'
+    'https://www.lyzyy.love'
   ];
   private static preferredBackend: number = 0;
 
@@ -31,8 +31,8 @@ export class HttpRequest {
 
   private static backendTargets(url: string, pinBackend: boolean = false,
     secure: boolean = false): BackendTarget[] {
-    const mainMatch = url.match(/^https?:\/\/(?:www\.)?lyzyy\.love(?::8081)?(?=\/|$)/i);
-    const backupMatch = url.match(/^http:\/\/port\.happylandmc\.cc:52144(?=\/|$)/i);
+    const mainMatch = url.match(/^https:\/\/lyzyy\.love(?::8081)?(?=\/|$)/i);
+    const backupMatch = url.match(/^https:\/\/www\.lyzyy\.love(?=\/|$)/i);
     const matched = mainMatch?.[0] || backupMatch?.[0] || '';
     let targets: BackendTarget[];
     if (!matched) {

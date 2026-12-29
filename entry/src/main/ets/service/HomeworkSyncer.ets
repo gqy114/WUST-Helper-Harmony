@@ -9,7 +9,8 @@ import { HomeworkAccount, HomeworkStore } from './HomeworkStore';
 import { HomeworkAuthExpired, ImportResult, ProgressListener } from './homework/ImportTypes';
 import { ChaoxingImporter } from './homework/ChaoxingImporter';
 import { PtaImporter } from './homework/PtaImporter';
-import { PLATFORM_CHAOXING, PLATFORM_PTA } from '../model/HomeworkModels';
+import { ZhihuishuImporter } from './homework/ZhihuishuImporter';
+import { PLATFORM_CHAOXING, PLATFORM_PTA, PLATFORM_ZHIHUISHU } from '../model/HomeworkModels';
 
 const TAG = 'HomeworkSyncer';
 
@@ -28,6 +29,9 @@ export class HomeworkSyncer {
     }
     if (platformId === PLATFORM_PTA) {
       return PtaImporter.importAll(cookies, onProgress);
+    }
+    if (platformId === PLATFORM_ZHIHUISHU) {
+      return ZhihuishuImporter.importAll(cookies, onProgress);
     }
     throw new Error('暂不支持该平台');
   }
