@@ -50,7 +50,7 @@ test('一次性实验只按实际日期提醒，已结束的提醒不会重新�
   assert.equal(plan([experiment], '2026-11-23', '青山校区', 10, true, new Date(2026, 10, 25, 10)).length, 0);
 });
 
-test('发布提醒期间切换账号后不写回旧提醒计划', async () => {
+test('损坏提醒计划可自愈，且发布期间切换账号后不写回旧计划', async () => {
   const fixedNow = new Date(2026, 10, 23, 7, 0, 0);
   const RealDate = Date;
   class FixedDate extends RealDate {
@@ -65,7 +65,7 @@ test('发布提醒期间切换账号后不写回旧提醒计划', async () => {
   const storage = {
     getSessionEpoch: () => 1,
     getCourseDataEpoch: () => 1,
-    getSettingString: async (_key, fallback) => fallback,
+    getSettingString: async (key, fallback) => key === 'courseReminderSchedule' ? '{broken-json' : fallback,
     getSettingBool: async (key, fallback) => key === 'courseReminderEnabled' ? true : fallback,
     getStudentId: async () => 'student-A',
     getIsLogin: async () => true,

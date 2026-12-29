@@ -231,16 +231,24 @@ struct TeachingEvaluationPage {
       return;
     }
     if (!this.validateOptions(form)) return;
+    const storage = AppStorage.getInstance();
+    const epoch = storage.getSessionEpoch();
     this.busy = true;
     let submitted = false;
     try {
       const choice = await promptAction.showDialog({ title: '提交教学评价', message: '确定提交这门课程的评价吗？',
         buttons: [{ text: '取消', color: '#666666' }, { text: '提交', color: ACCENT }] });
       if (choice.index !== 1) return;
+      if (!storage.isSessionCurrent(epoch)) {
+        this.message = '账号状态已变化，请重新打开评价';
+        return;
+      }
       submitted = true;
       const result = await CampusHomeApi.evaluation<EvaluationCourse>('submit', {
         batchQuery: batch.query, courseQuery: course.query, answers: this.answers, comment: this.comment.trim()
       });
+      if (!storage.isSessionCurrent(epoch)) throw new Error('账号状态已变化，请先刷新课程列表确认提交结果');
+      if (!result || result.submitted !== true) throw new Error('学校未确认本门课程的提交结果');
       this.courses = this.courses.map((item: EvaluationCourse) =>
         item.query === course.query ? this.submittedCourse(item, result) : item);
       this.selectedCourses = this.selectedCourses.filter((query: string) => query !== course.query);

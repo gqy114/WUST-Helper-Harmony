@@ -29,7 +29,17 @@ export class WaterDispenserApi {
   static async login(phone: string, smsCode: string): Promise<string> { const result = await HttpRequest.postJson<WaterLoginEnvelope | string>(`${BASE}/api/v1/acc/login`, { un: phone, authCode: smsCode }, { Accept: 'application/json', ApplicationType: '1,1', VersionCode: '31006', 'User-Agent': 'Android_ilife798_3.1.6_minimal' }); if (result.response.responseCode < 200 || result.response.responseCode >= 300) {
       throw new Error('饮水机登录请求失败');
     }
-    const payload = typeof result.data === 'string' ? JSON.parse(result.data) as WaterLoginEnvelope : result.data;
+    let payload: WaterLoginEnvelope | undefined;
+    if (typeof result.data === 'string') {
+      try {
+        payload = JSON.parse(result.data) as WaterLoginEnvelope;
+      } catch {
+        throw new Error('饮水机登录响应解析失败');
+      }
+    } else {
+      payload = result.data;
+    }
+    if (!payload || typeof payload !== 'object') throw new Error('饮水机登录响应无效');
     const token = payload?.data?.token ?? payload?.token;
     if (typeof token !== 'string' || !token.trim()) throw new Error('饮水机登录响应缺少令牌');
     return token.trim(); }

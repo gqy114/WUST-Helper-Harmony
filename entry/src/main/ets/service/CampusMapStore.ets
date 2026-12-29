@@ -30,9 +30,24 @@ export class CampusMapStore {
   }
 
   async refresh(): Promise<CampusMap[]> {
-    const manifest = JSON.parse(this.decode(await this.fetch('manifest.json', 64 * 1024))) as MapManifest;
-    const relative = assetPath(manifest.data?.sha256, 'data');
-    if (manifest.data.file !== relative || !manifest.images) throw new Error('地图清单无效');
+    let manifest: MapManifest;
+    try {
+      manifest = JSON.parse(this.decode(await this.fetch('manifest.json', 64 * 1024))) as MapManifest;
+    } catch {
+      throw new Error('地图清单解析失败');
+    }
+    if (!manifest || typeof manifest !== 'object' || !manifest.data || typeof manifest.data !== 'object' ||
+      typeof manifest.data.sha256 !== 'string' || typeof manifest.data.file !== 'string' ||
+      !manifest.images || typeof manifest.images !== 'object' || Array.isArray(manifest.images)) {
+      throw new Error('地图清单无效');
+    }
+    let relative: string;
+    try {
+      relative = assetPath(manifest.data.sha256, 'data');
+    } catch {
+      throw new Error('地图清单无效');
+    }
+    if (manifest.data.file !== relative) throw new Error('地图清单无效');
     const data = await this.fetch(relative, INDEX_LIMIT);
     await this.verify(data, manifest.data.sha256);
     const campuses = parseCampusMap(this.decode(data));

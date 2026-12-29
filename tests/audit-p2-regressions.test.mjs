@@ -122,3 +122,12 @@ test('培养方案表格横向 colSpan 至少按实际列数分配宽度', async
   const page = await source('pages/campus/TrainingPlanPage.ets');
   assert.match(page, /\.layoutWeight\(Math\.max\(1, cell\.colSpan \|\| 1\)\)/, '列合并单元格仍固定占 1 列');
 });
+
+test('校园地图清单损坏时先校验 manifest 结构，不让缺失 data 变成 TypeError', async () => {
+  const store = await source('service/CampusMapStore.ets');
+  assert.match(store, /let manifest: MapManifest;/);
+  assert.match(store, /typeof manifest\.data\.sha256 !== 'string'/);
+  assert.match(store, /typeof manifest\.data\.file !== 'string'/);
+  assert.match(store, /Array\.isArray\(manifest\.images\)/);
+  assert.match(store, /地图清单解析失败/);
+});

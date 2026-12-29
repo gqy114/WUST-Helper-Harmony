@@ -90,7 +90,20 @@ export class CourseReminderService {
       continuous, new Date()) : [];
     if (!storage.isSessionCurrent(epoch) || storage.getCourseDataEpoch() !== dataEpoch) return 0;
     const keys = planned.map((item: CourseReminder) => JSON.stringify([sid, item.title, item.detail, item.fire, item.end]));
-    const previous = raw ? JSON.parse(raw) as PublishedReminder[] : [];
+    let previous: PublishedReminder[] = [];
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as Array<PublishedReminder>;
+        if (Array.isArray(parsed)) {
+          previous = parsed.filter((item: PublishedReminder) =>
+            !!item && typeof item.key === 'string' && Number.isInteger(item.notificationId) &&
+            CourseReminderService.owned(item.notificationId));
+        }
+      } catch {
+        // 旧版本或异常中断可能留下损坏的计划。按空计划自愈，避免阻塞后续提醒刷新。
+        previous = [];
+      }
+    }
     const valid = await reminderAgentManager.getAllValidReminders();
     const matches = valid.filter((item: reminderAgentManager.ReminderInfo) =>
       CourseReminderService.owned(item.reminderReq.notificationId ?? 0));
