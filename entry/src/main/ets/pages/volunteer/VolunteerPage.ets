@@ -49,8 +49,9 @@ export struct VolunteerPage {
   @State private volunteerActivities: VolunteerActivity[] = [];
   @State private loadingData: boolean = false;
   @State private dataError: string = '';
-  /** 明细/招募列表失败提示：顶部统计可能已成功，不能用整页错误掩盖。 */
-  @State private listError: string = '';
+  /** 明细/招募列表失败提示：两个 Tab 分别保存，避免一个 Tab 的错误串到另一个 Tab。 */
+  @State private logsError: string = '';
+  @State private activitiesError: string = '';
   @State private registeringId: string = '';
   private loadPending: boolean = false;
   private hasVolunteerData: boolean = false;
@@ -95,12 +96,14 @@ export struct VolunteerPage {
     }
     this.loadingData = true;
     this.dataError = '';
-    this.listError = '';
+    this.logsError = '';
+    this.activitiesError = '';
     try {
       const data: VolunteerPageData = await VolunteerApi.getPageData();
       this.volunteerLogs = data.logs;
       this.volunteerActivities = data.activities;
-      this.listError = data.logsError || data.activitiesError || '';
+      this.logsError = data.logsError || '';
+      this.activitiesError = data.activitiesError || '';
 
       // sumTime 在部分账号或设备上会返回 0，但明细接口仍有完整数据。
       // 页面渲染前再根据明细做最终校正，避免顶部统计与下方明细不一致。
@@ -414,8 +417,8 @@ export struct VolunteerPage {
               }.width('100%').alignItems(HorizontalAlign.Center).padding({ left: 24, right: 24, top: 34, bottom: 34 })
             } else if (this.activeTab === '工时明细') {
               if (this.volunteerLogs.length === 0) {
-                if (this.listError.length > 0) {
-                  this.listErrorBlock(this.listError)
+                if (this.logsError.length > 0) {
+                  this.listErrorBlock(this.logsError)
                 } else {
                   Text('暂无工时明细').fontSize(17).fontColor('#999999').margin({ top: 44, bottom: 44 })
                 }
@@ -428,8 +431,8 @@ export struct VolunteerPage {
               }
             } else {
               if (this.volunteerActivities.length === 0) {
-                if (this.listError.length > 0) {
-                  this.listErrorBlock(this.listError)
+                if (this.activitiesError.length > 0) {
+                  this.listErrorBlock(this.activitiesError)
                 } else {
                   Text('暂无志愿招募信息').fontSize(17).fontColor('#999999').margin({ top: 44, bottom: 44 })
                 }

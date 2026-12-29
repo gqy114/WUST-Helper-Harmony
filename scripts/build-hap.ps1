@@ -41,6 +41,20 @@ if (-not $hvigor) {
     throw 'hvigorw was not found. Install DevEco Studio or set HVIGORW/DEVECO_STUDIO_HOME.'
 }
 
+# PowerShell 5.1 在 Stop 模式下会把原生命令写往 stderr 的提示当成异常并终止脚本。
+# 调用 hvigor 期间临时切到 Continue，只依据 $LASTEXITCODE 判断成功失败。
+function Invoke-Hvigor([string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $hvigor @Arguments
+        return $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 if ([string]::IsNullOrWhiteSpace($env:DEVECO_SDK_HOME)) {
     $sdkHome = $null
     if ($devecoHome) {
@@ -56,12 +70,11 @@ if ([string]::IsNullOrWhiteSpace($env:DEVECO_SDK_HOME) -or -not (Test-Path -Lite
 
 Push-Location $repoRoot
 try {
-    # hvigor 在没有可停止的守护进程时会向 stderr 输出提示，PowerShell 5.1
-    # 在 Stop 模式下会把该提示当成异常。停止失败不影响后续的全量构建。
-    & $hvigor --stop-daemon 1>$null 2>$null
-    & $hvigor assembleHap --mode module -p 'product=default' -p "buildMode=$BuildMode"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Hvigor build failed with exit code $LASTEXITCODE."
+    # hvigor 在没有可停止的守护进程时会向 stderr 输出提示；停止失败不影响后续的全量构建。
+    $null = Invoke-Hvigor @('--stop-daemon')
+    $buildExit = Invoke-Hvigor @('assembleHap', '--mode', 'module', '-p', 'product=default', '-p', "buildMode=$BuildMode")
+    if ($buildExit -ne 0) {
+        throw "Hvigor build failed with exit code $buildExit."
     }
 
     $hapRoot = Join-Path $repoRoot 'entry\build\default\outputs\default'

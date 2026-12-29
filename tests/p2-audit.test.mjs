@@ -166,7 +166,7 @@ test('平均成绩的分数换算覆盖等级制，通过/不通过与空值被�
   assert.equal(p.scoreValue('A-'), 87);
   assert.equal(p.scoreValue('92.5'), 92.5);
   assert.equal(p.scoreValue('通过'), -1, '通过无法换算成分数，不能按 0 分计入');
-  assert.equal(p.scoreValue('不通过'), 40);
+  assert.equal(p.scoreValue('不通过'), -1, '不通过与「通过」同样无法换算，应从平均分剔除');
   assert.equal(p.scoreValue(''), -1);
   assert.equal(p.scoreValue('未知'), -1);
   // 平均成绩必须用有效学分为分母
@@ -230,10 +230,14 @@ test('图片上传增加超时并释放上传任务', async () => {
 // ── 页面错误态：志愿明细、二手书列表 ──
 test('志愿明细失败时显示错误与重试按钮', async () => {
   const page = await source('pages/volunteer/VolunteerPage.ets');
-  assert.match(page, /@State private listError: string = '';/);
-  assert.match(page, /this\.listError = data\.logsError \|\| data\.activitiesError \|\| '';/);
+  // 明细与招募的错误各自保存，避免一个 Tab 的错误串到另一个 Tab。
+  assert.match(page, /@State private logsError: string = '';/);
+  assert.match(page, /@State private activitiesError: string = '';/);
+  assert.match(page, /this\.logsError = data\.logsError \|\| '';/);
+  assert.match(page, /this\.activitiesError = data\.activitiesError \|\| '';/);
   assert.match(page, /private listErrorBlock\(message: string\)/);
-  assert.match(page, /if \(this\.listError\.length > 0\) \{\s*this\.listErrorBlock\(this\.listError\)/);
+  assert.match(page, /if \(this\.logsError\.length > 0\) \{\s*this\.listErrorBlock\(this\.logsError\)/);
+  assert.match(page, /if \(this\.activitiesError\.length > 0\) \{\s*this\.listErrorBlock\(this\.activitiesError\)/);
 });
 
 test('二手书列表失败显示错误与重试', async () => {

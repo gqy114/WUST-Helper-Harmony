@@ -10,6 +10,8 @@ struct McpKeyPage {
   @State private generatedKey: string = '';
   @State private endpoint: string = '';
   @State private loading: boolean = false;
+  /** 撤销确认弹窗打开期间防止再次弹出/重复撤销。 */
+  private revoking: boolean = false;
 
   aboutToAppear(): void { this.loadStatus(); }
 
@@ -46,21 +48,29 @@ struct McpKeyPage {
   }
 
   private async revoke(): Promise<void> {
-    const answer = await promptAction.showDialog({ title: '撤销 MCP 密钥？',
-      message: '撤销后，使用该密钥的 MCP 客户端将无法继续访问。',
-      buttons: [{ text: '取消', color: '#666666' }, { text: '撤销', color: '#D64545' }] });
-    if (answer.index !== 1) return;
-    this.loading = true;
+    if (this.loading || this.revoking) return;
+    this.revoking = true;
     try {
-      await McpKeyApi.revoke();
-      this.exists = false;
-      this.createdAt = 0;
-      this.generatedKey = '';
-      this.endpoint = '';
-      promptAction.showToast({ message: 'MCP 密钥已撤销', duration: 1800 });
-    } catch (error) {
-      promptAction.showToast({ message: (error as Error).message || '撤销 MCP 密钥失败', duration: 2200 });
-    } finally { this.loading = false; }
+      const answer = await promptAction.showDialog({ title: '撤销 MCP 密钥？',
+        message: '撤销后，使用该密钥的 MCP 客户端将无法继续访问。',
+        buttons: [{ text: '取消', color: '#666666' }, { text: '撤销', color: '#D64545' }] });
+      if (answer.index !== 1) return;
+      this.loading = true;
+      try {
+        await McpKeyApi.revoke();
+        this.exists = false;
+        this.createdAt = 0;
+        this.generatedKey = '';
+        this.endpoint = '';
+        promptAction.showToast({ message: 'MCP 密钥已撤销', duration: 1800 });
+      } catch (error) {
+        promptAction.showToast({ message: (error as Error).message || '撤销 MCP 密钥失败', duration: 2200 });
+      } finally {
+        this.loading = false;
+      }
+    } finally {
+      this.revoking = false;
+    }
   }
 
   private async copyText(value: string): Promise<void> {

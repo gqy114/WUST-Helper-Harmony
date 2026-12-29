@@ -68,7 +68,14 @@ export function parseWaterDispenserDeviceType(raw: string): number | undefined {
     const data: Record<string, Object> | undefined = asRecord(payload['data']);
     const device: Record<string, Object> | undefined = firstRecord(data, ['dev', 'device']);
     const model: Record<string, Object> | undefined = device ? asRecord(device['bm']) : undefined;
-    const value: Object | undefined = model ? model['dtype'] : (device ? device['dtype'] : undefined);
+    const modelType: Object | undefined = model ? model['dtype'] : undefined;
+    // bm 存在但没有 dtype 时要回退到设备的 dtype。
+    const value: Object | undefined = modelType !== undefined && modelType !== null
+      ? modelType : (device ? device['dtype'] : undefined);
+    // Number(null) / Number('') 都会变成 0，不能当成合法的设备类型（0 不是饮水机）。
+    if (value === undefined || value === null || typeof value === 'boolean') return undefined;
+    if (typeof value === 'string' && value.trim().length === 0) return undefined;
+    if (typeof value !== 'number' && typeof value !== 'string') return undefined;
     const number: number = Number(value);
     return Number.isFinite(number) ? number : undefined;
   } catch (_) {

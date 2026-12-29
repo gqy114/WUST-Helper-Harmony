@@ -105,6 +105,12 @@ async function createService(scenario) {
           marker = 'newer_write_from_B';
         }
       },
+      // 预取写课表已改为带缓存标记守卫：标记未变时才落盘。
+      setCurrentCoursesIfMarker: async (list, expectedMarker, archive, writeMarker) => {
+        if (marker !== expectedMarker) return false;
+        await instance.setCurrentCourses(list, writeMarker);
+        return true;
+      },
       resetCourseCache: async () => { resets.push(1); },
       resetCourseCacheIfMarker: async (expected) => {
         if (marker !== expected) return false;

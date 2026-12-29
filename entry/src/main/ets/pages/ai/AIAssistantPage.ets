@@ -68,6 +68,9 @@ struct AIAssistantPage {
   }
 
   private newConversation(): void {
+    // 放弃在途回答：递增代次后旧结果既不会追加到新对话，也不会写回历史。
+    this.requestGeneration++;
+    this.loading = false;
     this.messages = [];
     this.question = '';
     this.currentHistoryId = '';
@@ -81,7 +84,10 @@ struct AIAssistantPage {
     this.loadHistory();
   }
 
-  private restoreHistory(session: AIHistorySession): void {
+  private async restoreHistory(session: AIHistorySession): Promise<void> {
+    // 切换历史会话同样要放弃在途回答，否则旧回答会写到当前会话里。
+    this.requestGeneration++;
+    this.loading = false;
     this.currentHistoryId = session.id;
     this.currentHistoryCreatedAt = session.createdAt;
     this.nextMessageId = 0;
@@ -99,6 +105,10 @@ struct AIAssistantPage {
     }
     this.messages = restored;
     this.historyVisible = false;
+    // 恢复后立即刷新归属账号：persistHistory 只按 owner 写回，不能留空退回通用 upsert。
+    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+      this.currentHistoryOwner = await this.historyStore.ownerId();
+    }
     this.scrollToBottom();
   }
 
@@ -126,6 +136,10 @@ struct AIAssistantPage {
 
   private async persistHistory(): Promise<void> {
     if (!this.currentHistoryId || this.messages.length === 0) return;
+    if (!this.historyStore || typeof this.historyStore.upsertForOwner !== 'function') return;
+    const owner = this.currentHistoryOwner || (await this.historyStore.ownerId());
+    // 没有归属账号就不写：绝不能退回按“当前账号”upsert 的旧路径，否则迟到结果会串号。
+    if (!owner) return;
     const historyMessages: AIHistoryMessage[] = [];
     for (let i = 0; i < this.messages.length; i++) {
       const item = this.messages[i];
@@ -143,11 +157,7 @@ struct AIAssistantPage {
       updatedAt: Date.now(),
       messages: historyMessages
     };
-    if (this.currentHistoryOwner && typeof this.historyStore.upsertForOwner === 'function') {
-      if (!await this.historyStore.upsertForOwner(this.currentHistoryOwner, session)) return;
-    } else {
-      await this.historyStore.upsert(session);
-    }
+    if (!await this.historyStore.upsertForOwner(owner, session)) return;
     this.historySessions = await this.historyStore.list();
   }
 
@@ -362,30 +372,49 @@ struct AIAssistantPage {
   private async ask(): Promise<void> {
     const question = this.question.trim();
     if (!question || this.loading) return;
-    // 保持请求方法可独立测试，也兼容旧页面实例没有历史字段的情况。
-    const history = typeof this.apiHistory === 'function' ? this.apiHistory() : [];
-    if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
-      this.currentHistoryOwner = await this.historyStore.ownerId();
+    // 入口立即占用 loading：ownerId/历史读取都是异步的，否则快速连点会并发发问。
+    this.loading = true;
+    try {
+      // 保持请求方法可独立测试，也兼容旧页面实例没有历史字段的情况。
+      const history = typeof this.apiHistory === 'function' ? this.apiHistory() : [];
+      if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+        this.currentHistoryOwner = await this.historyStore.ownerId();
+      }
+      if (!this.currentHistoryId) {
+        this.currentHistoryId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+        this.currentHistoryCreatedAt = Date.now();
+      }
+      const message: AiChatMessage = { id: ++this.nextMessageId, role: 'user', text: question };
+      this.messages = this.messages.concat([message]);
+      this.question = '';
+      await this.requestAnswer(question, ++this.nextMessageId, false, history);
+    } catch {
+      this.loading = false;
     }
-    if (!this.currentHistoryId) {
-      this.currentHistoryId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-      this.currentHistoryCreatedAt = Date.now();
-    }
-    const message: AiChatMessage = { id: ++this.nextMessageId, role: 'user', text: question };
-    this.messages = this.messages.concat([message]);
-    this.question = '';
-    await this.requestAnswer(question, ++this.nextMessageId, false, history);
   }
 
   private async retryAnswer(id: number): Promise<void> {
     if (this.loading) return;
     const message = this.messages.find((item: AiChatMessage) => item.id === id && item.failed === true);
     const question = message?.question;
-    if (question) {
+    if (!question) return;
+    this.loading = true;
+    try {
+      if (this.historyStore && typeof this.historyStore.ownerId === 'function') {
+        this.currentHistoryOwner = await this.historyStore.ownerId();
+      }
       const index = this.messages.findIndex((item: AiChatMessage) => item.id === id);
-      const previous = index >= 0 ? this.messages.slice(0, index) : this.messages;
+      const previous: AiChatMessage[] = index >= 0 ? this.messages.slice(0, index) : this.messages;
+      // 失败气泡前面就是被重发的那条用户问题：从 history 里去掉，否则后端会收到重复提问。
+      while (previous.length > 0) {
+        const last = previous[previous.length - 1];
+        if (last.role === 'user' && last.text === question) previous.pop();
+        else break;
+      }
       const history = typeof this.apiHistory === 'function' ? this.apiHistory(previous) : [];
       await this.requestAnswer(question, id, true, history);
+    } catch {
+      this.loading = false;
     }
   }
 

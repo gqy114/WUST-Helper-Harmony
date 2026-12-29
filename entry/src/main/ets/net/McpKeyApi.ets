@@ -44,12 +44,15 @@ export class McpKeyApi {
 
   private static ensureSuccess<T>(statusCode: number, body: McpEnvelope<T>): T {
     if (statusCode < 200 || statusCode >= 300) {
-      throw new Error(body?.message || `MCP 密钥请求失败（HTTP ${statusCode}）`);
+      const message = body && typeof body === 'object' ? (body as McpEnvelope<T>).message : undefined;
+      throw new Error(message || `MCP 密钥请求失败（HTTP ${statusCode}）`);
     }
-    if (body?.code !== undefined && body.code !== 0 && body.code !== 200) {
+    // 网关 HTML / 空响应没有 code，不能继续按字段读取。
+    if (!body || typeof body !== 'object') throw new Error('MCP 密钥响应格式异常');
+    if (body.code !== undefined && body.code !== 0 && body.code !== 200) {
       throw new Error(body.message || 'MCP 密钥请求失败');
     }
-    if (body?.data === undefined || body.data === null) throw new Error(body.message || 'MCP 密钥响应为空');
+    if (body.data === undefined || body.data === null) throw new Error(body.message || 'MCP 密钥响应为空');
     return body.data;
   }
 

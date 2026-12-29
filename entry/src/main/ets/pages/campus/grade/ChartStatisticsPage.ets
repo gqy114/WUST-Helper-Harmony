@@ -156,7 +156,9 @@ struct ChartStatisticsPage {
   private scoreValue(value: string): number {
     const grade = (value || '').trim();
     if (grade.length === 0) return -1;
-    if (grade.indexOf('不及格') >= 0 || grade.indexOf('不通过') >= 0) return 40;
+    if (grade.indexOf('不及格') >= 0) return 40;
+    // 通过/不通过都是二值结论，无法换算成百分制；不能把「不通过」当成 40 分参与平均。
+    if (grade.indexOf('不通过') >= 0) return -1;
     if (grade.indexOf('优秀') >= 0) return 95;
     if (grade.indexOf('良好') >= 0) return 85;
     if (grade.indexOf('中等') >= 0) return 75;

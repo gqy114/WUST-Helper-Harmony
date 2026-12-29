@@ -52,8 +52,10 @@ export function findCourseLiveProgress(courses: CourseData[], startDate: string,
     const current = now.getTime();
     if (current >= displayEndsAt || current < startsAt - lead * 60000) continue;
     const detail = [startSlot.start + '–' + endSlot.end, course.location, course.teacher].filter(Boolean).join(' · ');
+    // displayEndsAt 只决定“什么时候停止展示通知”，状态文案必须用真实下课时间，
+    // 否则关闭「上课期间持续显示」后会把下课时间说成上课后第 5 分钟。
     candidates.push({ course, startsAt, endsAt, displayEndsAt, title: course.courseName || '未命名课程', detail,
-      status: statusText(current, startsAt, displayEndsAt) });
+      status: statusText(current, startsAt, endsAt) });
   }
   candidates.sort((left: CourseLiveProgress, right: CourseLiveProgress) => left.startsAt - right.startsAt);
   const current = now.getTime();

@@ -131,6 +131,13 @@ struct SettingsPage {
     } catch {}
   }
 
+  /** 取消填写密钥：收起输入框并把开关同步回真实状态（没有已保存密钥就恢复关闭）。 */
+  private async cancelBetaInput(): Promise<void> {
+    this.showBetaInput = false;
+    this.betaKey = '';
+    this.betaEnabled = await BetaUpdateService.isEnabled();
+  }
+
   private async saveBetaKey(): Promise<void> {
     if (this.betaBusy) return;
     this.betaBusy = true;
@@ -195,8 +202,15 @@ struct SettingsPage {
             .fontSize(14).fontColor('#AAAAAA').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 24 }).backgroundColor('#F5F5F5')
           this.groupTitle('更新')
           this.switchItem('接收测试版更新', this.betaEnabled, (value: boolean) => {
-            if (value) this.showBetaInput = true;
-            else { this.betaEnabled = false; BetaUpdateService.disable(); }
+            if (value) {
+              this.betaEnabled = true;
+              this.showBetaInput = true;
+            } else {
+              this.betaEnabled = false;
+              this.showBetaInput = false;
+              this.betaKey = '';
+              BetaUpdateService.disable();
+            }
           })
           if (this.betaEnabled) this.navItem('打开测试版下载地址', () => this.openBetaDownload())
           if (this.showBetaInput) {
@@ -204,7 +218,7 @@ struct SettingsPage {
               Text('填写安卓端提供的测试版密钥，鸿蒙会保存解码后的下载地址。').fontSize(13).fontColor('#777777')
               TextInput({ placeholder: '请输入测试版密钥', text: this.betaKey }).onChange((value: string) => { this.betaKey = value; })
               Row({ space: 8 }) {
-                Button('取消').layoutWeight(1).onClick(() => { this.showBetaInput = false; })
+                Button('取消').layoutWeight(1).onClick(() => { this.cancelBetaInput(); })
                 Button(this.betaBusy ? '保存中…' : '保存密钥').layoutWeight(1).backgroundColor('#2778D8')
                   .enabled(!this.betaBusy).onClick(() => this.saveBetaKey())
               }.width('100%')

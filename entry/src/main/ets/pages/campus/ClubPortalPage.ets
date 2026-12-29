@@ -70,9 +70,13 @@ struct ClubPortalPage {
       if (storage.isSessionCurrent(this.followEpoch)) this.followed = next;
       try {
         const result = await ClubSpaceApi.followDelta(id, next.includes(id) ? 1 : -1);
+        // await 期间可能切号：旧账号的云端计数不能写到新账号页面。
+        if (!storage.isSessionCurrent(this.followEpoch)) return;
         if (result.followers !== undefined) {
-          this.clubs = this.clubs.map((item: Club) => item.id === id ? this.withFollowers(item, result.followers as number) : item);
-          if (this.detail?.id === id) this.detail = this.withFollowers(this.detail, result.followers as number);
+          const followers = result.followers as number;
+          this.clubs = this.clubs.map((item: Club) => item.id === id ? this.withFollowers(item, followers) : item);
+          this.mineClubs = this.mineClubs.map((item: Club) => item.id === id ? this.withFollowers(item, followers) : item);
+          if (this.detail?.id === id) this.detail = this.withFollowers(this.detail, followers);
         }
       } catch {
         // 本地关注仍然保留。服务端同步失败时不伪造回滚，下一次进入页面会重新尝试。
@@ -140,20 +144,40 @@ struct ClubPortalPage {
     }
   }
 
+  private withApplicationKind(item: ClubApplication, kind: string): ClubApplication {
+    return { id: item.id, club_id: item.club_id, club_name: item.club_name, kind: item.kind || kind,
+      status: item.status, created_at: item.created_at, reason: item.reason };
+  }
+
   private async loadPortalTab(): Promise<void> {
     if (this.portalTab === 0) return this.load();
+    const generation = ++this.generation;
     this.loading = true;
     this.message = '';
     try {
       if (this.portalTab === 1) {
-        this.mineClubs = await ClubSpaceApi.mine();
+        const clubs = await ClubSpaceApi.mine();
+        if (generation !== this.generation) return;
+        if (!Array.isArray(clubs)) throw new Error('社团数据格式异常，请刷新重试');
+        this.mineClubs = clubs;
       } else {
-        this.applications = await ClubSpaceApi.applications('claims');
+        // 申请记录包含「负责人申请」和「新社团创建申请」两类，必须都拉取并按 kind 展示。
+        const claims = await ClubSpaceApi.applications('claims');
+        if (generation !== this.generation) return;
+        const creations = await ClubSpaceApi.applications('creations');
+        if (generation !== this.generation) return;
+        if (!Array.isArray(claims) || !Array.isArray(creations)) {
+          throw new Error('申请记录格式异常，请刷新重试');
+        }
+        const merged: ClubApplication[] = [];
+        for (const item of claims) merged.push(this.withApplicationKind(item, 'claims'));
+        for (const item of creations) merged.push(this.withApplicationKind(item, 'creations'));
+        this.applications = merged;
       }
     } catch (e) {
-      this.message = (e as Error).message || '社团记录加载失败';
+      if (generation === this.generation) this.message = (e as Error).message || '社团记录加载失败';
     } finally {
-      this.loading = false;
+      if (generation === this.generation) this.loading = false;
     }
   }
 
@@ -165,12 +189,17 @@ struct ClubPortalPage {
     if (!description && !evidence) {
       promptAction.showToast({ message: '请填写简介或申请说明', duration: 1800 }); return;
     }
+    if (this.createLevel === 1 && !this.createCollege.trim()) {
+      promptAction.showToast({ message: '院级申请需要填写所属学院', duration: 1800 }); return;
+    }
     this.createBusy = true;
     const level: 'college' | 'school' | 'personal' = this.createLevel === 1 ? 'college' :
       this.createLevel === 2 ? 'personal' : 'school';
     try {
       await ClubSpaceApi.create({
-        name, level, college_name: this.createCollege.trim(),
+        name, level,
+        // 切回校级/个人后不能把上次残留的学院名一起提交。
+        college_name: level === 'college' ? this.createCollege.trim() : '',
         emoji: '', badge: '', description, evidence, image_url: ''
       });
       this.showCreate = false;
@@ -216,7 +245,8 @@ struct ClubPortalPage {
   }
 
   private back(): void {
-    if (this.detail) this.load();
+    // 从详情返回的是当前 Tab 的列表，不能固定刷「社团广场」。
+    if (this.detail) this.loadPortalTab();
     else RouterUtil.back();
   }
 
@@ -246,7 +276,8 @@ struct ClubPortalPage {
   build() {
     Column() {
       CampusToolHeader({ title: this.detail ? '社团空间' : '社团门户', accent: '#704696',
-        back: () => this.back(), refresh: () => { this.load(this.detail); } })
+        back: () => this.back(),
+        refresh: () => { if (this.detail) this.load(this.detail); else this.loadPortalTab(); } })
       if (!this.detail) {
         Row({ space: 8 }) {
           ForEach(['社团广场', '我的社团', '申请记录'], (label: string, index: number) => {
@@ -308,7 +339,7 @@ struct ClubPortalPage {
             Button('在浏览器打开社团门户').backgroundColor('#704696').onClick(() => this.openPortal())
           } else {
             if (!this.loading && !this.message && this.isPortalEmpty()) {
-              Text(this.portalTab === 2 ? '暂无负责人申请记录' : this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
+              Text(this.portalTab === 2 ? '暂无申请记录' : this.showFollowed ? '没有符合条件的已关注社团' : '没有找到符合条件的社团')
             }
             ForEach(this.portalTab === 2 ? [] : this.portalClubs(), (item: Club) => {
               Column() { this.summary(item, false) }.width('100%').onClick(() => { this.load(item); })
@@ -317,7 +348,8 @@ struct ClubPortalPage {
               ForEach(this.applications, (item: ClubApplication) => {
                 Column({ space: 4 }) {
                   Text(item.club_name || `社团申请 #${item.club_id || item.id || ''}`).fontSize(17).fontWeight(FontWeight.Bold)
-                  Text(`类型：负责人申请  状态：${item.status || '未知'}`).fontSize(14).fontColor('#666')
+                  Text(`类型：${item.kind === 'creations' ? '社团创建申请' : '负责人申请'}  状态：${item.status || '未知'}`)
+                    .fontSize(14).fontColor('#666')
                   if (item.created_at) Text(item.created_at).fontSize(12).fontColor('#999')
                   if (item.reason) Text(item.reason).fontSize(13).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
                 }.alignItems(HorizontalAlign.Start).width('100%').padding(14).backgroundColor(Color.White).borderRadius(14)

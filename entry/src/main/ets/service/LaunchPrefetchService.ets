@@ -135,7 +135,16 @@ export class LaunchPrefetchService {
       return;
     }
     const writeMarker = `prefetch_${epoch}_${Date.now()}`;
-    await storage.setCurrentCourses(list, writeMarker, 'mine');
+    // 预取开始后用户可能在首屏手动保存/删除课程：只有缓存标记未变化时才允许覆盖。
+    const expectedMarker = storage.getCourseCacheMarker();
+    const written = await storage.setCurrentCoursesIfMarker(list, expectedMarker, 'mine', writeMarker);
+    if (!written) {
+      console.info(TAG, 'user course change detected, discard prefetch');
+      LaunchPrefetchService.coursePrefetchedAt = 0;
+      LaunchPrefetchService.prefetchedSid = '';
+      LaunchPrefetchService.prefetchedSemester = '';
+      return;
+    }
 
     // 写入过程本身也可能是异步的：写完再核对一次，若期间切号/切学期就把刚写的数据撤掉。
     // 判断「是否仍是我的写入」必须和清空一起放进写入队列，否则旧任务的清空会排在

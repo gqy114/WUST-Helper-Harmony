@@ -1309,7 +1309,7 @@ export class AppStorage {
    * 那里会写入新的标记，此处检测到变化就放弃旧快照，避免把刚保存的课程覆盖掉。
    */
   async setCurrentCoursesIfMarker(value: CourseData[], expectedMarker: string,
-    expectedArchive: string = 'mine'): Promise<boolean> {
+    expectedArchive: string = 'mine', marker?: string): Promise<boolean> {
     const epochAtStart = this.courseDataEpoch;
     return this.enqueueCourseWrite(async (): Promise<boolean> => {
       if (this.courseDataEpoch !== epochAtStart || this.accountChangesPending > 0) return false;
@@ -1328,7 +1328,7 @@ export class AppStorage {
       if (await this.getCurrentArchiveId() !== expectedArchive) return false;
       if (this.courseCacheMarker !== expectedMarker) return false;
       const merged = this.mergePhysicalExperiments(value, experiments);
-      this.courseCacheMarker = `refresh_${Date.now()}`;
+      this.courseCacheMarker = marker !== undefined ? marker : `refresh_${Date.now()}`;
       await this.putStr('currentCourses', JSON.stringify(merged));
       return this.isCourseDataCurrent(epochAtStart);
     });
@@ -1436,7 +1436,8 @@ export class AppStorage {
         const kept: CourseData[] = [];
         const courses = archives[i].courses || [];
         for (let j = 0; j < courses.length; j++) {
-          if (!this.isPhysicalExperimentCourse(courses[j])) kept.push(courses[j]);
+          // 与 currentCourses 分支一致：用户手动添加/编辑的课程不能被「移除实验课」清掉。
+          if (!this.isPhysicalExperimentCourse(courses[j]) || courses[j].isCustom === true) kept.push(courses[j]);
         }
         if (kept.length !== courses.length) {
           archives[i].courses = kept;
