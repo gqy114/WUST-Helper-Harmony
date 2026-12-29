@@ -303,17 +303,21 @@ export class SecondHandBookApi {
     const tags: string[] = ['book_trade', 'book-trade', 'book', 'secondhand', 'second_hand_book'];
     const result: SecondhandListing[] = [];
     const seen: Set<number> = new Set<number>();
+    let successful = 0;
+    let lastError: Error | undefined;
     for (const tag of tags) {
       try {
         const posts = await CampusWallApi.list(page, tag);
+        successful++;
         posts.forEach((post: CampusWallPost) => {
           const id = post.id || 0;
           if (id <= 0 || seen.has(id)) return;
           seen.add(id);
           result.push(SecondHandBookApi.fromCommunityPost(post));
         });
-      } catch {}
+      } catch (error) { lastError = error as Error; }
     }
+    if (successful === 0) throw lastError || new Error('社区二手书加载失败，请稍后重试');
     return result;
   }
   static async detail(listing: SecondhandListing, requireReplies: boolean = false): Promise<SecondhandDetail> {

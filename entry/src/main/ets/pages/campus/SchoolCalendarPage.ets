@@ -17,6 +17,7 @@ struct SchoolCalendarPage {
   @State private loading: boolean = true;
   @State private failed: boolean = false;
   private loadGeneration: number = 0;
+  private imageGeneration: number = -1;
   private isPageActive: boolean = true;
 
   aboutToAppear(): void {
@@ -31,6 +32,7 @@ struct SchoolCalendarPage {
   }
 
   private releasePixelMap(): void {
+    this.imageGeneration = -1;
     const pm = this.calendarPixelMap;
     this.calendarPixelMap = undefined;
     if (pm) {
@@ -94,6 +96,7 @@ struct SchoolCalendarPage {
         } else {
           this.calendarUrl = url;
           this.imageAspectRatio = decoded.ratio;
+          this.imageGeneration = gen;
           this.calendarPixelMap = decoded.pixelMap;
         }
       } else {
@@ -108,6 +111,22 @@ struct SchoolCalendarPage {
         this.loading = false;
       }
     }
+  }
+
+  private calendarImageComplete(generation: number): () => void {
+    return () => {
+      if (this.isPageActive && generation === this.loadGeneration && generation === this.imageGeneration) {
+        promptAction.showToast({ message: '校历加载完成', duration: 800 });
+      }
+    };
+  }
+
+  private calendarImageError(generation: number): () => void {
+    return () => {
+      if (!this.isPageActive || generation !== this.loadGeneration || generation !== this.imageGeneration) return;
+      this.releasePixelMap();
+      this.failed = true;
+    };
   }
 
   build() {
@@ -131,8 +150,8 @@ struct SchoolCalendarPage {
               .width('100%')
               .aspectRatio(this.imageAspectRatio > 0 ? this.imageAspectRatio : 0.7)
               .objectFit(ImageFit.Contain)
-              .onComplete(() => { if (this.isPageActive) promptAction.showToast({ message: '校历加载完成', duration: 800 }); })
-              .onError(() => { this.releasePixelMap(); this.failed = true; });
+              .onComplete(this.calendarImageComplete(this.imageGeneration))
+              .onError(this.calendarImageError(this.imageGeneration));
           }.width('100%').padding(12);
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).align(Alignment.TopStart);
       }

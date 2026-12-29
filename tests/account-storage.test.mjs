@@ -180,6 +180,15 @@ test('未登录时不认领旧档案', async () => {
   assert.equal(claimed.length, 1, '登录后由当前账号认领');
 });
 
+test('损坏的数字偏好回退默认值，不让启动流程因 JSON 解析失败崩溃', async () => {
+  const { storage } = await createStorage([
+    ['week', 'not-json'],
+    ['courseReminderLead', JSON.stringify('invalid-number')],
+  ]);
+  assert.equal(await storage.getWeek(), 0);
+  assert.equal(await storage.getSettingNumber('courseReminderLead', 10), 10);
+});
+
 test('教务自动刷新迟到后不能覆盖新账号的教务会话', async () => {
   const { storage } = await createStorage();
   await storage.setStudentId('A');

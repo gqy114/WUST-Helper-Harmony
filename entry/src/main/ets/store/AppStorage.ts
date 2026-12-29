@@ -281,7 +281,15 @@ export class AppStorage {
 
   private async getNum(key: string, def: number = 0): Promise<number> {
     const raw = await this.kvStore?.get(key, JSON.stringify(def));
-    return raw !== undefined ? JSON.parse(raw as string) : def;
+    if (raw === undefined) return def;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : def;
+    if (typeof raw !== 'string') return def;
+    try {
+      const parsed = JSON.parse(raw);
+      return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : def;
+    } catch {
+      return def;
+    }
   }
 
   private async putNum(key: string, value: number): Promise<void> {

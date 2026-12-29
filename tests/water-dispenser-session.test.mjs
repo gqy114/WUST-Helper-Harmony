@@ -103,6 +103,8 @@ test('登录兼容已解析对象和 JSON，并拒绝 HTTP 错误或缺少令牌
   await assert.rejects(missing.api.login('fixture-phone', 'fixture-code'), /缺少令牌/);
   const rejected = await loadWaterApi(async () => ({ token: 'fixture-token' }), 500);
   await assert.rejects(rejected.api.login('fixture-phone', 'fixture-code'), /请求失败/);
+  const malformed = await loadWaterApi(async () => 'not-json');
+  await assert.rejects(malformed.api.login('fixture-phone', 'fixture-code'), /响应解析失败/);
 });
 
 test('饮水机钱包拒绝 HTTP 错误', async () => {
