@@ -53,9 +53,8 @@ export const HOMEWORK_PLATFORMS: PlatformSpec[] = [
   {
     id: PLATFORM_ZHIHUISHU,
     name: '智慧树',
-    subtitle: '打开官网',
-    supported: false,
-    websiteOnly: true,
+    subtitle: '支持课程作业与考试同步',
+    supported: true,
     loginUrl: 'https://login.zhihuishu.com/?origin=zhs',
     cookieDomains: [
       'www.zhihuishu.com', 'login.zhihuishu.com', 'passport.zhihuishu.com',

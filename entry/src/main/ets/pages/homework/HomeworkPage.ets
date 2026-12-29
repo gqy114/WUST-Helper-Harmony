@@ -442,7 +442,7 @@ struct HomeworkPage {
     this.detailVisible = false;
     const spec = findPlatform(task.platformId);
     if (!spec?.supported || !HomeworkHttp.isPlatformUrl(task.detailUrl, task.platformId === 'pta'
-      ? 'pintia.cn' : 'chaoxing.com')) {
+      ? 'pintia.cn' : (task.platformId === 'zhihuishu' ? 'zhihuishu.com' : 'chaoxing.com'))) {
       promptAction.showToast({ message: '该条目没有可打开的平台链接', duration: 1800 });
       return;
     }

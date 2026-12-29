@@ -54,8 +54,9 @@ struct HomeworkLoginPage {
       this.loading = false;
       return;
     }
-    if (this.detailUrl && !HomeworkHttp.isPlatformUrl(this.detailUrl, this.platformId === 'pta'
-      ? 'pintia.cn' : 'chaoxing.com')) {
+    const rootDomain = this.platformId === 'pta' ? 'pintia.cn'
+      : (this.platformId === 'zhihuishu' ? 'zhihuishu.com' : 'chaoxing.com');
+    if (this.detailUrl && !HomeworkHttp.isPlatformUrl(this.detailUrl, rootDomain)) {
       this.errorText = '无法打开此学习平台地址';
       this.loading = false;
       return;

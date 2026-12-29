@@ -22,29 +22,36 @@ async function load(path, imports) {
   return module.namespace;
 }
 
-test('智慧树卡片打开官网，且不进入作业同步', async () => {
+test('智慧树卡片进入登录页并支持作业同步', async () => {
   const { HOMEWORK_PLATFORMS, PLATFORM_ZHIHUISHU, findPlatform } = await load('model/HomeworkModels.ets', {});
   const source = await readFile(new URL('../entry/src/main/ets/pages/homework/HomeworkPage.ets', import.meta.url), 'utf8');
-  const methods = ['onPlatformTap', 'launchPlatformLogin'].map(name => {
+  const methods = ['platformState', 'onPlatformTap', 'launchPlatformLogin'].map(name => {
     const match = source.match(new RegExp(`^  private ${name}\\([\\s\\S]*?^  \\}`, 'm'));
     assert.ok(match, name);
     return match[0];
   }).join('\n');
   const routes = [];
   const Page = runInNewContext(stripTypeScriptTypes(`(class { ${methods} })`), {
-    findPlatform, router: { pushUrl: route => routes.push(route) },
+    findPlatform, findPlatformState: () => null, router: { pushUrl: route => routes.push(route) },
   });
   const page = new Page();
   page.activeAccount = () => true;
+  page.store = {
+    loadCookies: async () => ({}),
+    isCurrent: () => true,
+    hasRequiredCookies: () => false,
+  };
   const spec = findPlatform(PLATFORM_ZHIHUISHU);
   page.onPlatformTap(spec);
+  await new Promise(resolve => setImmediate(resolve));
 
   assert.equal(routes.length, 1);
   assert.equal(routes[0].url, 'pages/homework/HomeworkLoginPage');
   assert.equal(routes[0].params.platformId, spec.id);
-  assert.equal(spec.websiteOnly, true);
+  assert.equal(spec.supported, true);
+  assert.equal(spec.websiteOnly, undefined);
   assert.equal(new URL(spec.loginUrl).origin, 'https://login.zhihuishu.com');
-  assert.ok(!HOMEWORK_PLATFORMS.filter(platform => platform.supported).includes(spec));
+  assert.ok(HOMEWORK_PLATFORMS.filter(platform => platform.supported).includes(spec));
 });
 
 test('作业筛选标签按完成状态计数，搜索和类型切换时仍显示各类总数', async () => {

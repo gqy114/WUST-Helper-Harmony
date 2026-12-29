@@ -112,7 +112,7 @@ interface TrainingPlanHeaders extends Record<string, string> {
 export class TrainingPlanApi {
   private static readonly URLS: string[] = [
     'https://lyzyy.love:8081/UnderGraduate/Support/GetGraduationAudit',
-    'http://port.happylandmc.cc:52144/UnderGraduate/Support/GetGraduationAudit'
+    'https://www.lyzyy.love/UnderGraduate/Support/GetGraduationAudit'
   ];
 
   private static number(value: AuditNumber | undefined): number {
