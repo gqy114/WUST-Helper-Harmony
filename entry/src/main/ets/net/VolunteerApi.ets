@@ -143,6 +143,10 @@ export interface VolunteerPageData {
   summary: VolunteerSummary;
   logs: VolunteerLog[];
   activities: VolunteerActivity[];
+  /** 工时明细拉取失败提示（为空表示成功或无数据）。 */
+  logsError?: string;
+  /** 志愿招募拉取失败提示。 */
+  activitiesError?: string;
 }
 
 export class VolunteerApi {
@@ -242,7 +246,7 @@ export class VolunteerApi {
       `${VolunteerApi.VOLUNTEER_BASE}/volunteer/public/timetableInfo/?randomString=${encodeURIComponent(code)}`,
       { token, Accept: 'application/json' }
     );
-    if ((result.data.code === 2004 || result.response.responseCode === 401) && retry) {
+    if (VolunteerApi.isExpired(result.data.code, result.response.responseCode) && retry) {
       VolunteerApi.volunteerToken = '';
       return VolunteerApi.lookup(code, false);
     }
@@ -251,7 +255,7 @@ export class VolunteerApi {
 
   static async getHourCodeInfo(code: string): Promise<VolunteerHourCodeInfo> {
     const response = await VolunteerApi.lookup(code, true);
-    if (response.code !== undefined && response.code !== 0 && response.code !== 10000) {
+    if (!VolunteerApi.isSuccess(response.code)) {
       throw new Error(response.msg || response.message || '工时码无效或已过期');
     }
     const data: RawHourCodeInfo | undefined = response.data;
@@ -277,7 +281,7 @@ export class VolunteerApi {
       { volunteerTime: `${hours}`, randomString: code },
       { token, Accept: 'application/json' }
     );
-    if ((result.data.code === 2004 || result.response.responseCode === 401) && retry) {
+    if (VolunteerApi.isExpired(result.data.code, result.response.responseCode) && retry) {
       VolunteerApi.volunteerToken = '';
       return VolunteerApi.submit(code, hours, false);
     }
@@ -286,7 +290,7 @@ export class VolunteerApi {
 
   static async certifyHours(code: string, hours: number): Promise<void> {
     const response = await VolunteerApi.submit(code, hours, true);
-    if (response.code !== undefined && response.code !== 0 && response.code !== 10000) {
+    if (!VolunteerApi.isSuccess(response.code)) {
       throw new Error(response.msg || response.message || '工时认证失败');
     }
   }
@@ -466,14 +470,19 @@ export class VolunteerApi {
     const summary: VolunteerSummary = await VolunteerApi.getSummaryInternal(true);
     let logs: VolunteerLog[] = [];
     let activities: VolunteerActivity[] = [];
+    let logsError: string = '';
+    let activitiesError: string = '';
     try {
       logs = await VolunteerApi.getLogsInternal(true);
     } catch (error) {
+      // 不能只打日志：页面会显示“暂无工时明细”，与顶部统计矛盾且用户无法重试。
+      logsError = error instanceof Error ? error.message : '工时明细拉取失败';
       console.error('VolunteerApi', `工时明细拉取失败: ${error}`);
     }
     try {
       activities = await VolunteerApi.getActivitiesInternal(true);
     } catch (error) {
+      activitiesError = error instanceof Error ? error.message : '志愿招募拉取失败';
       console.error('VolunteerApi', `志愿招募拉取失败: ${error}`);
     }
 
@@ -502,7 +511,7 @@ export class VolunteerApi {
         if (summary.uncertifiedHours === 0 && uncertifiedFromLogs > 0) summary.uncertifiedHours = uncertifiedFromLogs;
       }
     }
-    return { summary, logs, activities };
+    return { summary, logs, activities, logsError, activitiesError };
   }
 
   private static async registerInternal(activityId: string, retry: boolean): Promise<void> {

@@ -46,3 +46,9 @@ test('校园代理请求把原始认证头打包进 body，也必须走 HTTPS', 
   assert.match(code, /secureRequest = true;/);
   assert.match(code, /backendTargets\(requestUrl, options\?\.pinBackend \?\? false, secureRequest\)/);
 });
+
+test('Cookie 管理日志不输出可重放的会话片段', async () => {
+  const code = await source(`${root}/ApiService.ts`);
+  assert.match(code, /set cookie for \$\{domain\}, length=\$\{cookie\.length\}/);
+  assert.doesNotMatch(code, /cookie\.substring\(/);
+});

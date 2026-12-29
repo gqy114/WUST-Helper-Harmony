@@ -196,12 +196,13 @@ struct VolunteerProfilePage {
     if (this.saving) return;
     const storage = AppStorage.getInstance();
     this.sessionEpoch = storage.getSessionEpoch();
-    const sid: string = (await storage.getStudentId()).trim();
-    if (!(await this.stillCurrent(this.sessionEpoch, sid))) return;
-    this.studentId = sid;
     this.loading = true;
     this.errorMsg = '';
+    let sid: string = '';
     try {
+      sid = (await storage.getStudentId()).trim();
+      if (!(await this.stillCurrent(this.sessionEpoch, sid))) return;
+      this.studentId = sid;
       const data = await VolunteerProfileApi.load();
       if (!(await this.stillCurrent(this.sessionEpoch, sid))) return;
       this.profile = data.profile;
@@ -209,10 +210,13 @@ struct VolunteerProfilePage {
       this.applyOptions(data.options);
       this.hasProfile = true;
     } catch (error) {
-      if (!(await this.stillCurrent(this.sessionEpoch, sid))) return;
-      this.errorMsg = error instanceof Error ? error.message : '志愿资料加载失败';
+      // 会话已切换时不改写页面状态；无论哪种情况都要结束 loading，避免页面卡死。
+      if (storage.getSessionEpoch() === this.sessionEpoch) {
+        this.errorMsg = error instanceof Error ? error.message : '志愿资料加载失败';
+      }
+    } finally {
+      this.loading = false;
     }
-    this.loading = false;
   }
 
   private draft(): VolunteerProfileDraft {
@@ -267,6 +271,9 @@ struct VolunteerProfilePage {
     this.campus = campus;
     this.dormitoryBuilding = 0;
     this.dormitoryBuildingName = '';
+    // 旧楼层/门牌号属于原校区的宿舍楼，保留会被提交到新校区。
+    this.dormitoryLayer = '';
+    this.dormitoryHouseNum = '';
     this.buildings = [];
     const request: number = ++this.buildingRequest;
     if (campus <= 0) {

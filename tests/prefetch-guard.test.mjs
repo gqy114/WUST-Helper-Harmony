@@ -105,6 +105,12 @@ async function createService(scenario) {
           marker = 'newer_write_from_B';
         }
       },
+      // 预取写课表已改为带缓存标记守卫：标记未变时才落盘。
+      setCurrentCoursesIfMarker: async (list, expectedMarker, archive, writeMarker) => {
+        if (marker !== expectedMarker) return false;
+        await instance.setCurrentCourses(list, writeMarker);
+        return true;
+      },
       resetCourseCache: async () => { resets.push(1); },
       resetCourseCacheIfMarker: async (expected) => {
         if (marker !== expected) return false;
@@ -125,6 +131,7 @@ async function createService(scenario) {
     const fetchCourses = async () => {
       courseCalls.push(1);
       if (scenario === 'shared-during-request') switched = true;
+      if (scenario === 'user-edits-during-request') marker = 'user_edit';
       if (scenario === 'switch-during-request') {
         switched = true;
         epoch += 1;
@@ -144,6 +151,20 @@ async function createService(scenario) {
   const model = new SyntheticModule(['CourseData'], function () {
     this.setExport('CourseData', undefined);
   });
+  // 预取会把按学期保存的自定义课程合并回课表；这里用等价的最小实现，
+  // 合并语义本身由 course-edit-model / course-custom-store 覆盖。
+  const editModel = new SyntheticModule(['mergeCustomCourses'], function () {
+    this.setExport('mergeCustomCourses', (serverCourses, customCourses) => {
+      if (!customCourses || customCourses.length === 0) return serverCourses.slice();
+      const key = (course) => [course.courseName, course.teacher, course.location, course.classNo || '',
+        course.dayOfWeek, course.startPeriod, course.endPeriod, course.weekRanges].join('|');
+      const result = serverCourses.slice();
+      for (const custom of customCourses) {
+        if (!result.some((item) => key(item) === key(custom))) result.push(custom);
+      }
+      return result;
+    });
+  });
   const reminders = new SyntheticModule(['CourseReminderService'], function () {
     this.setExport('CourseReminderService', { refreshInBackground() {} });
   });
@@ -155,6 +176,7 @@ async function createService(scenario) {
     if (name === '../net/CourseApi') return courseApi;
     if (name === '../net/HomeContentApi') return homeApi;
     if (name === '../model/CourseModel') return model;
+    if (name === '../model/CourseEditModel') return editModel;
     if (name === './CourseReminderService') return reminders;
     throw new Error(`Unexpected import: ${name}`);
   });
@@ -168,6 +190,13 @@ test('预取期间切换账号/学期时不写课表缓存', async () => {
   await service.awaitPrefetch(3000);
   assert.equal(writes.length, 0, `不应写入 ${writes.length} 次课表缓存`);
   assert.equal(service.coursePrefetchedRecently('new-sid', false, '2026-2027-1'), false);
+});
+
+test('预取在途用户修改课程后放弃预取落盘', async () => {
+  const { writes, service } = await createService('user-edits-during-request');
+  service.start();
+  await service.awaitPrefetch(3000);
+  assert.equal(writes.length, 0, '用户修改后的缓存标记变化时不得覆盖课程');
 });
 
 test('写入过程中切换账号时回滚预取结果', async () => {

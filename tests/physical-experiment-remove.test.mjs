@@ -112,6 +112,7 @@ test('移除在同一个写入任务里完成，避免实验课被迁移回课�
   store.courseCacheMarker = '';
   store.isPhysicalExperimentCourse = (course) => course.isPhysicalExperiment === true;
   store.getStoredCourses = async () => [regular('高等数学'), experiment('实验4-18'), regular('大学物理')];
+  store.readCurrentCoursesUnlocked = async () => store.getStoredCourses('currentCourses');
   store.putStr = async (key, value) => { writes.push([key, value]); };
   // 写入队列是同步执行的：不存在「清空实验缓存 → 读旧课表迁移 → 合并回课表」的中间态。
   store.getCurrentArchiveId = async () => 'mine';
@@ -149,6 +150,7 @@ test('没有实验课时原子方法不写存储', async () => {
   store.courseCacheMarker = 'unchanged';
   store.isPhysicalExperimentCourse = (course) => course.isPhysicalExperiment === true;
   store.getStoredCourses = async () => [regular('高等数学')];
+  store.readCurrentCoursesUnlocked = async () => store.getStoredCourses('currentCourses');
   store.putStr = async (key, value) => { writes.push([key, value]); };
   store.getCurrentArchiveId = async () => 'mine';
   store.physicalExperimentKey = async () => 'physicalExperimentCourses';

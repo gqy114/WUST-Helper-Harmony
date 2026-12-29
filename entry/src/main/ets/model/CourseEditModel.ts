@@ -85,7 +85,65 @@ export function buildCourseFromDraft(draft: CourseEditDraft, original: CourseDat
   };
   if (original && original.isPhysicalExperiment) course.isPhysicalExperiment = true;
   if (original && original.physicalDate) course.physicalDate = original.physicalDate;
+  // 记住这门课“原本是谁”：编辑教务课程时记录原课身份，之后每次刷新都用自定义版本替换原课。
+  course.originKey = original ? courseOriginKey(original) : courseIdentityKey(course);
   return { course, error: '' };
+}
+
+/**
+ * 课程身份键：名称/教师/教室/教学班/星期/节次/归一化周次。
+ * 忽略颜色、isCustom 等展示字段；周次先展开再压缩，避免 "1-16" 与 "1,3,5…" 被当成不同课程。
+ */
+export function courseIdentityKey(course: CourseData): string {
+  const weeks: string = weekRangesFromNumbers(courseWeekNumbers(course.weekRanges || ''));
+  return [course.courseName.trim(), (course.teacher || '').trim(), (course.location || '').trim(),
+    (course.classNo || '').trim(), `${course.dayOfWeek}`, `${course.startPeriod}`, `${course.endPeriod}`,
+    weeks].join('|');
+}
+
+/** 课程来源键：有 originKey 时以它为准，否则用自身身份。 */
+export function courseOriginKey(course: CourseData): string {
+  return course.originKey && course.originKey.length > 0 ? course.originKey : courseIdentityKey(course);
+}
+
+/** 两条记录是否指向同一门课（来源相同或内容相同）。 */
+export function isSameCourseRecord(left: CourseData, right: CourseData): boolean {
+  return courseOriginKey(left) === courseOriginKey(right) ||
+    courseIdentityKey(left) === courseIdentityKey(right);
+}
+
+/**
+ * 合并教务课表与按学期保存的自定义课程。
+ * - 被编辑过的教务课（自定义记录 originKey 命中）用自定义版本替换，不保留原课；
+ * - 自定义记录与教务记录内容完全相同时只保留一份；
+ * - 同源重复的自定义记录（历史累积）只保留第一条。
+ */
+export function mergeCustomCourses(serverCourses: CourseData[], customCourses: CourseData[]): CourseData[] {
+  if (!customCourses || customCourses.length === 0) return serverCourses.slice();
+  const customs: CourseData[] = [];
+  const customOrigins: string[] = [];
+  for (let i = 0; i < customCourses.length; i++) {
+    const origin = courseOriginKey(customCourses[i]);
+    if (customOrigins.indexOf(origin) >= 0) continue;
+    customOrigins.push(origin);
+    customs.push(customCourses[i]);
+  }
+  const result: CourseData[] = [];
+  const identities: string[] = [];
+  for (let i = 0; i < serverCourses.length; i++) {
+    const server = serverCourses[i];
+    const identity = courseIdentityKey(server);
+    if (customOrigins.indexOf(identity) >= 0) continue;
+    result.push(server);
+    identities.push(identity);
+  }
+  for (let i = 0; i < customs.length; i++) {
+    const identity = courseIdentityKey(customs[i]);
+    if (identities.indexOf(identity) >= 0) continue;
+    identities.push(identity);
+    result.push(customs[i]);
+  }
+  return result;
 }
 
 /** 判断两条记录是否是同一门课（用于编辑/删除时在存储中找到原记录，忽略颜色等展示字段）。 */

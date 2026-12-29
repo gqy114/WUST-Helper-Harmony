@@ -16,6 +16,7 @@ import { TeachingSessionService } from './TeachingSessionService';
 import { CourseApi } from '../net/CourseApi';
 import { HomeContentApi } from '../net/HomeContentApi';
 import { CourseData } from '../model/CourseModel';
+import { mergeCustomCourses } from '../model/CourseEditModel';
 
 const TAG = 'LaunchPrefetch';
 /** 预取完成后这段时间内，课表页直接使用预取结果，不再重复请求。 */
@@ -82,21 +83,13 @@ export class LaunchPrefetchService {
     return await storage.getCurrentArchiveId() === 'mine';
   }
 
-  private static sameCourse(left: CourseData, right: CourseData): boolean {
-    return left.courseName === right.courseName &&
-      (left.teacher || '') === (right.teacher || '') &&
-      (left.location || '') === (right.location || '') &&
-      (left.classNo || '') === (right.classNo || '') &&
-      left.dayOfWeek === right.dayOfWeek &&
-      left.startPeriod === right.startPeriod &&
-      left.endPeriod === right.endPeriod &&
-      (left.weekRanges || '') === (right.weekRanges || '');
-  }
-
   /** 预算课表：写进本地存档，课表页 mount 后立刻有数据。 */
   private static async prefetchCourse(storage: AppStorage): Promise<void> {
     // 先同步记下版本号，再读账号/学期：期间任何切号或切学期都会让它对不上。
     const epoch = storage.getCourseDataEpoch();
+    // 预取开始时就捕获课表缓存标记。预取网络请求在途时用户可能保存或删除课程，
+    // 之后必须用这个旧标记拒绝覆盖用户的新数据。
+    const expectedMarker = storage.getCourseCacheMarker();
     const expectedSid = (await storage.getStudentId()).trim();
     if (!expectedSid || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
     const expectedGraduate = await storage.getIsGraduate();
@@ -129,17 +122,12 @@ export class LaunchPrefetchService {
       return;
     }
     if (list.length === 0 || !(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
-    // 手动添加/编辑的课程按学期保存在单独列表中，预取覆盖 currentCourses 前必须合并回来。
+    // 手动添加/编辑的课程按学期保存在单独列表中，预取覆盖 currentCourses 前必须合并回来；
+    // 编辑过的教务课用自定义版本替换原课，避免冷启动时原课与副本同时出现。
     try {
       const custom: CourseData[] = await storage.getCustomCourses();
       if (!(await LaunchPrefetchService.contextStillCurrent(storage, epoch, expectedSid))) return;
-      for (let i = 0; i < custom.length; i++) {
-        let exists = false;
-        for (let j = 0; j < list.length; j++) {
-          if (LaunchPrefetchService.sameCourse(list[j], custom[i])) { exists = true; break; }
-        }
-        if (!exists) list.push(custom[i]);
-      }
+      list = mergeCustomCourses(list, custom);
     } catch {
       // 读取自定义课程失败不影响预取的教务课表。
     }
@@ -150,7 +138,15 @@ export class LaunchPrefetchService {
       return;
     }
     const writeMarker = `prefetch_${epoch}_${Date.now()}`;
-    await storage.setCurrentCourses(list, writeMarker, 'mine');
+    // 预取开始后用户可能在首屏手动保存/删除课程：只有缓存标记未变化时才允许覆盖。
+    const written = await storage.setCurrentCoursesIfMarker(list, expectedMarker, 'mine', writeMarker);
+    if (!written) {
+      console.info(TAG, 'user course change detected, discard prefetch');
+      LaunchPrefetchService.coursePrefetchedAt = 0;
+      LaunchPrefetchService.prefetchedSid = '';
+      LaunchPrefetchService.prefetchedSemester = '';
+      return;
+    }
 
     // 写入过程本身也可能是异步的：写完再核对一次，若期间切号/切学期就把刚写的数据撤掉。
     // 判断「是否仍是我的写入」必须和清空一起放进写入队列，否则旧任务的清空会排在

@@ -16,6 +16,7 @@ export interface Club {
   category_name?: string;
   tag?: string;
   members?: number;
+  followers?: number;
   contact?: string;
   join_info?: string;
 }
