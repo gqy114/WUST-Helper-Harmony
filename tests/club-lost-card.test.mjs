@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+
+const source = (path) => readFile(new URL('../entry/src/main/ets/' + path, import.meta.url), 'utf8');
+
+test('社团空间提供邀请二维码、图片上传和成员管理接口', async () => {
+  const api = await source('net/ClubSpaceApi.ts');
+  assert.match(api, /static createInvite\(id: number\)[\s\S]*\/invites/);
+  assert.match(api, /static members\(id: number, includeMeta: boolean = true\)/);
+  assert.match(api, /static lookupMember\(id: number, studentId: string\)/);
+  assert.match(api, /static addMember\(id: number, userId: number\)/);
+  assert.match(api, /static removeMember\(id: number, userId: number\)/);
+  assert.match(api, /static setMemberRole\(id: number, userId: number/);
+  assert.match(api, /static publishWithImages\(id: number, title: string, content: string, images: string\[\]\)/);
+  const panel = await source('components/ClubSpacePanel.ets');
+  assert.match(panel, /QRCode\(this\.inviteToken\)/);
+  assert.match(panel, /CommunityImageService\.uploadAll\([^,]+, this\.selectedImages, 'club'\)/);
+  assert.match(panel, /负责人管理/);
+  assert.match(panel, /社团管理/);
+  assert.match(panel, /ClubSpaceApi\.deletePost/);
+  const uploader = await source('utils/CommunityImageService.ets');
+  assert.match(uploader, /kind === 'club'/);
+  assert.match(uploader, /Platform: kind === 'club' \? 'harmony'/);
+});
+
+test('校园卡挂失是独立页面并使用登录 Cookie，不复用失物招领路由', async () => {
+  const page = await source('pages/campus/CampusLostCardPage.ets');
+  assert.match(page, /https:\/\/lost\.wustlinghang\.cn/);
+  assert.match(page, /getToken\(\)/);
+  assert.match(page, /WebCookieManager\.configCookie/);
+  assert.match(page, /token=\$\{encodeURIComponent\(token\)\}/);
+  assert.match(page, /CampusLostPage/); // 页面注释明确区分两个用途
+  const main = await source('pages/main/MainPage.ets');
+  assert.match(main, /校园卡挂失/);
+  assert.match(main, /pages\/campus\/CampusLostCardPage/);
+  const routes = await readFile(new URL('../entry/src/main/resources/base/profile/main_pages.json', import.meta.url), 'utf8');
+  assert.match(routes, /pages\/campus\/CampusLostCardPage/);
+});
+
+test('社团管理写请求可选择 PUT/DELETE，默认 GET/POST 行为保持兼容', async () => {
+  const api = await source('net/CampusHomeApi.ts');
+  assert.match(api, /method\?: http\.RequestMethod/);
+  assert.match(api, /method: method \?\? \(body === undefined \? http\.RequestMethod\.GET : http\.RequestMethod\.POST\)/);
+  const club = await source('net/ClubSpaceApi.ts');
+  assert.match(club, /http\.RequestMethod\.PUT/);
+  assert.match(club, /http\.RequestMethod\.DELETE/);
+});
+

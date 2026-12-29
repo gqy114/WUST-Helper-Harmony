@@ -1,4 +1,7 @@
-import { ClubAlbumImage, ClubEntry, ClubHistory, ClubSection, ClubSpace, ClubSpaceApi } from '../net/ClubSpaceApi';
+import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { ClubAlbumImage, ClubEntry, ClubHistory, ClubMember, ClubMemberMeta, ClubSection, ClubSpace, ClubSpaceApi } from '../net/ClubSpaceApi';
+import { CommunityImageService } from '../utils/CommunityImageService';
 
 const ACCENT = '#704696';
 const CARD = $r('sys.color.ohos_id_color_background');
@@ -21,6 +24,14 @@ export struct ClubSpacePanel {
   @State private draft: string = '';
   @State private title: string = '';
   @State private editor: string = '';
+  @State private selectedImages: string[] = [];
+  @State private managerOpen: boolean = false;
+  @State private inviteToken: string = '';
+  @State private inviteExpiresAt: string = '';
+  @State private members: ClubMember[] = [];
+  @State private memberStudentId: string = '';
+  @State private lookupResult?: ClubMember = undefined;
+  @State private memberBusy: boolean = false;
   private active: boolean = true;
 
   aboutToAppear(): void { this.active = true; this.load(); }
@@ -52,7 +63,114 @@ export struct ClubSpacePanel {
     this.editor = '';
     this.title = '';
     this.draft = '';
+    this.selectedImages = [];
     this.load();
+  }
+
+  private canManage(): boolean {
+    return this.space?.access?.can_manage === true || this.space?.access?.role === 'manager' ||
+      this.space?.access?.role === 'admin';
+  }
+
+  private async generateInvite(): Promise<void> {
+    if (this.busy || !this.canManage()) return;
+    this.busy = true;
+    try {
+      const result = await ClubSpaceApi.createInvite(this.clubId);
+      if (!this.active) return;
+      this.inviteToken = (result.token || '').trim();
+      this.inviteExpiresAt = result.expires_at || '';
+      if (!this.inviteToken) throw new Error('服务端未返回邀请凭证');
+      promptAction.showToast({ message: '邀请二维码已生成，24 小时内有效', duration: 1800 });
+    } catch (e) {
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '二维码生成失败', duration: 2000 });
+    } finally { if (this.active) this.busy = false; }
+  }
+
+  private async loadMembers(): Promise<void> {
+    if (!this.canManage()) return;
+    this.memberBusy = true;
+    try {
+      const result = await ClubSpaceApi.members(this.clubId, true);
+      if (!this.active) return;
+      this.members = Array.isArray(result) ? result : (result as ClubMemberMeta).members || [];
+    } catch (e) {
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '成员列表加载失败', duration: 2000 });
+    } finally { if (this.active) this.memberBusy = false; }
+  }
+
+  private async lookupMember(): Promise<void> {
+    const studentId = this.memberStudentId.trim();
+    if (!studentId || this.memberBusy) return;
+    this.memberBusy = true;
+    try {
+      this.lookupResult = await ClubSpaceApi.lookupMember(this.clubId, studentId);
+      if (this.active) promptAction.showToast({ message: '已找到账号，请确认后添加', duration: 1600 });
+    } catch (e) {
+      this.lookupResult = undefined;
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '未找到可加入的账号', duration: 2000 });
+    } finally { if (this.active) this.memberBusy = false; }
+  }
+
+  private async addLookupMember(): Promise<void> {
+    const member = this.lookupResult;
+    if (!member || this.memberBusy) return;
+    this.memberBusy = true;
+    try {
+      await ClubSpaceApi.addMember(this.clubId, member.user_id);
+      this.lookupResult = undefined;
+      this.memberStudentId = '';
+      await this.loadMembers();
+      if (this.active) promptAction.showToast({ message: '成员已添加', duration: 1600 });
+    } catch (e) {
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '添加成员失败', duration: 2000 });
+    } finally { if (this.active) this.memberBusy = false; }
+  }
+
+  private async changeMemberRole(member: ClubMember): Promise<void> {
+    if (this.memberBusy || !member.user_id) return;
+    this.memberBusy = true;
+    try {
+      await ClubSpaceApi.setMemberRole(this.clubId, member.user_id, member.role === 'manager' ? 'member' : 'manager');
+      await this.loadMembers();
+    } catch (e) {
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '成员角色更新失败', duration: 2000 });
+    } finally { if (this.active) this.memberBusy = false; }
+  }
+
+  private async removeMember(member: ClubMember): Promise<void> {
+    if (this.memberBusy || !member.user_id) return;
+    this.memberBusy = true;
+    try {
+      await ClubSpaceApi.removeMember(this.clubId, member.user_id);
+      await this.loadMembers();
+      if (this.active) promptAction.showToast({ message: '成员已移除', duration: 1600 });
+    } catch (e) {
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '移除成员失败', duration: 2000 });
+    } finally { if (this.active) this.memberBusy = false; }
+  }
+
+  private async chooseImages(): Promise<void> {
+    if (this.busy) return;
+    try {
+      this.selectedImages = await CommunityImageService.select(this.selectedImages, 9);
+    } catch (e) {
+      if (this.active) promptAction.showToast({ message: (e as Error).message || '图片选择失败', duration: 1800 });
+    }
+  }
+
+  private async deletePost(post: ClubEntry): Promise<void> {
+    if (this.busy || !this.canManage()) return;
+    this.busy = true;
+    try {
+      await ClubSpaceApi.deletePost(this.clubId, post.id);
+      if (this.active) {
+        this.posts = this.posts.filter((item: ClubEntry) => item.id !== post.id);
+        this.notice = '动态已删除';
+      }
+    } catch (e) {
+      if (this.active) this.notice = (e as Error).message || '动态删除失败';
+    } finally { if (this.active) this.busy = false; }
   }
 
   private async openPost(post: ClubEntry): Promise<void> {
@@ -77,11 +195,17 @@ export struct ClubSpacePanel {
     this.busy = true;
     try {
       if (post) await ClubSpaceApi.reply(this.clubId, post.id, content);
-      else if (editor === 'publish') await ClubSpaceApi.publish(this.clubId, title, content);
+      else if (editor === 'publish') {
+        const images = this.selectedImages.length > 0
+          ? await CommunityImageService.uploadAll(getContext(this) as common.Context, this.selectedImages, 'club')
+          : [];
+        await ClubSpaceApi.publishWithImages(this.clubId, title, content, images);
+      }
       else if (editor === 'claim') await ClubSpaceApi.claim(this.clubId, content);
       if (!this.active) return;
       this.draft = '';
       this.title = '';
+      this.selectedImages = [];
       this.editor = '';
       if (post) {
         try {
@@ -129,6 +253,13 @@ export struct ClubSpacePanel {
       (this.editor === 'publish' ? '动态正文' : '写评论') }).height(98)
       .maxLength(this.editor === 'publish' ? 7500 : 1250)
       .enabled(!this.busy).onChange((value: string) => { this.draft = value; })
+    if (this.editor === 'publish') {
+      Row({ space: 8 }) {
+        Button('添加图片').enabled(!this.busy && this.selectedImages.length < 9)
+          .onClick(() => this.chooseImages())
+        if (this.selectedImages.length > 0) Text(`已选 ${this.selectedImages.length} 张`).fontSize(13).fontColor(MUTED)
+      }.width('100%')
+    }
     Button(this.editor === 'claim' ? '提交负责人申请' : (this.editor === 'publish' ? '发布动态' : '发送评论'))
       .backgroundColor(ACCENT).enabled(!this.busy &&
         (this.editor === 'publish' ? !!this.title.trim() : !!this.draft.trim())).onClick(() => { this.send(); })
@@ -162,7 +293,11 @@ export struct ClubSpacePanel {
         ForEach(this.posts, (item: ClubEntry) => {
           Column({ space: 4 }) {
             this.entry(item)
-            Button('查看评论').enabled(!this.busy).onClick(() => { this.draft = ''; this.editor = ''; this.openPost(item); })
+            Row({ space: 8 }) {
+              Button('查看评论').layoutWeight(1).enabled(!this.busy).onClick(() => { this.draft = ''; this.editor = ''; this.openPost(item); })
+              if (this.canManage()) Button('删除').fontColor('#b42318').enabled(!this.busy)
+                .onClick(() => this.deletePost(item))
+            }.width('100%')
           }.width('100%')
         }, (item: ClubEntry) => String(item.id))
         if (this.more) Button('加载更多').enabled(!this.busy).onClick(() => { this.load(true); })
@@ -187,6 +322,47 @@ export struct ClubSpacePanel {
           Button(this.editor === 'claim' ? '收起申请' : '申请成为负责人').enabled(!this.busy)
             .onClick(() => { this.editor = this.editor === 'claim' ? '' : 'claim'; })
           if (this.editor === 'claim') this.composer()
+        }
+      }
+      if (this.canManage()) {
+        Button(this.managerOpen ? '收起管理工具' : '社团管理').width('100%').backgroundColor(ACCENT)
+          .enabled(!this.busy && !this.memberBusy).onClick(() => {
+            this.managerOpen = !this.managerOpen;
+            if (this.managerOpen) this.loadMembers();
+          })
+        if (this.managerOpen) {
+          Column({ space: 8 }) {
+            Text('负责人管理').fontSize(16).fontWeight(FontWeight.Bold)
+            Button('生成邀请二维码').width('100%').enabled(!this.busy).onClick(() => this.generateInvite())
+            if (this.inviteToken) {
+              QRCode(this.inviteToken).width(220).height(220).backgroundColor(Color.White)
+              Text('请让新成员使用武科大助手扫码加入').fontSize(13).fontColor(MUTED)
+              Text(this.inviteToken).fontSize(11).fontColor(MUTED).copyOption(CopyOptions.LocalDevice)
+              if (this.inviteExpiresAt) Text(`有效期至 ${this.inviteExpiresAt}`).fontSize(12).fontColor(MUTED)
+            }
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '输入完整学号', text: this.memberStudentId }).layoutWeight(1)
+                .enabled(!this.memberBusy).onChange((value: string) => { this.memberStudentId = value; })
+              Button('查找').enabled(!this.memberBusy).onClick(() => this.lookupMember())
+            }.width('100%')
+            if (this.lookupResult) {
+              Row({ space: 8 }) {
+                Text(this.lookupResult.display_name || `用户 ${this.lookupResult.user_id}`).layoutWeight(1)
+                Button('添加').enabled(!this.memberBusy).onClick(() => this.addLookupMember())
+              }.width('100%')
+            }
+            if (this.memberBusy) LoadingProgress().width(24).height(24)
+            ForEach(this.members, (member: ClubMember) => {
+              Row({ space: 8 }) {
+                Text(member.display_name || `用户 ${member.user_id}`).layoutWeight(1)
+                Text(member.role === 'manager' ? '负责人' : '成员').fontSize(12).fontColor(MUTED)
+                Button(member.role === 'manager' ? '撤销负责人' : '设为负责人').fontSize(12)
+                  .enabled(!this.memberBusy && !member.is_self).onClick(() => this.changeMemberRole(member))
+                Button('移除').fontSize(12).fontColor('#b42318').enabled(!this.memberBusy && !member.is_self)
+                  .onClick(() => this.removeMember(member))
+              }.width('100%').padding(8).backgroundColor(CARD).borderRadius(8)
+            }, (member: ClubMember) => String(member.user_id))
+          }.width('100%').padding(12).backgroundColor(CARD).borderRadius(12)
         }
       }
       if (!this.post) Button('刷新社团空间').enabled(!this.busy).onClick(() => { this.load(false, true); })
