@@ -18,15 +18,73 @@ interface BackendTarget {
   index: number;
 }
 
+interface BackendHealth {
+  failures: number;
+  unhealthyUntil: number;
+  lastSuccess: number;
+}
+
 export class HttpRequest {
   private static readonly BACKENDS: string[] = [
     'https://lyzyy.love:8081',
     'http://port.happylandmc.cc:52144'
   ];
   private static preferredBackend: number = 0;
+  private static readonly backendHealth: BackendHealth[] = [
+    { failures: 0, unhealthyUntil: 0, lastSuccess: 0 },
+    { failures: 0, unhealthyUntil: 0, lastSuccess: 0 }
+  ];
+  private static readonly FAILURE_THRESHOLD: number = 2;
+  private static readonly UNHEALTHY_MS: number = 30_000;
 
   static getPreferredBackendBase(): string {
-    return HttpRequest.BACKENDS[HttpRequest.preferredBackend];
+    return HttpRequest.BACKENDS[HttpRequest.chooseBackend()];
+  }
+
+  private static isBackendHealthy(index: number, now: number = Date.now()): boolean {
+    return index >= 0 && index < HttpRequest.backendHealth.length &&
+      HttpRequest.backendHealth[index].unhealthyUntil <= now;
+  }
+
+  private static chooseBackend(): number {
+    const preferred = HttpRequest.preferredBackend;
+    if (HttpRequest.isBackendHealthy(preferred)) return preferred;
+    const fallback = preferred === 0 ? 1 : 0;
+    if (HttpRequest.isBackendHealthy(fallback)) return fallback;
+    // 两个节点都在冷却时仍然尝试原首选节点，避免永久卡死。
+    return preferred;
+  }
+
+  private static recordSuccess(index: number): void {
+    if (index < 0 || index >= HttpRequest.backendHealth.length) return;
+    const health = HttpRequest.backendHealth[index];
+    health.failures = 0;
+    health.unhealthyUntil = 0;
+    health.lastSuccess = Date.now();
+    // 只有当前首选节点已经不可用时才提升成功节点，避免并发请求的晚到成功
+    // 把刚刚选定的节点无条件改回去。
+    if (!HttpRequest.isBackendHealthy(HttpRequest.preferredBackend) &&
+      HttpRequest.isBackendHealthy(index)) {
+      HttpRequest.preferredBackend = index;
+    }
+  }
+
+  private static recordFailure(index: number): void {
+    if (index < 0 || index >= HttpRequest.backendHealth.length) return;
+    const health = HttpRequest.backendHealth[index];
+    health.failures++;
+    if (health.failures >= HttpRequest.FAILURE_THRESHOLD) {
+      health.unhealthyUntil = Date.now() + HttpRequest.UNHEALTHY_MS;
+      const fallback = index === 0 ? 1 : 0;
+      if (HttpRequest.preferredBackend === index && HttpRequest.isBackendHealthy(fallback)) {
+        HttpRequest.preferredBackend = fallback;
+      }
+    }
+  }
+
+  private static safeUrl(url: string): string {
+    const match = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)([^?#]*)/i.exec(url);
+    return match ? `${match[1]}${match[2]}` : url.split('?')[0].split('#')[0];
   }
 
   private static backendTargets(url: string, pinBackend: boolean = false,
@@ -43,7 +101,7 @@ export class HttpRequest {
     } else {
       const path = url.substring(matched.length);
       // 调用方显式传入备用节点地址时从该节点开始；否则从当前首选节点开始故障切换。
-      const first = backupMatch ? 1 : HttpRequest.preferredBackend;
+      const first = backupMatch ? 1 : HttpRequest.chooseBackend();
       const second = first === 0 ? 1 : 0;
       targets = [
         { url: `${HttpRequest.BACKENDS[first]}${path}`, index: first },
@@ -111,7 +169,7 @@ export class HttpRequest {
         header = { 'Content-Type': 'application/json' };
         // 信封里带着原始认证信息，代理请求一律只走 HTTPS 节点。
         secureRequest = true;
-        console.info(TAG, `campus proxy enabled for ${method} ${url}`);
+        console.info(TAG, `campus proxy enabled for ${method} ${HttpRequest.safeUrl(url)}`);
       }
 
       const targets = HttpRequest.backendTargets(requestUrl, options?.pinBackend ?? false, secureRequest);
@@ -132,14 +190,14 @@ export class HttpRequest {
             connectTimeout: 10000,
             readTimeout: options?.readTimeoutMs ?? 20000
           });
-          console.info(TAG, `${method} ${target.url} responseCode=${response.responseCode}`);
+          console.info(TAG, `${method} ${HttpRequest.safeUrl(target.url)} responseCode=${response.responseCode}`);
           const unavailable = response.responseCode === 502 || response.responseCode === 503 || response.responseCode === 504;
+          if (target.index >= 0 && unavailable) HttpRequest.recordFailure(target.index);
           if (target.index >= 0 && unavailable && index + 1 < targets.length) {
-            HttpRequest.preferredBackend = targets[index + 1].index;
             // 写请求可能已经到达后端，不在公共层自动重放；下次请求使用新首选节点。
             if (method === 'GET') continue;
           } else if (target.index >= 0 && !unavailable) {
-            HttpRequest.preferredBackend = target.index;
+            HttpRequest.recordSuccess(target.index);
           }
           let data: T;
           try {
@@ -150,9 +208,10 @@ export class HttpRequest {
           }
           return { response, data };
         } catch (err) {
-          console.error(TAG, `网络请求异常 ${target.url}：${JSON.stringify(err)}`);
+          const errorType = err instanceof Error ? err.name : typeof err;
+          console.error(TAG, `网络请求异常 ${HttpRequest.safeUrl(target.url)}：${errorType}`);
+          if (target.index >= 0) HttpRequest.recordFailure(target.index);
           if (target.index >= 0 && index + 1 < targets.length) {
-            HttpRequest.preferredBackend = targets[index + 1].index;
             if (method === 'GET') continue;
           }
           throw err;

@@ -5,6 +5,7 @@ import { image } from '@kit.ImageKit';
  * 临时失败（断网/超时）只短时间屏蔽，避免恢复网络后整个进程都不再重试。
  */
 const RETRY_AFTER_MS: number = 30_000;
+const MAX_FAILED_ENTRIES: number = 256;
 /** 轮播图解码缓存上限，超出后按 LRU 淘汰不在展示中的图片。 */
 const MAX_CACHE_BYTES: number = 24 * 1024 * 1024;
 const MAX_DECODE_WIDTH: number = 1440;
@@ -68,6 +69,7 @@ export class BannerImageLoader {
   }
 
   private static recentlyFailed(key: string): boolean {
+    BannerImageLoader.pruneFailures();
     const at = BannerImageLoader.failedAt.get(key);
     if (at === undefined) return false;
     if (Date.now() - at >= RETRY_AFTER_MS) {
@@ -78,7 +80,26 @@ export class BannerImageLoader {
   }
 
   private static markFailed(key: string): void {
+    BannerImageLoader.pruneFailures();
     BannerImageLoader.failedAt.set(key, Date.now());
+    while (BannerImageLoader.failedAt.size > MAX_FAILED_ENTRIES) {
+      let oldestKey = '';
+      let oldestAt = Number.MAX_SAFE_INTEGER;
+      for (const pair of BannerImageLoader.failedAt) {
+        if (pair[1] < oldestAt) {
+          oldestKey = pair[0];
+          oldestAt = pair[1];
+        }
+      }
+      if (!oldestKey) break;
+      BannerImageLoader.failedAt.delete(oldestKey);
+    }
+  }
+
+  private static pruneFailures(now: number = Date.now()): void {
+    for (const pair of BannerImageLoader.failedAt) {
+      if (now - pair[1] >= RETRY_AFTER_MS) BannerImageLoader.failedAt.delete(pair[0]);
+    }
   }
 
   private static isActive(key: string): boolean {

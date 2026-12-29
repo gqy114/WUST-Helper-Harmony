@@ -47,7 +47,7 @@ const mockCourseList: CourseData[] = [
 @Entry
 @Component
 export struct CoursePage {
-  @Prop active: boolean = true;
+  @Prop @Watch('onActiveChanged') active: boolean = true;
   @State private loading: boolean = true;
   @State private errorMsg: string = '';
   @State private empty: boolean = false;
@@ -74,6 +74,7 @@ export struct CoursePage {
   @State private isRefreshing: boolean = false;
   private sessionRetryTimer: number = -1;
   private weekSyncTimer: number = -1;
+  private lifecycleGeneration: number = 0;
   @State private showMoreMenu: boolean = false;
   @State private menuAnim: boolean = false;
   @State private onlyThisWeek: boolean = false;
@@ -88,7 +89,16 @@ export struct CoursePage {
   private semesterStart: Date = new Date(2025, 8, 1);
 
   aboutToAppear(): void {
+    this.lifecycleGeneration++;
     this.initializeWeek();
+  }
+
+  private onActiveChanged(): void {
+    this.lifecycleGeneration++;
+    if (!this.active && this.sessionRetryTimer !== -1) {
+      clearTimeout(this.sessionRetryTimer);
+      this.sessionRetryTimer = -1;
+    }
   }
 
   private async onCourseDataVersionChanged(): Promise<void> {
@@ -331,6 +341,7 @@ export struct CoursePage {
   }
 
   aboutToDisappear(): void {
+    this.lifecycleGeneration++;
     if (this.sessionRetryTimer !== -1) {
       clearTimeout(this.sessionRetryTimer);
       this.sessionRetryTimer = -1;
@@ -421,15 +432,20 @@ export struct CoursePage {
    * 成功后自动刷新课表，避免首次进入时一次竞争失败后永久停留在错误页。
    */
   private scheduleSessionRestore(attempt: number = 0): void {
-    if (this.sessionRetryTimer !== -1) return;
+    if (!this.active || this.sessionRetryTimer !== -1) return;
+    const generation = this.lifecycleGeneration;
     this.sessionRetryTimer = setTimeout(async () => {
       this.sessionRetryTimer = -1;
+      if (!this.active || generation !== this.lifecycleGeneration) return;
       const s = PreferenceStorage.getInstance();
       let token = await s.getToken();
+      if (!this.active || generation !== this.lifecycleGeneration) return;
       if (!token) {
         await TeachingSessionService.ensureSession(false);
+        if (!this.active || generation !== this.lifecycleGeneration) return;
         token = await s.getToken();
       }
+      if (!this.active || generation !== this.lifecycleGeneration) return;
       if (!token) {
         // 云测网络下登录恢复可能超过一次定时周期；有限重试，避免无限轮询。
         if (attempt < 5) this.scheduleSessionRestore(attempt + 1);
@@ -438,6 +454,7 @@ export struct CoursePage {
       const hadCourses = this.allCourseList.length > 0;
       if (!hadCourses) this.loading = true;
       await this.fetchCourses();
+      if (!this.active || generation !== this.lifecycleGeneration) return;
       this.loading = false;
       this.refreshKey = this.refreshKey + 1;
     }, 1200);

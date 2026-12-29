@@ -8,6 +8,12 @@ import { assetPath, CampusMap, MapManifest, parseCampusMap } from '../model/Camp
 const BASE = 'https://pub-7064d512e20347ffb55a56fda3c82a3b.r2.dev/campus-map/';
 const INDEX_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 12 * 1024 * 1024;
+const CACHE_LIMIT = 64 * 1024 * 1024;
+
+interface CacheFile {
+  name: string;
+  size: number;
+}
 
 export interface CampusMapImage {
   uri: string;
@@ -45,7 +51,44 @@ export class CampusMapStore {
     // 首屏底图可用时才替换离线索引，避免网络中断后失去上一份地图。
     await this.loadImage(campuses[0]);
     this.commit(this.root + '/current.json', data);
+    this.cleanupCache(campuses);
     return campuses;
+  }
+
+  /** 清单更新成功后只保留当前清单底图，并清理临时文件和旧版本资源。 */
+  private cleanupCache(campuses: CampusMap[]): void {
+    try {
+      const keep: Set<string> = new Set<string>();
+      keep.add('current.json');
+      for (const campus of campuses) keep.add(`${campus.image}.webp`);
+      const entries: string[] = fileIo.listFileSync(this.root);
+      const removable: CacheFile[] = [];
+      let total = 0;
+      for (const rawName of entries) {
+        const name = rawName || '';
+        if (!name || name === '.' || name === '..') continue;
+        if (name.endsWith('.part')) {
+          try { fileIo.unlinkSync(this.root + '/' + name); } catch {}
+          continue;
+        }
+        let size = 0;
+        try { size = Number(fileIo.statSync(this.root + '/' + name).size) || 0; } catch { continue; }
+        if (keep.has(name)) {
+          total += size;
+        } else {
+          removable.push({ name, size });
+        }
+      }
+      // 先删掉不再被当前清单引用的旧图。即使当前资源已经接近上限，
+      // 也不删除当前清单图片，保证离线地图仍可用。
+      for (const entry of removable) {
+        if (total <= CACHE_LIMIT || !keep.has(entry.name)) {
+          try { fileIo.unlinkSync(this.root + '/' + entry.name); } catch {}
+        }
+      }
+    } catch {
+      // 清理失败不影响刚刚提交的可用地图。
+    }
   }
 
   async loadImage(campus: CampusMap): Promise<CampusMapImage> {

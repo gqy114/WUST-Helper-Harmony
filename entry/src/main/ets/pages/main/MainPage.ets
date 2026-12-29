@@ -138,6 +138,8 @@ struct MainPage {
   private lastBackTime: number = 0;
   private tabsController: TabsController = new TabsController();
   private teachingRetryTimer: number = -1;
+  private lifecycleGeneration: number = 0;
+  private pageActive: boolean = false;
   private communityBadgeTimer: number = -1;
   private communityBadgesLoading: boolean = false;
   private communityBadgeRefreshPending: boolean = false;
@@ -152,6 +154,8 @@ struct MainPage {
   // ═══════════════════════════════════════════════ 生命周期 ═══════════════════════════════════════════════
 
   aboutToAppear(): void {
+    this.pageActive = true;
+    this.lifecycleGeneration++;
     console.info(TAG, 'aboutToAppear');
     this.loadDefaultTab();
     this.loadCatVisibility();
@@ -195,6 +199,8 @@ struct MainPage {
   }
 
   aboutToDisappear(): void {
+    this.pageActive = false;
+    this.lifecycleGeneration++;
     if (this.teachingRetryTimer !== -1) {
       clearInterval(this.teachingRetryTimer);
       this.teachingRetryTimer = -1;
@@ -211,12 +217,14 @@ struct MainPage {
 
   private startTeachingSessionRetry(): void {
     if (this.teachingRetryTimer !== -1) return;
+    const generation = this.lifecycleGeneration;
     // 只在校验中发现 Token 过期时才重新登录教务。此前每分钟强制刷新一次，
     // 会不断替换 Token 并在课表请求期间制造 401，导致课表偶发加载失败。
-    this.teachingRetryTimer = setInterval(() => {
-      TeachingSessionService.ensureFreshSession().then((ok: boolean) => {
-        if (ok) console.info(TAG, 'teaching session keepalive ok');
-      });
+    this.teachingRetryTimer = setInterval(async () => {
+      if (!this.pageActive || generation !== this.lifecycleGeneration) return;
+      const ok = await TeachingSessionService.ensureFreshSession();
+      if (!this.pageActive || generation !== this.lifecycleGeneration) return;
+      if (ok) console.info(TAG, 'teaching session keepalive ok');
     }, 60_000);
   }
 
