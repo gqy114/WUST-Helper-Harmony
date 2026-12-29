@@ -81,4 +81,3 @@ test('社团管理写请求可选择 PUT/DELETE，默认 GET/POST 行为保持�
   assert.match(club, /http\.RequestMethod\.PUT/);
   assert.match(club, /http\.RequestMethod\.DELETE/);
 });
-
