@@ -58,6 +58,7 @@ async function loadAiPage(state, deps) {
   return Object.assign(new P(), {
     question: '', messages: [], loading: false, nextMessageId: 0, requestGeneration: 0,
     currentHistoryId: '', currentHistoryCreatedAt: 0, currentHistoryOwner: '',
+    historyStore: deps.historyStore,
     scrollToBottom() {},
     ...state,
   });
@@ -120,11 +121,71 @@ test('重试失败气泡时 history 不再重复携带同一条用户问题', as
   assert.deepEqual(contents, ['user:问题一'], '被重发的问题二不应再出现在 history 里');
 });
 
+test('AI 等待 ownerId 期间切换对话时，不应发送或写回旧问题', async () => {
+  const owner = Promise.withResolvers();
+  let chats = 0;
+  const page = await loadAiPage({
+    question: '旧问题',
+    currentHistoryId: 'old-session',
+    historyStore: {
+      ownerId: () => owner.promise,
+      upsertForOwner: async () => true,
+      list: async () => [],
+    },
+  }, {
+    AIUnavailableError: class extends Error {},
+    AIApi: { chat: async () => { chats++; return '迟到回答'; } },
+    historyStore: {
+      ownerId: () => owner.promise,
+      upsertForOwner: async () => true,
+      list: async () => [],
+    },
+  });
+  const asking = page.ask();
+  page.newConversation();
+  owner.resolve('student-A');
+  await asking;
+  assert.equal(chats, 0, '切换对话后不能继续发送旧问题');
+  assert.deepEqual(Array.from(page.messages), []);
+});
+
+test('AI 重试等待 ownerId 期间切换对话时，不应重试旧问题', async () => {
+  const owner = Promise.withResolvers();
+  let chats = 0;
+  const page = await loadAiPage({
+    messages: [{ id: 1, role: 'user', text: '旧问题' }, { id: 2, role: 'ai', text: '失败', failed: true, question: '旧问题' }],
+    historyStore: {
+      ownerId: () => owner.promise,
+      upsertForOwner: async () => true,
+      list: async () => [],
+    },
+  }, {
+    AIUnavailableError: class extends Error {},
+    AIApi: { chat: async () => { chats++; return '迟到回答'; } },
+    historyStore: {
+      ownerId: () => owner.promise,
+      upsertForOwner: async () => true,
+      list: async () => [],
+    },
+  });
+  const retrying = page.retryAnswer(2);
+  page.newConversation();
+  owner.resolve('student-A');
+  await retrying;
+  assert.equal(chats, 0, '切换对话后不能继续重试旧问题');
+  assert.deepEqual(Array.from(page.messages), []);
+});
+
 test('持久化历史只按发起账号写回，不退回通用 upsert', async () => {
   const page = await source('ets/pages/ai/AIAssistantPage.ets');
   assert.match(page, /this\.historyStore\.upsertForOwner\(owner, session\)/);
   assert.doesNotMatch(page, /historyStore\.upsert\(session\)/, 'persistHistory 不能退回不校验账号的 upsert');
-  assert.match(page, /const owner = this\.currentHistoryOwner \|\| \(await this\.historyStore\.ownerId\(\)\);/);
+  assert.match(page, /private async persistHistory\(owner: string, generation: number\)/);
+  assert.match(page, /if \(generation !== this\.requestGeneration\) return;/);
+  assert.match(page, /const startGeneration = this\.requestGeneration;/);
+  assert.match(page, /if \(startGeneration !== this\.requestGeneration\) return;/);
+  assert.match(page, /requestAnswer\(question, \+\+this\.nextMessageId, false, history, owner\)/);
+  assert.match(page, /requestAnswer\(question, id, true, history, owner\)/);
   assert.match(page, /this\.loading = true;\s*\n\s*try \{\s*\n\s*\/\/ 保持请求方法可独立测试/);
 });
 
@@ -148,6 +209,27 @@ test('社团门户：列表刷新/详情返回按当前 Tab，申请记录合并
   // 关注后同步我的社团并复检会话
   assert.match(page, /this\.mineClubs = this\.mineClubs\.map\(/, '关注数没有同步到我的社团');
   assert.match(page, /if \(!storage\.isSessionCurrent\(this\.followEpoch\)\) return;/, '云端同步后没有复检会话');
+});
+
+test('社团门户：从「我的社团」详情返回会清空 detail 状态', async () => {
+  const code = await source('ets/pages/campus/ClubPortalPage.ets');
+  const extract = (name, asyncMethod = false) => {
+    const prefix = `  private ${asyncMethod ? 'async ' : ''}${name}(`;
+    const start = code.indexOf(prefix);
+    assert.ok(start >= 0, `缺少方法 ${name}`);
+    const end = code.indexOf('\n  }', start);
+    assert.ok(end > start, `${name} 未闭合`);
+    return code.slice(start, end + 4);
+  };
+  const P = runInNewContext(stripTypeScriptTypes(`class P { ${extract('loadPortalTab', true)} ${extract('back')} }; P;`, { mode: 'transform' }), {
+    ClubSpaceApi: { mine: async () => [] },
+    RouterUtil: { back() {} },
+  });
+  const page = Object.assign(new P(), {
+    detail: { id: 7 }, portalTab: 1, generation: 0, loading: false, message: '', mineClubs: [],
+  });
+  page.back();
+  assert.equal(page.detail, undefined, '返回我的社团列表前必须先退出详情态');
 });
 
 // ── 4. 饮水机 ──
@@ -194,6 +276,10 @@ test('构建脚本在 PowerShell 5.1 下不被 hvigor 的 stderr 提示打断', 
   assert.match(script, /function Invoke-Hvigor\(\[string\[\]\]\$Arguments\)/);
   assert.match(script, /\$ErrorActionPreference = 'Continue'/);
   assert.match(script, /\$ErrorActionPreference = \$previous/);
+  assert.match(script, /& \$hvigor @Arguments 1>\$null 2>\$null/, '停止守护进程的输出应静默丢弃');
+  assert.match(script, /& \$hvigor @Arguments \| Out-Host/, '构建日志应实时输出且不进入函数返回值');
+  assert.match(script, /\$exitCode = \[int\]\$LASTEXITCODE\s*\n\s*return \$exitCode/);
+  assert.doesNotMatch(script, /return \$LASTEXITCODE/, '函数不能直接返回可能被输出污染的全局变量');
   assert.match(script, /\$buildExit = Invoke-Hvigor @\('assembleHap'/);
   assert.doesNotMatch(script, /\$LASTEXITCODE -ne 0\) \{\s*\n\s*throw "Hvigor build failed with exit code \$LASTEXITCODE\./, '仍用全局 LASTEXITCODE 判定');
 });
@@ -210,6 +296,11 @@ test('设置页取消测试版密钥会把开关复位并在关闭时收起输�
   assert.match(page, /this\.betaEnabled = await BetaUpdateService\.isEnabled\(\);/);
   assert.match(page, /Button\('取消'\)\.layoutWeight\(1\)\.onClick\(\(\) => \{ this\.cancelBetaInput\(\); \}\)/);
   assert.match(page, /this\.showBetaInput = false;\s*\n\s*this\.betaKey = '';\s*\n\s*BetaUpdateService\.disable\(\);/);
+});
+
+test('设置页填写测试版密钥前不显示下载地址入口', async () => {
+  const page = await source('ets/pages/profile/SettingsPage.ets');
+  assert.match(page, /if \(this\.betaEnabled && !this\.showBetaInput\) this\.navItem\('打开测试版下载地址'/);
 });
 
 test('成绩换算：不通过与「通过」一致从平均分剔除', async () => {

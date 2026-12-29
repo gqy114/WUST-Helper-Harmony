@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('debug', 'release')]
     [string]$BuildMode = 'debug',
@@ -46,13 +46,16 @@ if (-not $hvigor) {
 function Invoke-Hvigor([string[]]$Arguments) {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try {
-        & $hvigor @Arguments
-        return $LASTEXITCODE
+    if ($Arguments -contains '--stop-daemon') {
+        # 停止守护进程的提示不应进入函数返回管道，也不影响后续构建。
+        & $hvigor @Arguments 1>$null 2>$null
+    } else {
+        # Out-Host 实时显示构建日志，同时避免原生命令输出污染函数返回值。
+        & $hvigor @Arguments | Out-Host
     }
-    finally {
-        $ErrorActionPreference = $previous
-    }
+    $ErrorActionPreference = $previous
+    $exitCode = [int]$LASTEXITCODE
+    return $exitCode
 }
 
 if ([string]::IsNullOrWhiteSpace($env:DEVECO_SDK_HOME)) {

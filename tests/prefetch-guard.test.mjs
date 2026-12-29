@@ -131,6 +131,7 @@ async function createService(scenario) {
     const fetchCourses = async () => {
       courseCalls.push(1);
       if (scenario === 'shared-during-request') switched = true;
+      if (scenario === 'user-edits-during-request') marker = 'user_edit';
       if (scenario === 'switch-during-request') {
         switched = true;
         epoch += 1;
@@ -189,6 +190,13 @@ test('预取期间切换账号/学期时不写课表缓存', async () => {
   await service.awaitPrefetch(3000);
   assert.equal(writes.length, 0, `不应写入 ${writes.length} 次课表缓存`);
   assert.equal(service.coursePrefetchedRecently('new-sid', false, '2026-2027-1'), false);
+});
+
+test('预取在途用户修改课程后放弃预取落盘', async () => {
+  const { writes, service } = await createService('user-edits-during-request');
+  service.start();
+  await service.awaitPrefetch(3000);
+  assert.equal(writes.length, 0, '用户修改后的缓存标记变化时不得覆盖课程');
 });
 
 test('写入过程中切换账号时回滚预取结果', async () => {
