@@ -4,6 +4,9 @@ import { campusJson, Club } from './CampusHomeApi';
 import { http } from '@kit.NetworkKit';
 import { DEVICE_LOGIN_BASE } from './UndergradDeviceLogin';
 
+/** 社团邀请二维码协议，与 Android 端保持一致。 */
+export const CLUB_INVITE_QR_PREFIX = 'wusthelper://club-invite/';
+
 export interface ClubAlbumImage { image_url: string; caption?: string; sort_order?: number; }
 export interface ClubSection { title: string; content: string; sort_order?: number; }
 export interface ClubHistory { year: string; event: string; }
@@ -102,7 +105,16 @@ export class ClubSpaceApi {
     return ClubSpaceApi.portalRequest<ClubApplication>('/creations', JSON.stringify(payload));
   }
   static redeemInvite(token: string): Promise<ClubInviteResult> {
-    return ClubSpaceApi.portalRequest<ClubInviteResult>('/invites/redeem', JSON.stringify({ token }));
+    const normalizedToken = ClubSpaceApi.extractInviteToken(token);
+    return ClubSpaceApi.portalRequest<ClubInviteResult>('/invites/redeem', JSON.stringify({ token: normalizedToken }));
+  }
+  static extractInviteToken(value: string): string {
+    const text = value.trim();
+    const token = text.startsWith(CLUB_INVITE_QR_PREFIX)
+      ? text.substring(CLUB_INVITE_QR_PREFIX.length).trim()
+      : text;
+    if (!token) throw new Error('邀请二维码内容为空');
+    return token;
   }
   static followDelta(id: number, delta: 1 | -1): Promise<{ followers?: number }> {
     return ClubSpaceApi.request<{ followers?: number }>(id, '/follow-delta', JSON.stringify({ delta }));
@@ -134,8 +146,8 @@ export class ClubSpaceApi {
     return ClubSpaceApi.request<ClubMemberMeta | ClubMember[]>(id,
       includeMeta ? '/members?include_meta=1' : '/members');
   }
-  static lookupMember(id: number, studentId: string): Promise<ClubMember> {
-    return ClubSpaceApi.request<ClubMember>(id, `/member-lookup?student_id=${encodeURIComponent(studentId)}`);
+  static lookupMember(id: number, studentId: string): Promise<ClubMember[]> {
+    return ClubSpaceApi.request<ClubMember[]>(id, `/member-lookup?student_id=${encodeURIComponent(studentId)}`);
   }
   static addMember(id: number, userId: number): Promise<boolean> {
     return ClubSpaceApi.request<boolean>(id, `/members/${userId}`, '{}', http.RequestMethod.PUT);

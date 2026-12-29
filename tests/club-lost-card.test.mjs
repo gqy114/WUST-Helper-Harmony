@@ -6,9 +6,12 @@ const source = (path) => readFile(new URL('../entry/src/main/ets/' + path, impor
 
 test('社团空间提供邀请二维码、图片上传和成员管理接口', async () => {
   const api = await source('net/ClubSpaceApi.ts');
+  assert.match(api, /CLUB_INVITE_QR_PREFIX = 'wusthelper:\/\/club-invite\/'/);
+  assert.match(api, /static extractInviteToken\(value: string\)/);
+  assert.match(api, /const normalizedToken = ClubSpaceApi\.extractInviteToken\(token\)/);
   assert.match(api, /static createInvite\(id: number\)[\s\S]*\/invites/);
   assert.match(api, /static members\(id: number, includeMeta: boolean = true\)/);
-  assert.match(api, /static lookupMember\(id: number, studentId: string\)/);
+  assert.match(api, /static lookupMember\(id: number, studentId: string\): Promise<ClubMember\[\]>/);
   assert.match(api, /static addMember\(id: number, userId: number\)/);
   assert.match(api, /static removeMember\(id: number, userId: number\)/);
   assert.match(api, /static setMemberRole\(id: number, userId: number/);
@@ -20,7 +23,8 @@ test('社团空间提供邀请二维码、图片上传和成员管理接口', as
   assert.match(api, /static adminReviews\(kind: 'claims' \| 'creations' \| 'banners'\)/);
   assert.match(api, /static reviewAdmin\(kind: 'claims' \| 'creations' \| 'banners'/);
   const panel = await source('components/ClubSpacePanel.ets');
-  assert.match(panel, /QRCode\(this\.inviteToken\)/);
+  assert.match(panel, /QRCode\(CLUB_INVITE_QR_PREFIX \+ this\.inviteToken\)/);
+  assert.match(panel, /const matches = await ClubSpaceApi\.lookupMember/);
   assert.match(panel, /CommunityImageService\.uploadAll\([^,]+, this\.selectedImages, 'club'\)/);
   assert.match(panel, /负责人管理/);
   assert.match(panel, /社团管理/);
@@ -54,6 +58,19 @@ test('校园卡挂失是独立页面并使用登录 Cookie，不复用失物招�
   assert.match(main, /pages\/campus\/CampusLostCardPage/);
   const routes = await readFile(new URL('../entry/src/main/resources/base/profile/main_pages.json', import.meta.url), 'utf8');
   assert.match(routes, /pages\/campus\/CampusLostCardPage/);
+});
+
+test('校园卡 WebView 只在控制器挂载后加载，避免首次进入丢失 loadUrl', async () => {
+  const page = await source('pages/campus/CampusLostCardPage.ets');
+  const prepareStart = page.indexOf('private async prepareWebView');
+  const retryStart = page.indexOf('private retry');
+  assert.ok(prepareStart >= 0 && retryStart > prepareStart);
+  const prepare = page.slice(prepareStart, retryStart);
+  assert.doesNotMatch(prepare, /controller\.loadUrl\(LOST_CARD_URL\)/);
+  assert.match(page, /\.onControllerAttached\(\(\) => \{/);
+  assert.match(page, /this\.webAttached = true/);
+  assert.match(page, /if \(this\.ready \|\| this\.pendingLoad\) this\.loadCardPage\(\)/);
+  assert.match(page, /if \(!this\.webAttached\) \{/);
 });
 
 test('社团管理写请求可选择 PUT/DELETE，默认 GET/POST 行为保持兼容', async () => {

@@ -1,6 +1,6 @@
 import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { ClubAlbumImage, ClubEntry, ClubHistory, ClubMember, ClubMemberMeta, ClubReview, ClubSection, ClubSpace, ClubSpaceApi } from '../net/ClubSpaceApi';
+import { CLUB_INVITE_QR_PREFIX, ClubAlbumImage, ClubEntry, ClubHistory, ClubMember, ClubMemberMeta, ClubReview, ClubSection, ClubSpace, ClubSpaceApi } from '../net/ClubSpaceApi';
 import { CommunityImageService } from '../utils/CommunityImageService';
 
 const ACCENT = '#704696';
@@ -127,7 +127,10 @@ export struct ClubSpacePanel {
     if (!studentId || this.memberBusy) return;
     this.memberBusy = true;
     try {
-      this.lookupResult = await ClubSpaceApi.lookupMember(this.clubId, studentId);
+      const matches = await ClubSpaceApi.lookupMember(this.clubId, studentId);
+      const member = matches[0];
+      if (!member) throw new Error('未找到可加入的账号');
+      this.lookupResult = member;
       if (this.active) promptAction.showToast({ message: '已找到账号，请确认后添加', duration: 1600 });
     } catch (e) {
       this.lookupResult = undefined;
@@ -679,7 +682,7 @@ export struct ClubSpacePanel {
             Text('负责人管理').fontSize(16).fontWeight(FontWeight.Bold)
             Button('生成邀请二维码').width('100%').enabled(!this.busy).onClick(() => this.generateInvite())
             if (this.inviteToken) {
-              QRCode(this.inviteToken).width(220).height(220).backgroundColor(Color.White)
+              QRCode(CLUB_INVITE_QR_PREFIX + this.inviteToken).width(220).height(220).backgroundColor(Color.White)
               Text('请让新成员使用武科大助手扫码加入').fontSize(13).fontColor(MUTED)
               Text(this.inviteToken).fontSize(11).fontColor(MUTED).copyOption(CopyOptions.LocalDevice)
               if (this.inviteExpiresAt) Text(`有效期至 ${this.inviteExpiresAt}`).fontSize(12).fontColor(MUTED)

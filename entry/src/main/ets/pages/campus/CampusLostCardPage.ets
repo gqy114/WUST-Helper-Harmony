@@ -20,6 +20,8 @@ struct CampusLostCardPage {
   @State private hasToken: boolean = true;
   private controller: webview.WebviewController = new webview.WebviewController();
   private active: boolean = true;
+  private webAttached: boolean = false;
+  private pendingLoad: boolean = false;
 
   aboutToAppear(): void {
     this.active = true;
@@ -61,9 +63,9 @@ struct CampusLostCardPage {
       );
       if (!this.active) return;
       this.ready = true;
-      this.controller.loadUrl(LOST_CARD_URL);
+      if (this.webAttached) this.loadCardPage();
     } catch (e) {
-      console.warn(TAG, `cookie or page load failed: ${JSON.stringify(e)}`);
+      console.warn(TAG, `cookie setup failed: ${JSON.stringify(e)}`);
       if (!this.active) return;
       this.loading = false;
       this.error = '校园卡服务暂时无法打开，请稍后重试';
@@ -77,7 +79,17 @@ struct CampusLostCardPage {
       this.prepareWebView();
       return;
     }
+    this.loadCardPage();
+  }
+
+  private loadCardPage(): void {
+    if (!this.active) return;
+    if (!this.webAttached) {
+      this.pendingLoad = true;
+      return;
+    }
     try {
+      this.pendingLoad = false;
       this.controller.loadUrl(LOST_CARD_URL);
     } catch {
       this.loading = false;
@@ -105,6 +117,11 @@ struct CampusLostCardPage {
         Stack() {
           Web({ src: 'about:blank', controller: this.controller, incognitoMode: true })
             .width('100%').height('100%').javaScriptAccess(true).domStorageAccess(true)
+            .onControllerAttached(() => {
+              if (!this.active) return;
+              this.webAttached = true;
+              if (this.ready || this.pendingLoad) this.loadCardPage();
+            })
             .onPageBegin(() => { this.loading = true; this.error = ''; })
             .onPageEnd(() => { this.loading = false; })
             .onErrorReceive((event) => {
