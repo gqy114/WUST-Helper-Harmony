@@ -310,8 +310,11 @@ test('PR130 #5: 二手书 mergeListing 允许 0 元价格覆盖旧价格，缺�
   assert.equal(mergeListing({ id: 1, price: 10 }, { id: 1, note: '仅补备注' }).price, 10);
 });
 
-test('PR130 #7: 学校校历 onError 立即释放 PixelMap，onComplete 检查页面存活', async () => {
+test('PR130 #7: 学校校历回调绑定加载 generation，旧图不能释放新图', async () => {
   const page = await source('pages/campus/SchoolCalendarPage.ets');
-  assert.match(page, /\.onComplete\(\(\) => \{ if \(this\.isPageActive\) promptAction\.showToast/);
-  assert.match(page, /\.onError\(\(\) => \{ this\.releasePixelMap\(\); this\.failed = true; \}\)/);
+  assert.match(page, /private imageGeneration: number = -1;/);
+  assert.match(page, /this\.imageGeneration = gen;/);
+  assert.match(page, /generation === this\.loadGeneration/);
+  assert.match(page, /generation === this\.imageGeneration/);
+  assert.match(page, /if \(!this\.isPageActive \|\| generation !== this\.loadGeneration/);
 });

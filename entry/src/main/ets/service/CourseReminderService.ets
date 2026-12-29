@@ -129,6 +129,9 @@ export class CourseReminderService {
         if (!old) next.push({ key: keys[i], notificationId: slot });
       } catch (error) { lastError = error as Error; }
     }
+    // 发布提醒是异步的，期间可能已经切换账号或学期。此时不能把旧账号的
+    // next 计划写回共享设置，否则下一次刷新会继续恢复旧提醒。
+    if (!storage.isSessionCurrent(epoch) || storage.getCourseDataEpoch() !== dataEpoch) return 0;
     await storage.setSettingString(SCHEDULE_KEY, next.length ? JSON.stringify(next) : '');
     if (lastError) throw lastError;
     return next.length;
