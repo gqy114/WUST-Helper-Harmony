@@ -12,6 +12,7 @@ import { formBindingData, formInfo, formProvider } from '@kit.FormKit';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { image } from '@kit.ImageKit';
+import { packSnapshot, writeSnapshot } from '../../utils/SnapshotFile';
 import { fileIo } from '@kit.CoreFileKit';
 import { AppStorage as PreferencesStorage } from '../../store/AppStorage';
 import { CountdownApi, CountdownItem } from '../../net/CountdownApi';
@@ -466,24 +467,18 @@ struct WidgetSettingsPage {
     if (!this.cropImageUri || this.cropperBusy) return;
     this.cropperBusy = true;
     try {
-      const snapshot = await this.getUIContext().getComponentSnapshot().get('widgetCropBox');
-      this.showingCropper = false;
-      const packer = image.createImagePacker();
-      const options: image.PackingOption = { format: 'image/jpeg', quality: 92 };
-      const buffer = await packer.packing(snapshot, options);
+      const snapshot: image.PixelMap = await this.getUIContext().getComponentSnapshot().get('widgetCropBox');
+      const buffer: ArrayBuffer = await packSnapshot(snapshot, { format: 'image/jpeg', quality: 92 });
       const context = getContext(this) as common.UIAbilityContext;
       const path = `${context.filesDir}/widget_bg_${this.currentMode()}.jpg`;
-      const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(file.fd, buffer);
-      } finally {
-        fileIo.closeSync(file);
-      }
+      await writeSnapshot(path, buffer, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      this.showingCropper = false;
       const stored = `file://${path}`;
       this.backgroundPath = stored;
       await this.saveAppearance();
       promptAction.showToast({ message: '背景已更新', duration: 1500 });
     } catch (error) {
+      this.showingCropper = false;
       console.warn(TAG, `set background failed: ${JSON.stringify(error)}`);
       promptAction.showToast({ message: '设置背景失败，请重试', duration: 1500 });
     } finally {
@@ -973,6 +968,7 @@ struct WidgetSettingsPage {
           Text('拖动调整位置，双指缩放；卡片比例为 2:1')
             .fontSize(13).fontColor('#888888').margin({ top: 18 })
         }
+        .enabled(!this.cropperBusy)
         .width('100%')
         .height('100%')
         .backgroundColor('#F5F5F5')

@@ -1,6 +1,7 @@
 import router from '@ohos.router';
 import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { copySnapshotToUri, packSnapshot, writeSnapshot } from '../../utils/SnapshotFile';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { systemShare } from '@kit.ShareKit';
@@ -177,33 +178,11 @@ struct CourseSharePage {
   /** 把二维码区域截图写到应用缓存，返回文件路径。 */
   private async createQrFile(): Promise<string> {
     const pixelMap: image.PixelMap = await this.getUIContext().getComponentSnapshot().get('courseShareQr');
-    const packer: image.ImagePacker = image.createImagePacker();
-    const buffer: ArrayBuffer = await packer.packing(pixelMap, { format: 'image/png', quality: 100 });
-    packer.release();
+    const buffer: ArrayBuffer = await packSnapshot(pixelMap, { format: 'image/png', quality: 100 });
     const context = getContext(this) as common.UIAbilityContext;
     const path = `${context.cacheDir}/course_qr_${Date.now()}.png`;
-    const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
-    try {
-      fileIo.writeSync(file.fd, buffer);
-    } finally {
-      fileIo.closeSync(file);
-    }
+    await writeSnapshot(path, buffer, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
     return path;
-  }
-
-  private copyToUri(sourcePath: string, targetUri: string): void {
-    const source = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
-    const target = fileIo.openSync(targetUri, fileIo.OpenMode.WRITE_ONLY);
-    try {
-      const chunk = new ArrayBuffer(64 * 1024);
-      let read = 0;
-      while ((read = fileIo.readSync(source.fd, chunk)) > 0) {
-        fileIo.writeSync(target.fd, chunk, { length: read });
-      }
-    } finally {
-      fileIo.closeSync(source);
-      fileIo.closeSync(target);
-    }
   }
 
   private async saveQrImage(): Promise<void> {
@@ -225,7 +204,7 @@ struct CourseSharePage {
         promptAction.showToast({ message: '已取消保存', duration: 1500 });
         return;
       }
-      this.copyToUri(path, uris[0]);
+      await copySnapshotToUri(path, uris[0]);
       promptAction.showToast({ message: '已保存到相册', duration: 1800 });
     } catch (error) {
       console.warn('CourseSharePage', `save qr failed: ${JSON.stringify(error)}`);

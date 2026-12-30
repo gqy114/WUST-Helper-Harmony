@@ -1,6 +1,7 @@
 import router from '@ohos.router';
 import { promptAction, display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { copySnapshotToUri, packSnapshot, writeSnapshot } from '../../utils/SnapshotFile';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
@@ -47,21 +48,6 @@ struct VolunteerCertificatePage {
     }
   }
 
-  private copyToUri(sourcePath: string, targetUri: string): void {
-    const source = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
-    const target = fileIo.openSync(targetUri, fileIo.OpenMode.WRITE_ONLY);
-    try {
-      const chunk = new ArrayBuffer(64 * 1024);
-      let read = 0;
-      while ((read = fileIo.readSync(source.fd, chunk)) > 0) {
-        fileIo.writeSync(target.fd, chunk, { length: read });
-      }
-    } finally {
-      fileIo.closeSync(source);
-      fileIo.closeSync(target);
-    }
-  }
-
   private async saveCertificate(): Promise<void> {
     if (this.saving) return;
     this.saving = true;
@@ -70,23 +56,11 @@ struct VolunteerCertificatePage {
         scale: 2,
         waitUntilRenderFinished: true
       });
-      let buffer: ArrayBuffer;
-      const packer: image.ImagePacker = image.createImagePacker();
-      try {
-        buffer = await packer.packing(pixelMap, { format: 'image/jpeg', quality: 100 });
-      } finally {
-        await packer.release().catch(() => {});
-        await pixelMap.release().catch(() => {});
-      }
+      const buffer: ArrayBuffer = await packSnapshot(pixelMap, { format: 'image/jpeg', quality: 100 });
       const context = getContext(this) as common.UIAbilityContext;
       const path = `${context.cacheDir}/volunteer_certificate_${Date.now()}.jpg`;
-      const file = fileIo.openSync(path,
+      await writeSnapshot(path, buffer,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(file.fd, buffer);
-      } finally {
-        fileIo.closeSync(file);
-      }
       try {
         const helper = photoAccessHelper.getPhotoAccessHelper(context);
         const configs: photoAccessHelper.PhotoCreationConfig[] = [{
@@ -100,7 +74,7 @@ struct VolunteerCertificatePage {
           promptAction.showToast({ message: '已取消保存', duration: 1500 });
           return;
         }
-        this.copyToUri(path, uris[0]);
+        await copySnapshotToUri(path, uris[0]);
         promptAction.showToast({ message: '证书已生成并保存到相册！', duration: 1800 });
       } finally {
         try {

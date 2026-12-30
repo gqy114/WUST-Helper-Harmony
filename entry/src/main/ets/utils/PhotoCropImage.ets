@@ -4,7 +4,7 @@ import { CropRectangle } from './ScheduleBackgroundCrop';
 
 export class PhotoCropImage {
   static async decode(uri: string): Promise<image.PixelMap> {
-    const file = fileIo.openSync(uri.startsWith('file:///') ? uri.substring(7) : uri, fileIo.OpenMode.READ_ONLY);
+    const file: fileIo.File = await fileIo.open(uri.startsWith('file:///') ? uri.substring(7) : uri, fileIo.OpenMode.READ_ONLY);
     try {
       const source = image.createImageSource(file.fd);
       try {
@@ -21,7 +21,7 @@ export class PhotoCropImage {
         await source.release();
       }
     } finally {
-      fileIo.closeSync(file);
+      await fileIo.close(file);
     }
   }
 
