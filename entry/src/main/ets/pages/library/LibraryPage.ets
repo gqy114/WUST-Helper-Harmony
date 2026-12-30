@@ -260,7 +260,7 @@ struct LibraryPage {
       }
       .width('100%').padding({ left: 22, right: 22, top: 28 })
     }
-    .width('100%').layoutWeight(1).scrollBar(BarState.Off)
+    .width('100%').layoutWeight(1).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
@@ -297,7 +297,7 @@ struct LibraryPage {
             .onClick(() => this.openFavorite(item))
           }
         }, (item: LibraryFavorite) => `${item.kind}-${item.id}`)
-      }.width('100%').layoutWeight(1).backgroundColor(Color.White)
+      }.width('100%').layoutWeight(1).backgroundColor(Color.White).edgeEffect(EdgeEffect.Spring)
     }
   }
 
@@ -346,7 +346,7 @@ struct LibraryPage {
         }
       }.width('100%')
     }
-    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7')
+    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7').edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
@@ -369,7 +369,7 @@ struct LibraryPage {
         }
       }.width('100%')
     }
-    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7')
+    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7').edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
@@ -402,7 +402,7 @@ struct LibraryPage {
         }
       }.width('100%')
     }
-    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7')
+    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7').edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
@@ -443,7 +443,7 @@ struct LibraryPage {
         }
       }.width('100%')
     }
-    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7')
+    .width('100%').layoutWeight(1).scrollBar(BarState.Off).backgroundColor('#F7F7F7').edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
