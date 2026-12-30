@@ -289,6 +289,29 @@ test('CI 构建任务不再硬编码临时分支', async () => {
   assert.doesNotMatch(workflow, /refs\/heads\/fix\/p3-audit/, 'CI 不应绑定临时分支');
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
 });
+
+test('PR ArkTS/HAP 门禁使用无签名配置，发布构建隔离到受保护环境', async () => {
+  const workflow = await file('.github/workflows/pr-checks.yml');
+  const script = await file('scripts/build-hap.ps1');
+  const profile = await file('build-profile.ci.json5');
+  assert.match(workflow, /pull_request/);
+  assert.match(workflow, /-BuildMode debug -Unsigned/);
+  assert.doesNotMatch(workflow, /shell:\s*pwsh/);
+  assert.match(workflow, /shell:\s*powershell/);
+  assert.match(workflow, /Remove signing profile from unsigned runner/);
+  assert.match(workflow, /Remove-Item -LiteralPath \.\/build-profile\.json5/);
+  assert.match(workflow, /runs-on: \[self-hosted, windows, harmonyos\]/);
+  assert.match(workflow, /\$env:HVIGOR_USER_HOME = Join-Path \$env:RUNNER_TEMP 'hvigor-home'/);
+  assert.match(workflow, /node-bin/);
+  assert.match(workflow, /node24\\bin\\node\.exe/);
+  assert.match(workflow, /nodejs\\node_modules\\npm\\bin\\npm-cli\.js/);
+  assert.match(workflow, /hvigor\.dependency\.useNpm/);
+  assert.match(workflow, /environment:\s*\n\s*name: harmonyos-release/);
+  assert.match(workflow, /runs-on: \[self-hosted, windows, harmonyos-release\]/);
+  assert.match(script, /\[switch\]\$Unsigned/);
+  assert.match(script, /build-profile\.ci\.json5/);
+  assert.doesNotMatch(profile, /signingConfigs|storePassword|keyPassword|release-keystore/);
+});
 // ── 7. 次要项 ──
 test('设置页取消测试版密钥会把开关复位并在关闭时收起输入框', async () => {
   const page = await source('ets/pages/profile/SettingsPage.ets');

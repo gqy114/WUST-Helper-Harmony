@@ -2,7 +2,8 @@
 param(
     [ValidateSet('debug', 'release')]
     [string]$BuildMode = 'debug',
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [switch]$Unsigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,8 +72,26 @@ if ([string]::IsNullOrWhiteSpace($env:DEVECO_SDK_HOME) -or -not (Test-Path -Lite
     throw 'HarmonyOS SDK was not found. Set DEVECO_SDK_HOME to the DevEco Studio sdk directory.'
 }
 
+if ($Unsigned -and $BuildMode -ne 'debug') {
+    throw 'Unsigned builds are only supported for debug mode.'
+}
+
 Push-Location $repoRoot
+$profilePath = Join-Path $repoRoot 'build-profile.json5'
+$unsignedProfilePath = Join-Path $repoRoot 'build-profile.ci.json5'
+$profileBackupPath = $null
+$hadProfile = Test-Path -LiteralPath $profilePath -PathType Leaf
 try {
+    if ($Unsigned) {
+        if (-not (Test-Path -LiteralPath $unsignedProfilePath -PathType Leaf)) {
+            throw "Unsigned build profile was not found: $unsignedProfilePath"
+        }
+        $profileBackupPath = Join-Path ([IO.Path]::GetTempPath()) ("wusthelper-build-profile-" + [Guid]::NewGuid().ToString() + '.json5')
+        if ($hadProfile) {
+            [IO.File]::Copy($profilePath, $profileBackupPath, $true)
+        }
+        [IO.File]::Copy($unsignedProfilePath, $profilePath, $true)
+    }
     # hvigor 在没有可停止的守护进程时会向 stderr 输出提示；停止失败不影响后续的全量构建。
     $null = Invoke-Hvigor @('--stop-daemon')
     $buildExit = Invoke-Hvigor @('assembleHap', '--mode', 'module', '-p', 'product=default', '-p', "buildMode=$BuildMode")
@@ -99,4 +118,14 @@ try {
 }
 finally {
     Pop-Location
+    if ($Unsigned) {
+        if ($hadProfile) {
+            [IO.File]::Copy($profileBackupPath, $profilePath, $true)
+        } elseif (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+            [IO.File]::Delete($profilePath)
+        }
+        if ($profileBackupPath -and (Test-Path -LiteralPath $profileBackupPath -PathType Leaf)) {
+            [IO.File]::Delete($profileBackupPath)
+        }
+    }
 }

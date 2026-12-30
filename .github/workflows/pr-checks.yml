@@ -7,8 +7,13 @@ on:
     branches: ['**']
   schedule:
     - cron: '30 18 * * *'
-
   workflow_dispatch:
+    inputs:
+      release_build:
+        description: '在受保护的 release 分支构建签名 HAP'
+        required: true
+        default: false
+        type: boolean
 
 
 concurrency:
@@ -36,24 +41,78 @@ jobs:
         run: node --experimental-vm-modules --test
 
 
-  # HarmonyOS SDK and Hvigor are not available on GitHub-hosted runners.
-  # After a Windows self-hosted runner with the `harmonyos` label is attached,
-  # set the repository variable HARMONYOS_BUILD_RUNNER to `enabled` to make
-  # this job an enforced ArkTS/HAP build check.
+  # PR 和 main 推送使用无签名 debug 配置，只验证 ArkTS 编译和 HAP 打包。
+  # 签名材料不进入仓库，也不放入普通构建 Runner。
   arkts-hap-build:
     name: ArkTS / HAP build
-    if: vars.HARMONYOS_BUILD_RUNNER == 'enabled' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: [self-hosted, windows, harmonyos]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Remove signing profile from unsigned runner
+        shell: powershell
+        run: Remove-Item -LiteralPath ./build-profile.json5 -Force -ErrorAction SilentlyContinue
       - name: Build debug HAP
-        shell: pwsh
-        run: ./scripts/build-hap.ps1 -BuildMode debug -OutputDirectory ./artifacts
+        shell: powershell
+        run: |
+          $env:HVIGOR_USER_HOME = Join-Path $env:RUNNER_TEMP 'hvigor-home'
+          New-Item -ItemType Directory -Path $env:HVIGOR_USER_HOME -Force | Out-Null
+          '{"properties":{"hvigor.dependency.useNpm":true}}' | Set-Content -LiteralPath (Join-Path $env:HVIGOR_USER_HOME 'hvigor-config.json5') -Encoding ASCII
+          $nodeBin = Join-Path $env:RUNNER_TEMP 'node-bin'
+          New-Item -ItemType Directory -Path $nodeBin -Force | Out-Null
+          $runnerNode = Join-Path (Split-Path (Split-Path $env:RUNNER_WORKSPACE -Parent) -Parent) 'externals\node24\bin\node.exe'
+          Copy-Item -LiteralPath $runnerNode -Destination (Join-Path $nodeBin 'node.exe') -Force
+          @'
+          @echo off
+          "C:\Program Files\nodejs\node.exe" "C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js" %*
+          '@ | Set-Content -LiteralPath (Join-Path $nodeBin 'npm.cmd') -Encoding ASCII
+          $env:PATH = "$nodeBin;$env:PATH"
+          Write-Host "HVIGOR_USER_HOME=$env:HVIGOR_USER_HOME"
+          Write-Host "NODE=$((Get-Command node).Source)"
+          Write-Host "NPM=$((Get-Command npm).Source)"
+          ./scripts/build-hap.ps1 -BuildMode debug -Unsigned -OutputDirectory ./artifacts
       - name: Upload HAP artifact
         uses: actions/upload-artifact@v4
         with:
           name: harmony-debug-hap-${{ github.sha }}
+          path: artifacts/*.hap
+          if-no-files-found: error
+
+  # 发布构建只允许手动从 release/* 分支触发，并使用 GitHub Environment
+  # 和专用 Runner 注入签名材料。普通 PR/main Runner 不接触签名文件。
+  release-hap-build:
+    name: Release ArkTS / HAP build
+    if: github.event_name == 'workflow_dispatch' && inputs.release_build == true && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: [self-hosted, windows, harmonyos-release]
+    environment:
+      name: harmonyos-release
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build signed release HAP
+        shell: powershell
+        run: |
+          $env:HVIGOR_USER_HOME = Join-Path $env:RUNNER_TEMP 'hvigor-home'
+          New-Item -ItemType Directory -Path $env:HVIGOR_USER_HOME -Force | Out-Null
+          '{"properties":{"hvigor.dependency.useNpm":true}}' | Set-Content -LiteralPath (Join-Path $env:HVIGOR_USER_HOME 'hvigor-config.json5') -Encoding ASCII
+          $nodeBin = Join-Path $env:RUNNER_TEMP 'node-bin'
+          New-Item -ItemType Directory -Path $nodeBin -Force | Out-Null
+          $runnerNode = Join-Path (Split-Path (Split-Path $env:RUNNER_WORKSPACE -Parent) -Parent) 'externals\node24\bin\node.exe'
+          Copy-Item -LiteralPath $runnerNode -Destination (Join-Path $nodeBin 'node.exe') -Force
+          @'
+          @echo off
+          "C:\Program Files\nodejs\node.exe" "C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js" %*
+          '@ | Set-Content -LiteralPath (Join-Path $nodeBin 'npm.cmd') -Encoding ASCII
+          $env:PATH = "$nodeBin;$env:PATH"
+          Write-Host "HVIGOR_USER_HOME=$env:HVIGOR_USER_HOME"
+          Write-Host "NODE=$((Get-Command node).Source)"
+          Write-Host "NPM=$((Get-Command npm).Source)"
+          ./scripts/build-hap.ps1 -BuildMode release -OutputDirectory ./artifacts
+      - name: Upload release HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-release-hap-${{ github.sha }}
           path: artifacts/*.hap
           if-no-files-found: error
 
