@@ -154,6 +154,34 @@ struct GradePage {
     this.verifyAndLoad();
   }
 
+  onBackPress(): boolean {
+    if (this.showGradeDialog) {
+      this.closeDetail();
+      return true;
+    }
+    if (this.showSemesterPicker) {
+      this.showSemesterPicker = false;
+      return true;
+    }
+    if (this.showGradeDesc) {
+      this.showGradeDesc = false;
+      return true;
+    }
+    if (this.showGpaTable) {
+      this.showGpaTable = false;
+      return true;
+    }
+    if (this.showMoreMenu) {
+      this.closeMoreMenu();
+      return true;
+    }
+    if (this.isSearching) {
+      this.exitSearch();
+      return true;
+    }
+    return false;
+  }
+
   private async verifyAndLoad(): Promise<void> {
     console.info(TAG, `isUseMockData=${this.isUseMockData}`);
     // GradeStore 是进程级单例：切号后若新账号没有缓存/拉取失败，会继续展示上一账号的成绩。

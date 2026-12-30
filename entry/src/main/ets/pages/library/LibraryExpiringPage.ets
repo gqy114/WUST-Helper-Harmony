@@ -1,9 +1,9 @@
-import { router } from '@kit.ArkUI';
 import { LibraryApi, librarySuccess } from '../../net/LibraryApi';
 import { LibraryLoanItem as Loan } from '../../model/LibraryLoanModel';
 import { LibraryLoanItem } from '../../components/library/LibraryLoanItem';
 import { LibraryEmpty } from '../../components/library/LibraryEmpty';
 import { LibraryLoanActions } from './LibraryLoanActions';
+import { HotFeatureTopBar } from '../../components/HotFeatureTopBar';
 
 @Entry
 @Component
@@ -44,11 +44,7 @@ struct LibraryExpiringPage {
 
   build() {
     Column() {
-      Row() {
-        Text('‹').fontSize(48).fontColor(Color.White).width(52).onClick(() => router.back())
-        Text('即将超期').fontSize(27).fontWeight(FontWeight.Bold).fontColor(Color.White).layoutWeight(1)
-        Text('↻').fontSize(35).fontColor(Color.White).onClick(() => this.load())
-      }.width('100%').height(92).padding({ left: 22, right: 28, top: 22 }).backgroundColor('#20C894')
+      HotFeatureTopBar({ title: '即将超期', onAction: () => this.load() })
       if (this.loading) {
         Column() { LoadingProgress().width(42).height(42).color('#20C894') }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else if (this.error) {

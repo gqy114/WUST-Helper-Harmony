@@ -171,6 +171,14 @@ export class SecondHandBookApi {
 
   private static text(value?: string): string { return (value || '').trim(); }
 
+  private static fullAssetUrl(url?: string): string {
+    const trimmed = (url || '').trim();
+    if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://') ||
+      trimmed.startsWith('file:') || trimmed.startsWith('data:')) return trimmed;
+    if (trimmed.startsWith('//')) return `https:${trimmed}`;
+    return `https://lyzyy.love${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+  }
+
   // 详情接口可能只返回部分字段（例如仅补回联系方式），直接替换会把列表里已有的
   // id、sellerId、价格和书籍信息清空。这里逐字段合并：详情有值则覆盖，无值保留列表数据。
   private static mergeListing(base: SecondhandListing, incoming?: SecondhandListing): SecondhandListing {
@@ -179,7 +187,13 @@ export class SecondHandBookApi {
     merged.id = (incoming.id || 0) > 0 ? incoming.id : merged.id;
     merged.bookId = (incoming.bookId || 0) > 0 ? incoming.bookId : merged.bookId;
     merged.sellerId = SecondHandBookApi.text(incoming.sellerId) || merged.sellerId;
-    merged.price = incoming.price !== undefined && incoming.price !== null ? incoming.price : merged.price;
+    const rawIncomingPrice = incoming.price ?? incoming.sellPrice ?? incoming.salePrice ?? incoming.bookPrice ?? incoming.amount;
+    if (rawIncomingPrice !== undefined && rawIncomingPrice !== null && String(rawIncomingPrice).trim() !== '') {
+      const parsedPrice = Number(rawIncomingPrice);
+      if (Number.isFinite(parsedPrice) && parsedPrice >= 0) {
+        merged.price = parsedPrice;
+      }
+    }
     merged.condition = SecondHandBookApi.text(incoming.condition) || merged.condition;
     merged.note = SecondHandBookApi.text(incoming.note) || merged.note;
     merged.status = SecondHandBookApi.text(incoming.status) || merged.status;
@@ -241,9 +255,18 @@ export class SecondHandBookApi {
     item.bookPublisher = SecondHandBookApi.decoded(item.bookPublisher);
     item.bookEdition = SecondHandBookApi.decoded(item.bookEdition);
     item.bookIsbn = SecondHandBookApi.decoded(item.bookIsbn);
+    item.bookCover = SecondHandBookApi.fullAssetUrl(item.bookCover);
+    if (Array.isArray(item.images)) {
+      item.images = item.images
+        .filter((url: string) => typeof url === 'string' && url.trim().length > 0)
+        .map((url: string) => SecondHandBookApi.fullAssetUrl(url));
+    }
+    item.sellerAvatar = SecondHandBookApi.fullAssetUrl(item.sellerAvatar);
+    item.avatarUrl = SecondHandBookApi.fullAssetUrl(item.avatarUrl);
     item.note = SecondHandBookApi.decoded(item.note);
     item.condition = SecondHandBookApi.conditionLabel(item.condition);
     item.replies = (item.replies || []).map((reply: SecondhandReply): SecondhandReply => {
+      reply.avatarUrl = SecondHandBookApi.fullAssetUrl(reply.avatarUrl);
       reply.content = SecondHandBookApi.decoded(reply.content);
       return reply;
     });
@@ -330,11 +353,16 @@ export class SecondHandBookApi {
         // 该请求以 URL 中的 listing.id 定位商品，因此只做字段合并，不整体替换。
         const response = await HttpRequest.get<Response<ListingDetailData>>(
           `https://lyzyy.love:8081/api/v1/secondhand/listings/${listing.id}`, headers);
-        const data = response.data.data;
-        const detailed = data?.listing || data?.item || data;
-        // 详情里若显式给出了不同的 ID，说明返回的不是当前商品，直接忽略。
-        if (detailed && (!(detailed.id || 0) || detailed.id === listing.id)) {
-          current = SecondHandBookApi.mergeListing(current, detailed);
+        const status = response.response.responseCode;
+        const body = response.data;
+        if (status >= 200 && status < 300 && body && typeof body === 'object' &&
+          (body.code === undefined || body.code === 0 || body.code === 200)) {
+          const data = body.data;
+          const detailed = data?.listing || data?.item || data;
+          // 详情里若显式给出了不同的 ID，说明返回的不是当前商品，直接忽略。
+          if (detailed && (!(detailed.id || 0) || detailed.id === listing.id)) {
+            current = SecondHandBookApi.mergeListing(current, detailed);
+          }
         }
       } catch {}
     }
@@ -342,15 +370,20 @@ export class SecondHandBookApi {
       try {
         const response = await HttpRequest.get<Response<BookDetailData>>(
           `https://lyzyy.love:8081/api/v1/secondhand/books/${listing.bookId}`, headers);
-        const data = response.data.data;
-        book = data?.book;
-        // 书籍详情返回的是同一本书下的商品集合，单条 listing 不保证就是当前商品，
-        // 必须核对 ID，否则会把另一位卖家的联系方式、价格错当成本商品的。
-        const single = data?.listing;
-        const matched = (data?.listings || []).find((item: SecondhandListing) => item.id === listing.id) ||
-          ((single && single.id === listing.id) ? single : undefined);
-        if (matched) {
-          current = SecondHandBookApi.mergeListing(current, matched);
+        const status = response.response.responseCode;
+        const body = response.data;
+        if (status >= 200 && status < 300 && body && typeof body === 'object' &&
+          (body.code === undefined || body.code === 0 || body.code === 200)) {
+          const data = body.data;
+          book = data?.book;
+          // 书籍详情返回的是同一本书下的商品集合，单条 listing 不保证就是当前商品，
+          // 必须核对 ID，否则会把另一位卖家的联系方式、价格错当成本商品的。
+          const single = data?.listing;
+          const matched = (data?.listings || []).find((item: SecondhandListing) => item.id === listing.id) ||
+            ((single && single.id === listing.id) ? single : undefined);
+          if (matched) {
+            current = SecondHandBookApi.mergeListing(current, matched);
+          }
         }
       } catch {}
     }
@@ -362,6 +395,9 @@ export class SecondHandBookApi {
         const data = response.data;
         if (status < 200 || status >= 300 || !data || typeof data !== 'object' ||
           (data.code !== 0 && data.code !== 200) || !Array.isArray(data.data)) {
+          if (status === 404 || (data && typeof data === 'object' && data.code === 404)) {
+            throw new Error('当前书籍暂不支持留言，留言刷新失败');
+          }
           throw new Error('留言刷新失败');
         }
         replies = data.data;
@@ -380,6 +416,7 @@ export class SecondHandBookApi {
       book.publisher = SecondHandBookApi.decoded(book.publisher);
       book.edition = SecondHandBookApi.decoded(book.edition);
       book.isbn = SecondHandBookApi.decoded(book.isbn);
+      book.coverUrl = SecondHandBookApi.fullAssetUrl(book.coverUrl);
     }
     current.replies = replies;
     const normalized = SecondHandBookApi.normalizeListing(current);
@@ -396,7 +433,8 @@ export class SecondHandBookApi {
       (data.code !== 0 && data.code !== 200)) {
       const message = data && typeof data === 'object' ? data.message : '';
       if (status === 404 || (data && typeof data === 'object' && data.code === 404)) {
-        throw new Error(message || '书籍不存在或留言服务暂不可用');
+        const hasChineseMsg = typeof message === 'string' && /[\u4e00-\u9fa5]/.test(message);
+        throw new Error(hasChineseMsg ? message : '当前书籍暂不支持留言，请点击“联系卖家”沟通');
       }
       if (status === 409 || (data && typeof data === 'object' && data.code === 409)) {
         throw new Error(message || '书籍已售出，无法留言');

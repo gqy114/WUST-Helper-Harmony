@@ -33,10 +33,14 @@ struct CampusMatchPage {
   private listScroller: Scroller = new Scroller();
   private pendingRestoreOffset: number = -1;
   private readonly pageKey: string = 'campus-match';
+  private isPageActive: boolean = false;
 
   private async loadAvatar(): Promise<void> { this.avatarUrl = await AppStorage.getInstance().getAvatarUrl(); }
-  aboutToAppear(): void { this.loadAvatar(); }
+  aboutToAppear(): void { this.isPageActive = true; this.loadAvatar(); }
+  onPageHide(): void { this.isPageActive = false; }
+  aboutToDisappear(): void { this.isPageActive = false; }
   onPageShow(): void {
+    this.isPageActive = true;
     const navigation = CommunityNavigationStore.getInstance();
     const deletedIds = navigation.consumeDeletedCampusPostIds();
     if (deletedIds.length > 0) {
@@ -120,7 +124,7 @@ struct CampusMatchPage {
     }
     catch {
       if (generation !== this.requestGeneration) return;
-      promptAction.showToast({ message: '组队信息加载失败', duration: 1500 });
+      if (this.isPageActive) promptAction.showToast({ message: '组队信息加载失败', duration: 1500 });
     }
     this.loading = false;
     this.restoreListOffset();
@@ -152,7 +156,7 @@ struct CampusMatchPage {
       this.hasMore = nextPosts.length >= this.pageSize;
     } catch {
       if (generation !== this.requestGeneration) return;
-      promptAction.showToast({ message: '加载更多失败', duration: 1200 });
+      if (this.isPageActive) promptAction.showToast({ message: '加载更多失败', duration: 1200 });
     }
     this.loadingMore = false;
   }
@@ -164,7 +168,7 @@ struct CampusMatchPage {
       const added = await CampusWallApi.toggleReaction(post.id);
       post.likeCount = Math.max(0, (post.likeCount || 0) + (added ? 1 : -1));
       this.posts = this.posts.slice();
-    } catch { promptAction.showToast({ message: '操作失败，请稍后重试', duration: 1200 }); }
+    } catch { if (this.isPageActive) promptAction.showToast({ message: '操作失败，请稍后重试', duration: 1200 }); }
   }
   private filterMatch(post: CampusWallPost): boolean {
     const teamOk: boolean = this.activeTeamFilter === '全部' || this.teamLabel(post) === this.activeTeamFilter;
@@ -204,8 +208,7 @@ struct CampusMatchPage {
           Row() { Text('学院').fontSize(16).fontColor('#777777').width(52); ForEach(['同学院', '不同学院', '全部'], (item: string) => { Text(item).fontSize(16).fontColor(this.pendingCollegeFilter === item ? '#20C894' : '#777777').backgroundColor(this.pendingCollegeFilter === item ? '#E7F8F2' : '#F5F5F5').borderRadius(18).padding({ left: 10, right: 10, top: 8, bottom: 8 }).margin({ right: 8 }).onClick(() => { this.pendingCollegeFilter = item; }); }) }.width('100%');
           Row() { Text('类型').fontSize(16).fontColor('#777777').width(52); ForEach(['找队友', '找队伍', '全部'], (item: string) => { Text(item).fontSize(16).fontColor(this.pendingTeamFilter === item ? '#20C894' : '#777777').backgroundColor(this.pendingTeamFilter === item ? '#E7F8F2' : '#F5F5F5').borderRadius(18).padding({ left: 10, right: 10, top: 8, bottom: 8 }).margin({ right: 8 }).onClick(() => { this.pendingTeamFilter = item; }); }) }.width('100%').margin({ top: 8 });
           Row() { Text('取消').fontSize(17).fontColor('#999999').layoutWeight(1).onClick(() => { this.closeFilter(); }); Text('确定').fontSize(17).fontColor('#20C894').textAlign(TextAlign.End).onClick(() => { this.activeCollegeFilter = this.pendingCollegeFilter; this.activeTeamFilter = this.pendingTeamFilter; this.closeFilter(); }); }.width('100%').margin({ top: 12 });
-        }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ bottom: 12 }).transition(campusFilterTransition())
-          .gesture(TapGesture().onAction(() => this.closeFilter()));
+        }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ bottom: 12 }).transition(campusFilterTransition());
       }
       if (this.searching) {
         Row() { Text('⌕').fontSize(30).fontColor('#555555'); TextInput({ placeholder: '搜索当前板块', text: this.query }).layoutWeight(1).fontSize(20).onChange((value: string) => { this.query = value; }); Text('×').fontSize(32).fontColor('#777777').onClick(() => { this.query = ''; animateTo({ duration: 260, curve: Curve.EaseInOut }, () => { this.searching = false; }); }); }.width('92%').height(58).padding({ left: 16, right: 14 }).backgroundColor(Color.White).borderRadius(30).margin({ bottom: 12 });
@@ -213,9 +216,9 @@ struct CampusMatchPage {
       Refresh({ refreshing: this.refreshing }) {
         List({ scroller: this.listScroller }) {
           if (this.loading) {
-            ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+            ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
           } else if (this.posts.filter((post: CampusWallPost) => this.filterMatch(post) && this.matchScore(post) > 0).length === 0) {
-            ListItem() { Text('暂无组队信息').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+            ListItem() { Text('暂无组队信息').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
           } else {
             ForEach(this.posts.filter((post: CampusWallPost) => this.filterMatch(post) && this.matchScore(post) > 0).sort((a: CampusWallPost, b: CampusWallPost) => this.matchScore(b) - this.matchScore(a)), (post: CampusWallPost) => {
               ListItem() { Column() {

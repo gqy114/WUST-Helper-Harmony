@@ -4,6 +4,7 @@ import { LibraryLoanItem as Loan } from '../../model/LibraryLoanModel';
 import { LibraryLoanItem } from '../../components/library/LibraryLoanItem';
 import { LibraryEmpty } from '../../components/library/LibraryEmpty';
 import { LibraryLoanActions } from './LibraryLoanActions';
+import { HOT_FEATURE_BAR_COLOR } from '../../components/HotFeatureTopBar';
 
 @Entry
 @Component
@@ -45,13 +46,24 @@ struct LibraryBorrowingPage {
   build() {
     Column() {
       Row() {
-        Text('‹').fontSize(48).fontColor(Color.White).width(52).onClick(() => router.back())
-        Text('图书借阅').fontSize(27).fontWeight(FontWeight.Bold).fontColor(Color.White).layoutWeight(1)
-        Text('历史').fontSize(16).fontColor(Color.White).margin({ right: 16 })
+        Row() {
+          Text('←').fontSize(24).fontColor(Color.White)
+        }
+        .width(56).height('100%').justifyContent(FlexAlign.Center)
+        .accessibilityText('返回')
+        .onClick(() => router.back())
+        Text('图书借阅').fontSize(20).fontWeight(FontWeight.Bold).fontColor(Color.White)
+          .layoutWeight(1).textAlign(TextAlign.Center)
+        Text('历史').fontSize(15).fontColor(Color.White).padding({ left: 8, right: 8 })
           .accessibilityText('借阅历史').onClick(() => router.pushUrl({ url: 'pages/library/LibraryHistoryPage' }))
-        Text('↻').fontSize(35).fontColor(Color.White).onClick(() => this.load())
+        Row() {
+          Image($r('app.media.refresh')).width(22).height(22).fillColor(Color.White).objectFit(ImageFit.Contain)
+        }
+        .width(48).height('100%').justifyContent(FlexAlign.Center)
+        .accessibilityText('刷新')
+        .onClick(() => this.load())
       }
-      .width('100%').height(92).padding({ left: 22, right: 28, top: 22 }).backgroundColor('#20C894')
+      .width('100%').height(56).backgroundColor(HOT_FEATURE_BAR_COLOR).alignItems(VerticalAlign.Center)
 
       if (this.loading) {
         Column() { LoadingProgress().width(42).height(42).color('#20C894'); Text('正在加载借阅信息').fontColor('#888888').margin({ top: 14 }) }

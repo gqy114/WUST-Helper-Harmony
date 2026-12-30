@@ -119,17 +119,17 @@ struct CommunityNotificationsPage {
       }.width('100%').height(96).padding({ left: 14 }).alignItems(VerticalAlign.Center).backgroundColor('#F5F6F8');
       List() {
         if (this.loading) {
-          ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').height(100).textAlign(TextAlign.Center); }
+          ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').width('100%').height(100).textAlign(TextAlign.Center); }
         } else if (this.items.length === 0) {
-          ListItem() { Text('暂无社区消息').fontSize(18).fontColor('#999999').height(120).textAlign(TextAlign.Center); }
+          ListItem() { Text('暂无社区消息').fontSize(18).fontColor('#999999').width('100%').height(120).textAlign(TextAlign.Center); }
         } else {
           ForEach(this.items, (item: CampusWallNotification) => {
             ListItem() { this.notificationItem(item); }
           }, (item: CampusWallNotification) => `${item.id || 0}`);
           if (this.loadingMore) {
-            ListItem() { Text('加载更多…').fontSize(16).fontColor('#999999').height(52).textAlign(TextAlign.Center); }
+            ListItem() { Text('加载更多…').fontSize(16).fontColor('#999999').width('100%').height(52).textAlign(TextAlign.Center); }
           } else if (!this.hasMore) {
-            ListItem() { Text('已经到底了').fontSize(15).fontColor('#BBBBBB').height(46).textAlign(TextAlign.Center); }
+            ListItem() { Text('已经到底了').fontSize(15).fontColor('#BBBBBB').width('100%').height(46).textAlign(TextAlign.Center); }
           }
         }
       }.width('100%').layoutWeight(1).backgroundColor('#F5F6F8').onReachEnd(() => this.loadMore());

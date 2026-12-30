@@ -59,6 +59,7 @@ struct SecondHandBookPage {
   private majorPickerOriginal: string[] = [];
   private majorPickerOriginalMode: string = '全部专业';
   @State private refreshing: boolean = false;
+  @State private failedCoverUrls: string[] = [];
   private listScroller: Scroller = new Scroller();
   private pendingRestoreOffset: number = -1;
   private readonly pageKey: string = 'secondhand';
@@ -364,7 +365,7 @@ struct SecondHandBookPage {
       Refresh({ refreshing: this.refreshing }) {
         List({ scroller: this.listScroller }) {
           if (this.loading) {
-            ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+            ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
           } else if (this.visibleListings().length === 0) {
             if (this.loadError.length > 0) {
               ListItem() {
@@ -375,21 +376,32 @@ struct SecondHandBookPage {
                 }.width('100%').alignItems(HorizontalAlign.Center).margin({ top: 60 })
               }
             } else {
-              ListItem() { Text('暂无符合条件的书籍').fontSize(18).fontColor('#999999').margin({ top: 80 }); }
+              ListItem() { Text('暂无符合条件的书籍').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 80 }); }
             }
           } else {
             ForEach(this.visibleListings(), (item: SecondhandListing) => {
-              ListItem() { Row() {
-                if (item.bookCover) { Image(item.bookCover).width(92).height(116).objectFit(ImageFit.Cover).autoResize(true).borderRadius(10).margin({ right: 16 }); }
+              ListItem() {
                 Column() {
-                  Text(item.bookTitle || '未命名书籍').fontSize(21).fontWeight(FontWeight.Bold).fontColor('#857A25').maxLines(2);
-                  if (item.bookAuthor) { Text(item.bookAuthor).fontSize(15).fontColor('#888888'); }
-                  Text(SecondHandBookApi.conditionLabel(item.condition) || '成色未知').fontSize(16).fontColor('#555555').margin({ top: 8 });
-                  if (item.note) { Text(item.note).fontSize(15).fontColor('#777777').maxLines(2); }
-                  Text(this.money(item.price)).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#B26E2A').margin({ top: 8 });
-                }.layoutWeight(1);
-              }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ top: 10 })
-                .onClick(() => this.openDetail(item)); }
+                  Row() {
+                    if (item.bookCover && this.failedCoverUrls.indexOf(item.bookCover) < 0) {
+                      Image(item.bookCover).width(92).height(116).objectFit(ImageFit.Cover).autoResize(true).borderRadius(10).margin({ right: 16 })
+                        .onError(() => {
+                          if (item.bookCover && this.failedCoverUrls.indexOf(item.bookCover) < 0) {
+                            this.failedCoverUrls = this.failedCoverUrls.concat([item.bookCover]);
+                          }
+                        });
+                    }
+                    Column() {
+                      Text(item.bookTitle || '未命名书籍').fontSize(21).fontWeight(FontWeight.Bold).fontColor('#857A25').maxLines(2);
+                      if (item.bookAuthor) { Text(item.bookAuthor).fontSize(15).fontColor('#888888'); }
+                      Text(SecondHandBookApi.conditionLabel(item.condition) || '成色未知').fontSize(16).fontColor('#555555').margin({ top: 8 });
+                      if (item.note) { Text(item.note).fontSize(15).fontColor('#777777').maxLines(2); }
+                      Text(this.money(item.price)).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#B26E2A').margin({ top: 8 });
+                    }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+                  }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ top: 10 })
+                    .onClick(() => this.openDetail(item));
+                }.width('100%').alignItems(HorizontalAlign.Center)
+              }
             }, (item: SecondhandListing) => `${item.source || 'secondhand'}-${item.id || item.bookId || item.bookTitle}`)
           }
           if (!this.loading && this.listings.length > 0) { ListItem() { Row() { if (this.loadingMore) { LoadingProgress().width(22).height(22).color('#857A25'); Text('正在加载更多…').fontSize(15).fontColor('#888888').margin({ left: 8 }); } else if (!this.nativeHasMore && !this.communityHasMore) { Text('已经到底了').fontSize(15).fontColor('#AAAAAA'); } }.width('100%').height(54).justifyContent(FlexAlign.Center); } }
@@ -466,17 +478,19 @@ struct SecondHandBookPage {
           .width('92%').height('62%').backgroundColor(Color.White).borderRadius(16)
           .shadow({ radius: 12, color: '#22000000', offsetY: 3 })
           .transition(campusFilterTransition())
-          .gesture(TapGesture().onAction(() => this.closeFilter()))
+          .onClick(() => {})
         }
         .width('100%').height('100%').padding({ top: 86, bottom: 24 })
         .alignItems(HorizontalAlign.Center)
         .backgroundColor('#66000000')
+        .onClick(() => this.closeFilter())
         .transition(TransitionEffect.OPACITY)
       }
 
       if (this.filterOpen && this.majorPickerOpen) {
         Stack({ alignContent: Alignment.Center }) {
-          Column().width('100%').height('100%').backgroundColor('#66000000');
+          Column().width('100%').height('100%').backgroundColor('#66000000')
+            .onClick(() => this.cancelMajorPicker());
           Column() {
             Row() {
               Text('选择专业').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#333333');
@@ -526,7 +540,7 @@ struct SecondHandBookPage {
           }.width('88%').height('72%').backgroundColor(Color.White).borderRadius(20)
             .shadow({ radius: 18, color: '#33000000', offsetY: 6 })
             .transition(campusFilterTransition())
-            .gesture(TapGesture().onAction(() => this.cancelMajorPicker()));
+            .onClick(() => {});
         }.width('100%').height('100%').transition(TransitionEffect.OPACITY);
       }
       this.filterToolbar()

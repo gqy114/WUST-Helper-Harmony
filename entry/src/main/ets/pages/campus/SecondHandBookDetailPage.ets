@@ -30,7 +30,28 @@ struct SecondHandBookDetailPage {
   @State private actionOpen: boolean = false;
   @State private deleteDialogOpen: boolean = false;
   @State private deleting: boolean = false;
+  @State private failedImageUrls: string[] = [];
   private communityPostId: number = 0;
+
+  onBackPress(): boolean {
+    if (this.contactOpen) {
+      this.contactOpen = false;
+      return true;
+    }
+    if (this.replyOpen) {
+      this.replyOpen = false;
+      return true;
+    }
+    if (this.deleteDialogOpen) {
+      if (!this.deleting) this.deleteDialogOpen = false;
+      return true;
+    }
+    if (this.actionOpen) {
+      this.actionOpen = false;
+      return true;
+    }
+    return false;
+  }
 
   aboutToAppear(): void {
     const params = router.getParams() as DetailParams;
@@ -112,12 +133,28 @@ struct SecondHandBookDetailPage {
   private publisher(): string { return this.book.publisher || this.listing.bookPublisher || this.metadata('出版社'); }
   private edition(): string { return this.book.edition || this.listing.bookEdition || this.metadata('版次'); }
   private isbn(): string { return this.book.isbn || this.listing.bookIsbn || this.metadata('ISBN'); }
-  private major(): string { return this.book.category || this.listing.major || this.metadata('适用专业'); }
+  private major(): string { return (this.listing.major || '').trim() || this.metadata('适用专业'); }
   private majorItems(): string[] {
     return this.major().split(/[、,，]/).map((value: string) => value.trim()).filter((value: string) => value.length > 0);
   }
   private campus(): string { return this.listing.campusName || this.listing.campus || this.metadata('面交校区'); }
-  private sellerName(): string { return this.listing.displayName || this.listing.sellerName || this.listing.realName || this.listing.sellerId || '同学'; }
+  private formatPersonName(candidates: Array<string | undefined>, studentId?: string): string {
+    const sid = (studentId || '').trim();
+    for (const candidate of candidates) {
+      const value = (candidate || '').trim();
+      if (!value) continue;
+      if (sid && value === sid) continue;
+      if (/^\d{8,}$/.test(value)) continue;
+      return value;
+    }
+    return sid.length >= 8 ? `${sid.substring(0, 4)}****${sid.substring(sid.length - 4)}` : '同学';
+  }
+  private sellerName(): string {
+    return this.formatPersonName(
+      [this.listing.displayName, this.listing.sellerName, this.listing.realName],
+      this.listing.sellerId
+    );
+  }
   private sellerAvatar(): string { return this.listing.avatarUrl || this.listing.sellerAvatar || ''; }
   private isOwnPost(): boolean { return !!this.myStudentId && this.listing.sellerId === this.myStudentId; }
 
@@ -234,7 +271,17 @@ struct SecondHandBookDetailPage {
   }
 
   private openReplyTo(reply: SecondhandReply): void {
-    this.replyTargetName = (reply.displayName || reply.realName || reply.studentId || '同学').trim() || '同学';
+    const sid = (reply.studentId || '').trim();
+    const candidates: Array<string | undefined> = [reply.displayName, reply.realName];
+    let targetName = '';
+    for (const candidate of candidates) {
+      const value = (candidate || '').trim();
+      if (!value || (sid && value === sid) || /^\d{8,}$/.test(value)) continue;
+      targetName = value;
+      break;
+    }
+    this.replyTargetName = targetName ||
+      (sid.length >= 8 ? `${sid.substring(0, 4)}****${sid.substring(sid.length - 4)}` : '同学');
     const excerpt = (reply.content || '').replace(/\s+/g, ' ').trim();
     this.replyTargetExcerpt = excerpt.length > 48 ? `${excerpt.substring(0, 48)}…` : excerpt;
     this.replyOpen = true;
@@ -290,7 +337,8 @@ struct SecondHandBookDetailPage {
       Image(reply.avatarUrl || $r('app.media.ic_default_avatar')).width(50).height(50).borderRadius(25).objectFit(ImageFit.Cover).alignSelf(ItemAlign.Start)
       Column() {
         Row() {
-          Text(reply.displayName || reply.realName || reply.studentId || '同学').fontSize(19).fontWeight(FontWeight.Bold).fontColor('#655C86')
+          Text(this.formatPersonName([reply.displayName, reply.realName], reply.studentId))
+            .fontSize(19).fontWeight(FontWeight.Bold).fontColor('#655C86').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           if ((reply.redFlowers || 0) > 0) {
             Image($r('app.media.flower')).width(18).height(18).objectFit(ImageFit.Contain).margin({ left: 7 })
             Text(`${reply.redFlowers}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#B83D5B').margin({ left: 4 })
@@ -325,7 +373,7 @@ struct SecondHandBookDetailPage {
               Image(this.sellerAvatar() || $r('app.media.ic_default_avatar')).width(58).height(58).borderRadius(29).objectFit(ImageFit.Cover)
               Column() {
                 Row() {
-                  Text(this.sellerName()).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#655C86')
+                  Text(this.sellerName()).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#655C86').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   if ((this.listing.redFlowers || 0) > 0) {
                     Image($r('app.media.flower')).width(18).height(18).objectFit(ImageFit.Contain).margin({ left: 7 })
                     Text(`${this.listing.redFlowers}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#B83D5B').margin({ left: 4 })
@@ -344,7 +392,7 @@ struct SecondHandBookDetailPage {
 
             Text(this.title()).fontSize(27).fontWeight(FontWeight.Bold).fontColor('#222222').width('100%').margin({ top: 28 })
             Row() {
-              Column() { Text('价格').fontSize(16).fontColor('#AAAAAA'); Text(`¥${this.listing.price || 0}`).fontSize(23).fontWeight(FontWeight.Bold).fontColor('#D75C3E').margin({ top: 9 }); }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Column() { Text('价格').fontSize(16).fontColor('#AAAAAA'); Text(`¥${Number(this.listing.price || 0).toFixed(2)}`).fontSize(23).fontWeight(FontWeight.Bold).fontColor('#D75C3E').margin({ top: 9 }); }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               if ((this.listing.condition || '').trim()) { Column() { Text('品相').fontSize(16).fontColor('#AAAAAA'); Text(SecondHandBookApi.conditionLabel(this.listing.condition)).fontSize(20).fontWeight(FontWeight.Bold).margin({ top: 9 }); }.layoutWeight(1).alignItems(HorizontalAlign.Start) }
               if (this.campus()) { Column() { Text('面交校区').fontSize(16).fontColor('#AAAAAA'); Text(this.campus()).fontSize(20).fontWeight(FontWeight.Bold).margin({ top: 9 }); }.layoutWeight(1).alignItems(HorizontalAlign.Start) }
             }.width('100%').padding({ top: 24, bottom: 26 }).border({ width: { bottom: 1 }, color: '#EEEEEE' })
@@ -374,8 +422,13 @@ struct SecondHandBookDetailPage {
               Text('补充说明').fontSize(22).fontWeight(FontWeight.Bold).width('100%').margin({ top: 30 })
               Text(this.plainNote()).fontSize(18).fontColor('#555555').lineHeight(28).width('100%').margin({ top: 14 })
             }
-            ForEach(this.listing.images || [], (url: string) => {
+            ForEach((this.listing.images || []).filter((url: string) => this.failedImageUrls.indexOf(url) < 0), (url: string) => {
               Image(url).width('100%').objectFit(ImageFit.Contain).borderRadius(12).margin({ top: 18 })
+                .onError(() => {
+                  if (this.failedImageUrls.indexOf(url) < 0) {
+                    this.failedImageUrls = this.failedImageUrls.concat([url]);
+                  }
+                })
             }, (url: string) => url)
             }.width('100%').padding({ left: 28, right: 28, top: 24, bottom: 28 }).backgroundColor(Color.White)
 

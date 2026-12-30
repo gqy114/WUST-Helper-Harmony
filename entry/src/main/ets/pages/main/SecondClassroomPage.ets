@@ -26,11 +26,25 @@ struct SecondClassroomPage {
   @State private hasData: boolean = false;
   private accountId: string = '';
   private accountEpoch: number = 0;
+  private isPageActive: boolean = false;
 
   aboutToAppear(): void {
+    this.isPageActive = true;
     this.accountEpoch = AppStorage.getInstance().getSessionEpoch();
     // 缓存读取失败（存储异常）也必须继续拉取；否则 loading 永远为 true，页面卡在转圈。
     this.restoreCache().then(() => this.loadSummary(false), () => this.loadSummary(false));
+  }
+
+  onPageShow(): void {
+    this.isPageActive = true;
+  }
+
+  onPageHide(): void {
+    this.isPageActive = false;
+  }
+
+  aboutToDisappear(): void {
+    this.isPageActive = false;
   }
 
   /** 缓存键按学号隔离，避免同设备切号后显示上一账号的学分与活动记录。 */
@@ -119,7 +133,7 @@ struct SecondClassroomPage {
       this.lastSync = this.formatTime(new Date());
       await storage.setSettingString(this.cacheKey(CACHE_KEY), JSON.stringify(summary));
       await storage.setSettingString(this.cacheKey(SYNC_KEY), this.lastSync);
-      if (manual) promptAction.showToast({ message: '第二课堂数据已更新', duration: 1200 });
+      if (manual && this.isPageActive) promptAction.showToast({ message: '第二课堂数据已更新', duration: 1200 });
     } catch (error) {
       if (AppStorage.getInstance().getSessionEpoch() !== epoch) return;
       const rawMessage = error instanceof Error ? error.message : '第二课堂数据获取失败';
@@ -127,10 +141,12 @@ struct SecondClassroomPage {
       const message = (rawMessage.indexOf('无效') >= 0 || rawMessage.indexOf('404') >= 0 ||
         rawMessage.indexOf('Not Found') >= 0)
         ? '第二课堂服务暂不可用，请稍后重试' : rawMessage;
-      promptAction.showToast({
-        message: this.hasData ? `更新失败，已显示上次数据：${message}` : message,
-        duration: 2200
-      });
+      if (this.isPageActive) {
+        promptAction.showToast({
+          message: this.hasData ? `更新失败，已显示上次数据：${message}` : message,
+          duration: 2200
+        });
+      }
     } finally {
       this.loading = false;
       this.refreshing = false;

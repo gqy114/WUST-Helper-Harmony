@@ -48,6 +48,7 @@ const mockCourseList: CourseData[] = [
 @Component
 export struct CoursePage {
   @Prop active: boolean = true;
+  registerBackHandler?: (handler: () => boolean) => void;
   @State private loading: boolean = true;
   @State private errorMsg: string = '';
   @State private empty: boolean = false;
@@ -85,10 +86,69 @@ export struct CoursePage {
   @StorageLink('scheduleSettings') scheduleSettings: ScheduleSettings = DEFAULT_SETTINGS;
   @StorageLink('sundayFirst') sundayFirst: boolean = false;
   @StorageLink('courseDataVersion') @Watch('onCourseDataVersionChanged') courseDataVersion: number = 0;
-  private semesterStart: Date = new Date(2025, 8, 1);
+  private semesterStart: Date = this.fallbackTermStartDate();
+
+  private defaultSemesterForNow(): string {
+    const now = new Date();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    const first = m > 8 || (m === 8 && d >= 15);
+    return first ? `${now.getFullYear()}-${now.getFullYear() + 1}-1` : `${now.getFullYear() - 1}-${now.getFullYear()}-2`;
+  }
+
+  private fallbackTermStartDate(semester?: string): Date {
+    const term = (semester || '').trim() || this.defaultSemesterForNow();
+    const derived = PreferenceStorage.archiveTermStartForSemester(term);
+    const parts = derived.split('-');
+    if (parts.length === 3) {
+      const y = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      const d = parseInt(parts[2], 10);
+      if (!isNaN(y) && !isNaN(m) && !isNaN(d)) return new Date(y, m - 1, d);
+    }
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
 
   aboutToAppear(): void {
+    this.registerBackHandler?.(() => this.handleBackPress());
     this.initializeWeek();
+  }
+
+  onBackPress(): boolean {
+    return this.handleBackPress();
+  }
+
+  private handleBackPress(): boolean {
+    if (this.showWeekAdjust) {
+      this.showWeekAdjust = false;
+      return true;
+    }
+    if (this.showSemesterPicker) {
+      this.showSemesterPicker = false;
+      return true;
+    }
+    if (this.showCampusPicker) {
+      this.showCampusPicker = false;
+      return true;
+    }
+    if (this.showMoreMenu) {
+      this.closeMoreMenu();
+      return true;
+    }
+    if (this.showCourseDialog) {
+      animateTo({ duration: 220, curve: Curve.EaseIn }, () => {
+        this.showCourseDialog = false;
+      });
+      return true;
+    }
+    if (this.selectorHeight > 0) {
+      animateTo({ duration: 300, curve: Curve.EaseInOut }, () => {
+        this.selectorHeight = 0;
+      });
+      return true;
+    }
+    return false;
   }
 
   private async onCourseDataVersionChanged(): Promise<void> {
@@ -108,7 +168,22 @@ export struct CoursePage {
   }
 
   private async initializeWeek(): Promise<void> {
-    this.currentCampus = await PreferenceStorage.getInstance().getSettingString('courseCampus', '黄家湖校区');
+    const storage = PreferenceStorage.getInstance();
+    this.currentCampus = await storage.getSettingString('courseCampus', '黄家湖校区');
+    try {
+      const archiveId = (await storage.getCurrentArchiveId()).trim();
+      const sid = (await storage.getStudentId()).trim();
+      const savedSemester = (await storage.getSemester()).trim() || this.defaultSemesterForNow();
+      this.currentSemester = savedSemester;
+      const cachedStart = archiveId.length > 0 && archiveId !== 'mine'
+        ? await storage.getSharedArchiveTermStartDate(archiveId)
+        : (await storage.getAccountTermStartDate(sid, savedSemester) || PreferenceStorage.archiveTermStartForSemester(savedSemester));
+      if (!this.applyTermStartDateFromString(cachedStart)) {
+        this.semesterStart = this.fallbackTermStartDate(savedSemester);
+      }
+    } catch {
+      this.semesterStart = this.fallbackTermStartDate(this.currentSemester);
+    }
     // 课表首屏不能被非关键的学期起始日网络请求阻塞。先用缓存/默认值完成渲染，
     // 课表恢复后再刷新起始日并校正当前周。
     const autoWeek = this.calcCurrentWeek();
@@ -141,7 +216,7 @@ export struct CoursePage {
         const epoch = s.getSessionEpoch();
         const archiveStart = await s.getSharedArchiveTermStartDate(archiveId);
         if (await s.getCurrentArchiveId() !== archiveId || s.getSessionEpoch() !== epoch) return;
-        if (!this.applyTermStartDateFromString(archiveStart)) this.semesterStart = new Date(2025, 8, 1);
+        if (!this.applyTermStartDateFromString(archiveStart)) this.semesterStart = this.fallbackTermStartDate(this.currentSemester);
         return;
       }
       const epoch = s.getSessionEpoch();

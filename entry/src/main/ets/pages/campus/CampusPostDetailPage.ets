@@ -56,6 +56,26 @@ struct CampusPostDetailPage {
     this.loadFavorite();
   }
 
+  onBackPress(): boolean {
+    if (this.reportDialogOpen) {
+      this.reportDialogOpen = false;
+      return true;
+    }
+    if (this.deleteDialogOpen) {
+      if (!this.deleting) this.deleteDialogOpen = false;
+      return true;
+    }
+    if (this.actionOpen) {
+      this.actionOpen = false;
+      return true;
+    }
+    if (this.reactionsOpen) {
+      this.reactionsOpen = false;
+      return true;
+    }
+    return false;
+  }
+
   private async loadIdentity(): Promise<void> {
     this.myStudentId = await AppStorage.getInstance().getStudentId();
   }

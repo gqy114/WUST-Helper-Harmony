@@ -191,8 +191,7 @@ struct CampusCatPage {
             });
           }.width('100%');
           Row() { Text('取消').fontSize(17).fontColor('#999999').layoutWeight(1).onClick(() => { this.closeFilter(); }); Text('确定').fontSize(17).fontColor('#20C894').onClick(() => { this.activeTags = this.pendingTags.slice(); this.closeFilter(); }); }.width('100%').margin({ top: 4 });
-        }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ bottom: 12 }).transition(campusFilterTransition())
-          .gesture(TapGesture().onAction(() => this.closeFilter()));
+        }.width('92%').padding(16).backgroundColor(Color.White).borderRadius(16).margin({ bottom: 12 }).transition(campusFilterTransition());
       }
       if (this.searching) {
         Row() { Text('⌕').fontSize(30).fontColor('#555555'); TextInput({ placeholder: '搜索当前板块', text: this.query }).layoutWeight(1).fontSize(20).onChange((value: string) => { this.query = value; }); Text('×').fontSize(32).fontColor('#777777').onClick(() => { this.query = ''; animateTo({ duration: 260, curve: Curve.EaseInOut }, () => { this.searching = false; }); }); }.width('92%').height(58).padding({ left: 16, right: 14 }).backgroundColor(Color.White).borderRadius(30).margin({ bottom: 12 });
@@ -200,13 +199,13 @@ struct CampusCatPage {
       Refresh({ refreshing: this.refreshing }) {
         List({ scroller: this.listScroller }) {
         if (this.loading) {
-          ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+          ListItem() { Text('加载中…').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
         } else if (this.loadError.length > 0) {
-          ListItem() { Text(this.loadError).fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+          ListItem() { Text(this.loadError).fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
         } else if (this.posts.length === 0) {
-          ListItem() { Text('暂无校园猫信息').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+          ListItem() { Text('暂无校园猫信息').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
         } else if (this.visiblePosts().length === 0) {
-          ListItem() { Text('暂无符合条件的校园猫帖子').fontSize(18).fontColor('#999999').margin({ top: 36 }); }
+          ListItem() { Text('暂无符合条件的校园猫帖子').fontSize(18).fontColor('#999999').width('100%').textAlign(TextAlign.Center).margin({ top: 36 }); }
         } else {
           ForEach(this.visiblePosts(), (post: CampusCatPost) => {
             ListItem() {
@@ -224,9 +223,9 @@ struct CampusCatPage {
             }
           }, (post: CampusCatPost) => post.id ? `${post.id}` : `${post.createdAt || 'post'}-${post.title || post.content || ''}`)
           if (this.loadingMore) {
-            ListItem() { Text('加载更多…').fontSize(16).fontColor('#999999').height(52).textAlign(TextAlign.Center); }
+            ListItem() { Text('加载更多…').fontSize(16).fontColor('#999999').width('100%').height(52).textAlign(TextAlign.Center); }
           } else if (!this.hasMore) {
-            ListItem() { Text('已经到底了').fontSize(15).fontColor('#BBBBBB').height(46).textAlign(TextAlign.Center); }
+            ListItem() { Text('已经到底了').fontSize(15).fontColor('#BBBBBB').width('100%').height(46).textAlign(TextAlign.Center); }
           }
         }
         }.width('100%').layoutWeight(1).backgroundColor('#F5F6F8').onReachEnd(() => this.loadMore());
