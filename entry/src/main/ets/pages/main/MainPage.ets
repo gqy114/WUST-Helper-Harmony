@@ -23,6 +23,14 @@ import { TeachingSessionService } from '../../service/TeachingSessionService';
 import { AppUpdateService } from '../../service/AppUpdateService';
 import { TeachingEvaluationReminder } from '../../service/TeachingEvaluationReminder';
 import { CampusWallApi } from '../../net/CampusWallApi';
+import {
+  UI_CARD_RADIUS,
+  UI_CONTROL_RADIUS,
+  UI_MOTION_STANDARD,
+  UI_PAGE_BACKGROUND,
+  UI_PRIMARY,
+  UI_TEXT_PRIMARY
+} from '../../utils/UiTokens';
 
 // ═══════════════════════════════════════════════ 常量 ═══════════════════════════════════════════════
 
@@ -816,6 +824,7 @@ struct MainPage {
       .scrollable(false)
       .barHeight(64)
       .barMode(BarMode.Fixed)
+      .animationDuration(UI_MOTION_STANDARD)
       .shadow({ radius: 4, color: '#0D000000', offsetY: -2 })
       .width('100%')
       .height('100%')
@@ -840,7 +849,7 @@ struct MainPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F6F8')
+    .backgroundColor(UI_PAGE_BACKGROUND)
   }
 
   // ═══════════════════════════════════════════════ @Builder ═══════════════════════════════════════════════
@@ -852,7 +861,7 @@ struct MainPage {
         .width(24).height(24).objectFit(ImageFit.Contain)
       Text(TAB_LABELS[tab])
         .fontSize(10)
-        .fontColor(this.currentTab === tab ? '#1EC98D' : '#999999')
+        .fontColor(this.currentTab === tab ? UI_PRIMARY : '#999999')
         .margin({ top: 2 })
     }
     .width('100%').height('100%')
@@ -949,7 +958,7 @@ struct MainPage {
           bottom: 12
         })
         .backgroundColor('#FFFFFF')
-        .borderRadius(12)
+        .borderRadius(UI_CONTROL_RADIUS)
         .margin({ top: 12 })
         .onClick(() => router.pushUrl({ url: 'pages/main/HomeNoticePage' }))
 
@@ -957,7 +966,7 @@ struct MainPage {
           Text('热门功能')
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
-            .fontColor('#333333')
+            .fontColor(UI_TEXT_PRIMARY)
             .width('100%')
             .textAlign(TextAlign.Start)
             .margin({ top: 24 })
@@ -1025,7 +1034,7 @@ struct MainPage {
 
           // ── 校园社区标题 ──
           Row() {
-            Text('校园社区').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333333').layoutWeight(1)
+            Text('校园社区').fontSize(20).fontWeight(FontWeight.Bold).fontColor(UI_TEXT_PRIMARY).layoutWeight(1)
             Row() {
               Image($r('app.media.info')).width(42).height(42).padding(8).backgroundColor('#EEEEEE').borderRadius(21)
                 .onClick(() => this.showCommunityRules())
@@ -1068,7 +1077,7 @@ struct MainPage {
           Column() {
             // ── 小工具标题 ──
             Row() {
-              Text('小工具').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#333333').layoutWeight(1)
+              Text('小工具').fontSize(20).fontWeight(FontWeight.Bold).fontColor(UI_TEXT_PRIMARY).layoutWeight(1)
               Image($r('app.media.edit_tools')).width(42).height(42).padding(8).backgroundColor('#EEEEEE').borderRadius(21)
                 .onClick(() => router.pushUrl({ url: 'pages/main/EditToolsPage' }))
             }.width('100%').margin({ top: 24 })
@@ -1087,6 +1096,7 @@ struct MainPage {
             .rowsGap(12)
             .width('100%')
             .margin({ top: 12 })
+            .animation({ duration: UI_MOTION_STANDARD, curve: Curve.EaseOut })
 
           }.width('100%')
 
@@ -1098,9 +1108,10 @@ struct MainPage {
             .textAlign(TextAlign.Center)
             .margin({ top: 24, bottom: 40 })
 
-      }.width('100%').padding({ left: 16, right: 16 }).backgroundColor('#F5F6F8')
+      }.width('100%').padding({ left: 16, right: 16 }).backgroundColor(UI_PAGE_BACKGROUND)
     }
     .padding({ bottom: 100 })
+    .edgeEffect(EdgeEffect.Spring)
   }
 
   private showCommunityRules(): void {
@@ -1139,7 +1150,7 @@ struct MainPage {
       .height(144)
       .padding({ left: 18, right: 4 })
       .backgroundColor(item.bgColor)
-      .borderRadius(12)
+      .borderRadius(UI_CARD_RADIUS)
       .clip(true)
       .alignItems(VerticalAlign.Center)
       .onClick(() => this.openHotFeature(item))
@@ -1167,7 +1178,7 @@ struct MainPage {
       .layoutWeight(1)
       .height(212)
       .backgroundColor(item.bgColor)
-      .borderRadius(12)
+      .borderRadius(UI_CARD_RADIUS)
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
       .margin({ right: 12 })
@@ -1204,7 +1215,7 @@ struct MainPage {
       .height(100)
       .padding({ left: 12, right: 8 })
       .backgroundColor(item.bgColor)
-      .borderRadius(12)
+      .borderRadius(UI_CARD_RADIUS)
       .alignItems(VerticalAlign.Center)
       .onClick(() => this.openHotFeature(item))
     }
@@ -1256,7 +1267,7 @@ struct MainPage {
       .width('100%')
       .height(100)
       .backgroundColor(item.bgColor)
-      .borderRadius(12)
+      .borderRadius(UI_CARD_RADIUS)
       .onClick(() => {
         if (item.onCardClick) {
           item.onCardClick();
@@ -1268,9 +1279,4 @@ struct MainPage {
       })
     }
   }
-
-
-
-
-
 

@@ -355,7 +355,7 @@ export struct CampusPage {
               }.width('100%').padding(16)
             }
           }.width('100%')
-        }.layoutWeight(1).scrollBar(BarState.Off)
+        }.layoutWeight(1).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
       }
       .width('48%').height('100%').backgroundColor(Color.White).borderRadius(12).clip(true)
 
@@ -377,7 +377,7 @@ export struct CampusPage {
                 }.width('100%').padding(16)
               }
             }.width('100%')
-          }.layoutWeight(1).scrollBar(BarState.Off)
+          }.layoutWeight(1).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
         }
       }
       .width('48%').height('100%').backgroundColor(Color.White).borderRadius(12).clip(true)
@@ -594,7 +594,7 @@ export struct CampusPage {
           }
         }
         .columnsTemplate('1fr 1fr').columnsGap(FEED_GAP).rowsGap(FEED_GAP)
-        .layoutWeight(1).width('100%').scrollBar(BarState.Off)
+        .layoutWeight(1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
         .padding({ left: FEED_INSET, right: FEED_INSET })
         .onScrollIndex((_first: number, last: number) => this.loadNearEnd(last))
         .onAreaChange((_, area) => {
@@ -612,7 +612,7 @@ export struct CampusPage {
             this.feedFooter()
           }
         }
-        .layoutWeight(1).width('100%').scrollBar(BarState.Off)
+        .layoutWeight(1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
         .padding({ left: FEED_INSET, right: FEED_INSET })
         .onScrollIndex((_first: number, last: number) => this.loadNearEnd(last))
       }
