@@ -94,6 +94,7 @@ const campusWallItem: CardItem = {
 const campusCommunityList: CardItem[] = [
   campusWallItem,
   { title: '失物招领', desc: '找回丢失物品', bgColor: '#E7F8E9', titleColor: '#27865D', icon: $r('app.media.campus_found'), route: 'pages/campus/CampusLostPage' },
+  { title: '校园卡挂失', desc: '校园卡在线挂失', bgColor: '#FFF1E8', titleColor: '#B35A2A', icon: $r('app.media.ic_campus_checked'), route: 'pages/campus/CampusLostCardPage' },
   { title: '竞赛组队', desc: '找队友找队伍', bgColor: '#E4F3FF', titleColor: '#2478B5', icon: $r('app.media.campus_match'), route: 'pages/campus/CampusMatchPage' },
   { title: '求助', desc: '提问并采纳答案', bgColor: '#FFF0D9', titleColor: '#B56A12', icon: $r('app.media.campus_help'), route: 'pages/campus/CampusHelpPage' },
   { title: '二手书', desc: '闲置书籍买卖', bgColor: '#FFF8D8', titleColor: '#857A25', icon: $r('app.media.second_hand_book'), route: 'pages/campus/SecondHandBookPage' },
@@ -137,6 +138,8 @@ struct MainPage {
   private lastBackTime: number = 0;
   private tabsController: TabsController = new TabsController();
   private teachingRetryTimer: number = -1;
+  private lifecycleGeneration: number = 0;
+  private pageActive: boolean = false;
   private communityBadgeTimer: number = -1;
   private communityBadgesLoading: boolean = false;
   private communityBadgeRefreshPending: boolean = false;
@@ -151,6 +154,8 @@ struct MainPage {
   // ═══════════════════════════════════════════════ 生命周期 ═══════════════════════════════════════════════
 
   aboutToAppear(): void {
+    this.pageActive = true;
+    this.lifecycleGeneration++;
     console.info(TAG, 'aboutToAppear');
     this.loadDefaultTab();
     this.loadCatVisibility();
@@ -194,6 +199,8 @@ struct MainPage {
   }
 
   aboutToDisappear(): void {
+    this.pageActive = false;
+    this.lifecycleGeneration++;
     if (this.teachingRetryTimer !== -1) {
       clearInterval(this.teachingRetryTimer);
       this.teachingRetryTimer = -1;
@@ -210,12 +217,14 @@ struct MainPage {
 
   private startTeachingSessionRetry(): void {
     if (this.teachingRetryTimer !== -1) return;
+    const generation = this.lifecycleGeneration;
     // 只在校验中发现 Token 过期时才重新登录教务。此前每分钟强制刷新一次，
     // 会不断替换 Token 并在课表请求期间制造 401，导致课表偶发加载失败。
-    this.teachingRetryTimer = setInterval(() => {
-      TeachingSessionService.ensureFreshSession().then((ok: boolean) => {
-        if (ok) console.info(TAG, 'teaching session keepalive ok');
-      });
+    this.teachingRetryTimer = setInterval(async () => {
+      if (!this.pageActive || generation !== this.lifecycleGeneration) return;
+      const ok = await TeachingSessionService.ensureFreshSession();
+      if (!this.pageActive || generation !== this.lifecycleGeneration) return;
+      if (ok) console.info(TAG, 'teaching session keepalive ok');
     }, 60_000);
   }
 

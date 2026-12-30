@@ -17,10 +17,16 @@ const COUNTDOWN_SETTINGS = 'pages/profile/WidgetSettingsPage';
 const ADD_COUNTDOWN_ROUTE = COUNTDOWN_SETTINGS + '?addCountdown';
 const IMAGE_DATA_CACHE_BYTES: number = 16 * 1024 * 1024;
 
+interface RouteIntent {
+  route: string;
+  params: Record<string, string>;
+}
+
 export default class EntryAbility extends UIAbility {
   private evaluationReady: boolean = false;
   // 快捷功能卡片点击后要直达的页面；为空时仍走开屏页。
   private widgetRoute: string = '';
+  private widgetRouteParams: Record<string, string> = {};
   private electricityRefresh: Promise<void> = Promise.resolve();
   // 每次新的快捷入口请求都会递增；旧请求的延迟重试据此作废，避免把页面跳回旧页面。
   private routeRequestId: number = 0;
@@ -61,6 +67,16 @@ export default class EntryAbility extends UIAbility {
     return '';
   }
 
+  private notificationRouteFromWant(want: Want): RouteIntent {
+    const parameters = want?.parameters;
+    if (!parameters) return { route: '', params: {} };
+    const route = parameters['notificationRoute'];
+    const params = parameters['notificationParams'];
+    if (typeof route !== 'string' || !route.startsWith('pages/')) return { route: '', params: {} };
+    if (params && typeof params === 'object') return { route, params: params as Record<string, string> };
+    return { route, params: {} };
+  }
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     PreferencesStorage.getInstance().onElectricityRoomsChanged = () => {
       this.electricityRefresh = this.electricityRefresh.then(() => this.refreshElectricityCards()).catch(() => {
@@ -74,6 +90,11 @@ export default class EntryAbility extends UIAbility {
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
     this.widgetRoute = this.widgetRouteFromWant(want);
+    const notification = this.notificationRouteFromWant(want);
+    if (notification.route.length > 0) {
+      this.widgetRoute = notification.route;
+      this.widgetRouteParams = notification.params;
+    }
     if (this.widgetRoute === ADD_COUNTDOWN_ROUTE) {
       AppStorage.setOrCreate('addCountdownOnLaunch', true);
       this.widgetRoute = COUNTDOWN_SETTINGS;
@@ -82,12 +103,14 @@ export default class EntryAbility extends UIAbility {
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     // App 已在后台运行时，桌面卡片的 router action 只会走 onNewWant。
-    const route = this.widgetRouteFromWant(want);
+    const notification = this.notificationRouteFromWant(want);
+    const route = notification.route || this.widgetRouteFromWant(want);
     if (route.length > 0) {
       // 新请求让之前没执行完的重试全部作废。
       this.routeRequestId++;
       const startPage = this.currentPageName();
-      this.pushWidgetRoute(route, 0, this.routeRequestId, startPage);
+      this.widgetRouteParams = notification.route ? notification.params : {};
+      this.pushWidgetRoute(route, 0, this.routeRequestId, startPage, this.widgetRouteParams);
     }
   }
 
@@ -104,7 +127,8 @@ export default class EntryAbility extends UIAbility {
    * 跳转失败时重试。只要用户没有自己跳到别的页面就继续尝试；
    * 若期间页面已变化（例如用户打开了图书馆），旧重试作废，避免把页面抢回。
    */
-  private pushWidgetRoute(route: string, attempt: number, requestId: number, startPage: string): void {
+  private pushWidgetRoute(route: string, attempt: number, requestId: number, startPage: string,
+    params: Record<string, string> = {}): void {
     if (requestId !== this.routeRequestId) {
       return;
     }
@@ -117,14 +141,18 @@ export default class EntryAbility extends UIAbility {
       }
     }
     const addCountdown = route === ADD_COUNTDOWN_ROUTE;
-    router.pushUrl({ url: addCountdown ? COUNTDOWN_SETTINGS : route, params: { addCountdown } }).catch((error: Error) => {
+    const targetRoute = addCountdown ? COUNTDOWN_SETTINGS : route;
+    const routePromise = addCountdown
+      ? router.pushUrl({ url: targetRoute, params: { addCountdown: true } })
+      : router.pushUrl({ url: targetRoute, params });
+    routePromise.catch((error: Error) => {
       if (requestId !== this.routeRequestId) {
         return;
       }
       if (attempt < 3) {
         hilog.warn(DOMAIN, 'testTag', 'Route %{public}s failed, retry %{public}d. Cause: %{public}s',
           route, attempt + 1, JSON.stringify(error));
-        setTimeout(() => this.pushWidgetRoute(route, attempt + 1, requestId, startPage), 400);
+        setTimeout(() => this.pushWidgetRoute(route, attempt + 1, requestId, startPage, params), 400);
       } else {
         hilog.warn(DOMAIN, 'testTag', 'Route %{public}s failed after retries. Cause: %{public}s',
           route, JSON.stringify(error));
@@ -186,8 +214,15 @@ export default class EntryAbility extends UIAbility {
         hilog.warn(DOMAIN, 'testTag', 'Failed to migrate legacy experiments: %{public}s',
           JSON.stringify(migrationError));
       }
-      // 快捷功能卡片直达对应页面，否则进入开屏页。
-      loadPage(this.widgetRoute.length > 0 ? this.widgetRoute : 'pages/splash/LaunchPage');
+      // 带参数的通知先进入开屏页，再由路由栈携带参数打开目标页面。
+      const hasParams = Object.keys(this.widgetRouteParams).length > 0;
+      const initialRoute = hasParams ? 'pages/splash/LaunchPage' :
+        (this.widgetRoute.length > 0 ? this.widgetRoute : 'pages/splash/LaunchPage');
+      loadPage(initialRoute);
+      if (hasParams) {
+        setTimeout(() => this.pushWidgetRoute(this.widgetRoute, 0, ++this.routeRequestId, initialRoute,
+          this.widgetRouteParams), 300);
+      }
     }).catch(() => {
       loadPage(this.widgetRoute.length > 0 ? this.widgetRoute : 'pages/splash/LaunchPage');
     });

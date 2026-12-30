@@ -113,7 +113,8 @@ test('移除在同一个写入任务里完成，避免实验课被迁移回课�
   store.isPhysicalExperimentCourse = (course) => course.isPhysicalExperiment === true;
   store.getStoredCourses = async () => [regular('高等数学'), experiment('实验4-18'), regular('大学物理')];
   store.readCurrentCoursesUnlocked = async () => store.getStoredCourses('currentCourses');
-  store.putStr = async (key, value) => { writes.push([key, value]); };
+  store.putLargeString = async (key, value) => { writes.push([key, value]); };
+  store.putStr = store.putLargeString;
   // 写入队列是同步执行的：不存在「清空实验缓存 → 读旧课表迁移 → 合并回课表」的中间态。
   store.getCurrentArchiveId = async () => 'mine';
   store.physicalExperimentKey = async () => 'physicalExperimentCourses';
@@ -127,6 +128,7 @@ test('移除在同一个写入任务里完成，避免实验课被迁移回课�
     if (key === 'courseArchives') return '';
     return def;
   };
+  store.getLargeString = store.getStr;
   store.parseArchives = () => [];
   store.enqueueCourseWrite = async (task) => task();
 
@@ -151,7 +153,8 @@ test('没有实验课时原子方法不写存储', async () => {
   store.isPhysicalExperimentCourse = (course) => course.isPhysicalExperiment === true;
   store.getStoredCourses = async () => [regular('高等数学')];
   store.readCurrentCoursesUnlocked = async () => store.getStoredCourses('currentCourses');
-  store.putStr = async (key, value) => { writes.push([key, value]); };
+  store.putLargeString = async (key, value) => { writes.push([key, value]); };
+  store.putStr = store.putLargeString;
   store.getCurrentArchiveId = async () => 'mine';
   store.physicalExperimentKey = async () => 'physicalExperimentCourses';
   store.archiveKey = async (base) => base;
@@ -164,6 +167,7 @@ test('没有实验课时原子方法不写存储', async () => {
     if (key === 'courseArchives') return '';
     return def;
   };
+  store.getLargeString = store.getStr;
   store.parseArchives = () => [];
   store.enqueueCourseWrite = async (task) => task();
 
@@ -345,6 +349,7 @@ async function makeConcurrentStore(initialCourses, options = {}) {
     if (key === 'courseArchives') return '';
     return def;
   };
+  store.getLargeString = store.getStr;
   store.parseArchives = () => [];
   store.enqueueCourseWrite = function (task) {
     const run = this.courseWriteChain.then(task, task);
@@ -352,7 +357,7 @@ async function makeConcurrentStore(initialCourses, options = {}) {
     return run;
   };
   store.getStoredCourses = async (key) => (key === 'currentCourses' ? current.slice() : experiments.slice());
-  store.putStr = async (key, value) => {
+  store.putLargeString = async (key, value) => {
     if (key === 'physicalExperimentMigrated') { migratedFlag = value; return; }
     if (key === 'physicalExperimentMigratedOwner') { migratedOwner = value; return; }
     if (key === 'physicalExperimentMigratedOwner') { migratedOwner = value; return; }
@@ -367,6 +372,7 @@ async function makeConcurrentStore(initialCourses, options = {}) {
     }
     current = JSON.parse(value);
   };
+  store.putStr = store.putLargeString;
   store.isPhysicalExperimentCourse = (course) => course.isPhysicalExperiment === true;
   store.mergePhysicalExperiments = (courses, experimentList) => {
     const merged = courses.slice();
@@ -426,7 +432,7 @@ test('别人的课表档案不会吸收「我的课表」的实验课', async ()
 
 test('删除实验课后清理旧全局缓存与档案残留，避免复活', async () => {
   const store = await source('../entry/src/main/ets/store/AppStorage.ts');
-  assert.match(store, /putStr\('physicalExperimentCourses', '\[\]'\)/, '没有清理旧全局缓存');
+  assert.match(store, /put(?:LargeString|Str)\('physicalExperimentCourses', '\[\]'\)/, '没有清理旧全局缓存');
   assert.match(store, /physicalExperimentMigrated/, '没有记录迁移已完成');
   assert.match(store, /archives\[i\]\.courses = kept/, '没有从档案数据里剔除实验课');
 });
@@ -456,6 +462,6 @@ test('切号只清共享课表，原账号实验课缓存仍保留', async () =>
   const store = await source('../entry/src/main/ets/store/AppStorage.ts');
   const reset = store.match(/async resetCourseCache\(\): Promise<void> \{[\s\S]*?\n  \}/)?.[0] || '';
   assert.ok(reset.length > 0, '未找到 resetCourseCache');
-  assert.match(reset, /putStr\('currentCourses', '\[\]'\)/, '没有清空共享课表');
+  assert.match(reset, /put(?:LargeString|Str)\('currentCourses', '\[\]'\)/, '没有清空共享课表');
   assert.doesNotMatch(reset, /physicalExperimentKey/, '切号时不能清掉按账号隔离的实验课缓存');
 });

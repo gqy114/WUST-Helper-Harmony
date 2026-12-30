@@ -27,11 +27,13 @@ export interface WidgetSchedule {
 interface ElectricityCacheRoom { id: string; }
 
 const STORE_NAME = 'wusthelper_prefs';
+const LARGE_VALUE_CHUNK_SIZE = 64 * 1024;
 
 export class AppStorage {
   private static instance: AppStorage;
   private kvStore: preferences.Preferences | null = null;
   private credentialMigration: Promise<void> | null = null;
+  private initPromise: Promise<void> | null = null;
   onElectricityRoomsChanged?: () => void;
   private cachedStudentId: string = '';
 
@@ -45,17 +47,29 @@ export class AppStorage {
   }
 
   async init(context: common.Context): Promise<void> {
-    this.kvStore = await preferences.getPreferences(context, STORE_NAME);
-    if (!this.credentialMigration) this.credentialMigration = this.migrateCredentials();
-    try {
-      await this.credentialMigration;
-    } catch (error) {
-      this.credentialMigration = null;
-      throw error;
-    }
-    // 升级后第一次启动就确定旧档案归属，而不是等用户点开档案页。
-    await this.claimLegacyArchives();
-    await this.claimLegacyProfileForAccount(await this.getStudentId());
+    if (this.initPromise) return this.initPromise;
+    const run = (async (): Promise<void> => {
+      this.kvStore = await preferences.getPreferences(context, STORE_NAME);
+      if (!this.credentialMigration) this.credentialMigration = this.migrateCredentials();
+      try {
+        await this.credentialMigration;
+      } catch (error) {
+        this.credentialMigration = null;
+        throw error;
+      }
+      // 升级后第一次启动就确定旧档案归属，而不是等用户点开档案页。
+      await this.claimLegacyArchives();
+      await this.claimLegacyProfileForAccount(await this.getStudentId());
+    })();
+    this.initPromise = run;
+    // 只保护同一轮并发初始化。完成后释放标记，允许测试/多次创建上下文时
+    // 重新绑定 Preferences 实例，同时不会让并发调用重复执行迁移。
+    run.then(() => {
+      if (this.initPromise === run) this.initPromise = null;
+    }, () => {
+      if (this.initPromise === run) this.initPromise = null;
+    });
+    return run;
   }
 
   /**
@@ -72,11 +86,11 @@ export class AppStorage {
     if (!sid) {
       return;
     }
-    const legacy = await this.getStr('courseArchives', '');
+    const legacy = await this.getLargeString('courseArchives', '');
     if (legacy) {
       const scopedKey = await this.archiveKey('courseArchives');
       if (!(await this.getStr(scopedKey, ''))) {
-        await this.putStr(scopedKey, legacy);
+        await this.putLargeString(scopedKey, legacy);
       }
     }
     const legacyId = await this.getStr('currentArchiveId', '');
@@ -141,6 +155,35 @@ export class AppStorage {
     }
     await this.kvStore?.put(key, JSON.stringify(value));
     await this.kvStore?.flush();
+  }
+
+  /** 大课表/档案按 64 KiB 分片，保留旧单值格式作为回退，避免触发 Preferences 单值大小限制。 */
+  private async getLargeString(key: string, def: string = ''): Promise<string> {
+    const count = await this.getNum(`${key}__chunks`, 0);
+    if (count > 0 && count < 10000) {
+      let value = '';
+      for (let i = 0; i < count; i++) value += await this.getStr(`${key}__chunk_${i}`, '');
+      return value || def;
+    }
+    return this.getStr(key, def);
+  }
+
+  private async putLargeString(key: string, value: string): Promise<void> {
+    const previous = await this.getNum(`${key}__chunks`, 0);
+    if (value.length <= LARGE_VALUE_CHUNK_SIZE) {
+      await this.putStr(key, value);
+      for (let i = 0; i < previous; i++) await this.kvStore?.delete(`${key}__chunk_${i}`);
+      await this.putNum(`${key}__chunks`, 0);
+      return;
+    }
+    await this.putStr(key, '');
+    const count = Math.ceil(value.length / LARGE_VALUE_CHUNK_SIZE);
+    for (let i = 0; i < count; i++) {
+      const start = i * LARGE_VALUE_CHUNK_SIZE;
+      await this.putStr(`${key}__chunk_${i}`, value.substring(start, start + LARGE_VALUE_CHUNK_SIZE));
+    }
+    for (let i = count; i < previous; i++) await this.kvStore?.delete(`${key}__chunk_${i}`);
+    await this.putNum(`${key}__chunks`, count);
   }
 
   // ── 账号资料的分账号存储 + 串行提交 ──
@@ -616,18 +659,18 @@ export class AppStorage {
     const sid = await this.getStudentId();
     if (!sid) {
       // 还没登录：不认领旧档案，避免升级后第一个点开档案页的账号被动接收。
-      return this.parseArchives(await this.getStr('courseArchives', ''));
+      return this.parseArchives(await this.getLargeString('courseArchives', ''));
     }
     const key = await this.archiveKey('courseArchives');
-    let raw = await this.getStr(key, '');
+    let raw = await this.getLargeString(key, '');
     if (!raw) {
       // 旧版本只有全局档案：只允许升级后首次启动的那个账号认领一次，
       // 之后其它账号不再继承，避免 A 的档案出现在 B 的列表里。
       const migrated = await this.getBool('courseArchivesMigrated', false);
       if (!migrated) {
-        const legacy = await this.getStr('courseArchives', '');
+        const legacy = await this.getLargeString('courseArchives', '');
         if (legacy) {
-          await this.putStr(key, legacy);
+          await this.putLargeString(key, legacy);
           raw = legacy;
         }
         const legacyId = await this.getStr('currentArchiveId', '');
@@ -643,7 +686,7 @@ export class AppStorage {
   async setCourseArchives(value: CourseArchive[], expectedEpoch: number = this.sessionEpoch): Promise<void> {
     const key = await this.archiveKey('courseArchives');
     if (this.sessionEpoch !== expectedEpoch) return;
-    await this.putStr(key, JSON.stringify(value));
+    await this.putLargeString(key, JSON.stringify(value));
   }
 
   async getCurrentArchiveId(): Promise<string> {
@@ -660,7 +703,7 @@ export class AppStorage {
       const index = archives.findIndex((item: CourseArchive) => item.id === archive.id);
       if (index < 0) return false;
       archives[index] = archive;
-      await this.putStr(key, JSON.stringify(archives));
+      await this.putLargeString(key, JSON.stringify(archives));
       return this.sessionEpoch === expectedEpoch;
     });
   }
@@ -690,7 +733,7 @@ export class AppStorage {
   }
 
   private async getStoredCourses(key: string): Promise<CourseData[]> {
-    const raw = await this.getStr(key, '');
+    const raw = await this.getLargeString(key, '');
     if (!raw) {
       return [];
     }
@@ -811,10 +854,10 @@ export class AppStorage {
     const merged = saved;
     if (this.sessionEpoch !== epoch || this.accountChangesPending > 0) return [];
     if (merged.length > 0) {
-      await this.putStr(key, JSON.stringify(merged));
+      await this.putLargeString(key, JSON.stringify(merged));
     }
     if (key !== 'physicalExperimentCourses') {
-      await this.putStr('physicalExperimentCourses', '[]');
+      await this.putLargeString('physicalExperimentCourses', '[]');
     }
     await this.putStr('physicalExperimentMigrated', '1');
     return merged;
@@ -825,33 +868,35 @@ export class AppStorage {
    * 必须在课表网络刷新之前调用，否则刷新会用没有实验课的数据覆盖 currentCourses。
    */
   async migrateLegacyExperimentsIfNeeded(): Promise<void> {
-    const archiveId = await this.getCurrentArchiveId();
-    if (archiveId !== 'mine') return;
-    const sid = (await this.getStudentId()).trim();
-    const owner = await this.getStr('physicalExperimentMigratedOwner', '');
-    if (owner && owner !== sid) return;
-    const migrated = await this.getStr('physicalExperimentMigrated', '');
-    if (migrated) return;
-    if (!owner) await this.putStr('physicalExperimentMigratedOwner', sid);
-    const key = await this.physicalExperimentKey('mine');
-    let saved = await this.getStoredCourses(key);
-    if (saved.length === 0 && key !== 'physicalExperimentCourses') {
-      const plainLegacy = await this.getStoredCourses('physicalExperimentCourses');
-      if (plainLegacy.length > 0) saved = plainLegacy;
-    }
-    const current = await this.getStoredCourses('currentCourses');
-    const legacy: CourseData[] = [];
-    for (let i = 0; i < current.length; i++) {
-      if (this.isPhysicalExperimentCourse(current[i])) legacy.push(current[i]);
-    }
-    const merged = this.mergePhysicalExperiments(saved, legacy);
-    if (merged.length > 0) {
-      await this.putStr(key, JSON.stringify(merged));
-    }
-    if (key !== 'physicalExperimentCourses') {
-      await this.putStr('physicalExperimentCourses', '[]');
-    }
-    await this.putStr('physicalExperimentMigrated', '1');
+    return this.enqueueCourseWrite(async (): Promise<void> => {
+      const archiveId = await this.getCurrentArchiveId();
+      if (archiveId !== 'mine') return;
+      const sid = (await this.getStudentId()).trim();
+      const owner = await this.getStr('physicalExperimentMigratedOwner', '');
+      if (owner && owner !== sid) return;
+      const migrated = await this.getStr('physicalExperimentMigrated', '');
+      if (migrated) return;
+      if (!owner) await this.putStr('physicalExperimentMigratedOwner', sid);
+      const key = await this.physicalExperimentKey('mine');
+      let saved = await this.getStoredCourses(key);
+      if (saved.length === 0 && key !== 'physicalExperimentCourses') {
+        const plainLegacy = await this.getStoredCourses('physicalExperimentCourses');
+        if (plainLegacy.length > 0) saved = plainLegacy;
+      }
+      const current = await this.getStoredCourses('currentCourses');
+      const legacy: CourseData[] = [];
+      for (let i = 0; i < current.length; i++) {
+        if (this.isPhysicalExperimentCourse(current[i])) legacy.push(current[i]);
+      }
+      const merged = this.mergePhysicalExperiments(saved, legacy);
+      if (merged.length > 0) {
+        await this.putLargeString(key, JSON.stringify(merged));
+      }
+      if (key !== 'physicalExperimentCourses') {
+        await this.putLargeString('physicalExperimentCourses', '[]');
+      }
+      await this.putStr('physicalExperimentMigrated', '1');
+    });
   }
 
   async setPhysicalExperimentCourses(value: CourseData[]): Promise<void> {
@@ -872,7 +917,7 @@ export class AppStorage {
     for (let i = 0; i < value.length; i++) {
       if (this.isPhysicalExperimentCourse(value[i])) experiments.push(this.normalizePhysicalExperiment(value[i]));
     }
-    await this.putStr(key, JSON.stringify(experiments));
+    await this.putLargeString(key, JSON.stringify(experiments));
   }
 
   /**
@@ -883,7 +928,7 @@ export class AppStorage {
   async resetCourseCache(): Promise<void> {
     return this.enqueueCourseWrite(async () => {
       this.courseCacheMarker = `reset_${Date.now()}`;
-      await this.putStr('currentCourses', '[]');
+      await this.putLargeString('currentCourses', '[]');
     });
   }
 
@@ -899,7 +944,7 @@ export class AppStorage {
       }
       this.courseCacheMarker = `reset_${Date.now()}`;
       // 只回滚共享课表；按账号隔离的实验课缓存属于各自账号，不能一起清。
-      await this.putStr('currentCourses', '[]');
+      await this.putLargeString('currentCourses', '[]');
       return true;
     });
   }
@@ -1038,10 +1083,10 @@ export class AppStorage {
         await this.writePhysicalExperimentCoursesUnlocked(updated, 'mine', dataEpoch);
         if (!this.isCourseDataCurrent(dataEpoch)) return false;
       }
-      await this.putStr(customKey, JSON.stringify(nextCustom));
+      await this.putLargeString(customKey, JSON.stringify(nextCustom));
       if (!this.isCourseDataCurrent(dataEpoch)) return false;
       this.courseCacheMarker = `manual_${Date.now()}`;
-      await this.putStr('currentCourses', JSON.stringify(nextCurrent));
+      await this.putLargeString('currentCourses', JSON.stringify(nextCurrent));
       return this.isCourseDataCurrent(dataEpoch);
     });
   }
@@ -1104,13 +1149,13 @@ export class AppStorage {
           nextCustom.push(custom[i]);
         }
         if (customChanged) {
-          await this.putStr(customKey, JSON.stringify(nextCustom));
+          await this.putLargeString(customKey, JSON.stringify(nextCustom));
           if (!this.isCourseDataCurrent(dataEpoch)) return false;
         }
       }
       if (!this.isCourseDataCurrent(dataEpoch)) return false;
       this.courseCacheMarker = `manual_remove_${Date.now()}`;
-      await this.putStr('currentCourses', JSON.stringify(next));
+      await this.putLargeString('currentCourses', JSON.stringify(next));
       return this.isCourseDataCurrent(dataEpoch);
     });
   }
@@ -1202,7 +1247,7 @@ export class AppStorage {
     const experiments = await this.readPhysicalExperimentCoursesUnlocked(archiveId);
     const merged = this.mergePhysicalExperiments(current, experiments);
     if (merged.length !== current.length) {
-      await this.putStr('currentCourses', JSON.stringify(merged));
+      await this.putLargeString('currentCourses', JSON.stringify(merged));
     }
     return merged;
   }
@@ -1298,7 +1343,7 @@ export class AppStorage {
       const merged = this.mergePhysicalExperiments(value, experiments);
       // 记录这次写入的标记，异步任务可以用它判断自己是不是「最后一次写入」。
       this.courseCacheMarker = marker !== undefined ? marker : `courses_${Date.now()}`;
-      await this.putStr('currentCourses', JSON.stringify(merged));
+      await this.putLargeString('currentCourses', JSON.stringify(merged));
     });
   }
 
@@ -1329,7 +1374,7 @@ export class AppStorage {
       if (this.courseCacheMarker !== expectedMarker) return false;
       const merged = this.mergePhysicalExperiments(value, experiments);
       this.courseCacheMarker = marker !== undefined ? marker : `refresh_${Date.now()}`;
-      await this.putStr('currentCourses', JSON.stringify(merged));
+      await this.putLargeString('currentCourses', JSON.stringify(merged));
       return this.isCourseDataCurrent(epochAtStart);
     });
   }
@@ -1366,9 +1411,9 @@ export class AppStorage {
       const experimentsKey = await this.physicalExperimentKey(id);
       const archives = await this.getCourseArchives();
       if (this.sessionEpoch !== expectedEpoch) return false;
-      await this.putStr(archivesKey, JSON.stringify(archives.filter(item => item.id !== id)));
+      await this.putLargeString(archivesKey, JSON.stringify(archives.filter(item => item.id !== id)));
       if (this.sessionEpoch !== expectedEpoch) return false;
-      await this.putStr(experimentsKey, '[]');
+      await this.putLargeString(experimentsKey, '[]');
       return this.sessionEpoch === expectedEpoch;
     });
   }
@@ -1389,7 +1434,7 @@ export class AppStorage {
     if (!this.isCourseDataCurrent(epochAtStart)) return;
     const merged = this.mergePhysicalExperiments(value, experiments);
     this.courseCacheMarker = `archive_${archiveId}_${Date.now()}`;
-    await this.putStr('currentCourses', JSON.stringify(merged));
+    await this.putLargeString('currentCourses', JSON.stringify(merged));
   }
 
   /**
@@ -1420,15 +1465,15 @@ export class AppStorage {
       if (removed === 0) return 0;
       this.courseCacheMarker = `remove_experiments_${Date.now()}`;
       // 只清当前档案的实验课缓存；在别人的课表里删除，不能动「我的课表」。
-      await this.putStr(await this.physicalExperimentKey(archiveId), '[]');
+      await this.putLargeString(await this.physicalExperimentKey(archiveId), '[]');
       // 同时清掉旧版全局缓存，避免下次读取把已删除的实验课重新迁移回来。
       const archiveKey = await this.physicalExperimentKey(archiveId);
       if (archiveKey !== 'physicalExperimentCourses') {
-        await this.putStr('physicalExperimentCourses', '[]');
+        await this.putLargeString('physicalExperimentCourses', '[]');
         await this.putStr('physicalExperimentMigrated', '1');
       }
       // 档案数据里如果还混着实验课，一并剔除，切回该档案时不会再出现。
-      const archivesRaw = await this.getStr(await this.archiveKey('courseArchives'), '');
+      const archivesRaw = await this.getLargeString(await this.archiveKey('courseArchives'), '');
       const archives = this.parseArchives(archivesRaw);
       let archivesChanged = false;
       for (let i = 0; i < archives.length; i++) {
@@ -1445,11 +1490,11 @@ export class AppStorage {
         }
       }
       if (archivesChanged) {
-        await this.putStr(await this.archiveKey('courseArchives'), JSON.stringify(archives));
+        await this.putLargeString(await this.archiveKey('courseArchives'), JSON.stringify(archives));
       }
       // 共享档案已经在上面的 archives 数据中更新，不能把共享内容写入
       // 全局 currentCourses，否则会覆盖“我的课表”。
-      if (archiveId === 'mine') await this.putStr('currentCourses', JSON.stringify(remaining));
+      if (archiveId === 'mine') await this.putLargeString('currentCourses', JSON.stringify(remaining));
       return removed;
     });
   }

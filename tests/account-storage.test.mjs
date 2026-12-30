@@ -572,3 +572,18 @@ test('切换学期只作废旧课表数据，允许同一账号完成在途认�
   assert.ok(storage.getCourseDataEpoch() > courseEpoch);
   assert.equal(await storage.setAppAuthTokensIfSession(accountEpoch, 'A', 'app-A', 'refresh-A', 100, 200), true);
 });
+
+test('超过单值大小的课表按分片存储后可完整往返', async () => {
+  const { storage, store } = await createStorage();
+  await storage.setStudentId('CHUNK');
+  const large = Array.from({ length: 240 }, (_, index) => ({
+    courseName: `课程${index}-${'内容'.repeat(220)}`,
+    teacher: '教师', location: '教一楼', dayOfWeek: (index % 7) + 1,
+    startPeriod: 1, endPeriod: 2, weekRanges: '1-16', color: '#fff'
+  }));
+  await storage.setCurrentCourses(large, 'large-courses');
+  const saved = await storage.getCurrentCourses();
+  assert.equal(saved.length, 240);
+  assert.equal(saved[239].courseName.startsWith('课程239-'), true);
+  assert.ok([...store.keys()].some(key => key.endsWith('__chunks')), '应产生分片元数据');
+});

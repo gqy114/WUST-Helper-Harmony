@@ -173,7 +173,7 @@ test('课表档案与所选档案按账号隔离，切换账号不会载入别�
   assert.match(storage, /archiveKey\('courseArchives'\)/);
   assert.match(storage, /archiveKey\('currentArchiveId'\)/);
   // 旧版本只有全局 key，升级时迁移到当前账号，而不是继续共享。
-  assert.match(storage, /const legacy = await this\.getStr\('courseArchives', ''\);/);
+  assert.match(storage, /const legacy = await this\.get(?:LargeString|Str)\('courseArchives', ''\);/);
   // 旧档案只允许一个账号认领一次。
   assert.match(storage, /courseArchivesMigrated/);
 });

@@ -2,6 +2,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import request from '@ohos.request';
 import common from '@ohos.app.ability.common';
 import { AppStorage } from '../store/AppStorage';
+import { DEVICE_LOGIN_BASE } from '../net/UndergradDeviceLogin';
 
 interface UploadData { url?: string; }
 interface UploadResponse { code?: number; message?: string; data?: UploadData; }
@@ -35,6 +36,7 @@ export class CommunityImageService {
   private static endpoint(kind: string): string {
     if (kind === 'cat') return 'https://lyzyy.love:8081/api/v1/campus-cat/upload';
     if (kind === 'secondhand') return 'https://lyzyy.love:8081/api/v1/secondhand/upload';
+    if (kind === 'club') return DEVICE_LOGIN_BASE + '/api/v1/clubs/upload';
     return 'https://lyzyy.love:8081/api/v1/campus-wall/upload';
   }
 
@@ -53,7 +55,7 @@ export class CommunityImageService {
     const task = await request.uploadFile(context, {
       url: CommunityImageService.endpoint(kind),
       method: 'POST',
-      header: { Authorization: `Bearer ${token}`, Accept: 'application/json', Platform: 'android' },
+      header: { Authorization: `Bearer ${token}`, Accept: 'application/json', Platform: kind === 'club' ? 'harmony' : 'android' },
       files: [{ filename: info[0], name: 'file', uri, type: info[1] }],
       data: []
     });

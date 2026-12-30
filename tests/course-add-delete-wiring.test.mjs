@@ -83,7 +83,7 @@ test('删除共享档案实验课不写回全局 currentCourses', async () => {
   const store = await source('store/AppStorage.ts');
   const method = store.slice(store.indexOf('async removePhysicalExperimentCourses'),
     store.indexOf('/** 成绩缓存按学号隔离', store.indexOf('async removePhysicalExperimentCourses')));
-  assert.match(method, /if \(archiveId === 'mine'\) await this\.putStr\('currentCourses', JSON\.stringify\(remaining\)\);/,
+  assert.match(method, /if \(archiveId === 'mine'\) await this\.put(?:LargeString|Str)\('currentCourses', JSON\.stringify\(remaining\)\);/,
     '共享档案删除不能覆盖我的课表缓存');
 });
 

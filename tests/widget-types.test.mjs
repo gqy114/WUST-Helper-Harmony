@@ -77,9 +77,9 @@ test('刷新桌面卡片时按每张卡自己的类型生成数据', async () =>
 test('App 在后台时点卡片快捷入口能跳到对应页面，失败立即重试', async () => {
   const ability = await src('entry/src/main/ets/entryability/EntryAbility.ets');
   assert.match(ability, /onNewWant\(want: Want/, '缺少 onNewWant 处理');
-  assert.match(ability, /private pushWidgetRoute\(route: string, attempt: number, requestId: number, startPage: string\): void/, '缺少跳转重试方法');
+  assert.match(ability, /private pushWidgetRoute\(route: string, attempt: number, requestId: number, startPage: string,\s*params: Record<string, string> = \{\}\): void/, '缺少跳转重试方法');
   assert.match(ability, /attempt < 3/, '失败后没有重试');
-  assert.match(ability, /this\.pushWidgetRoute\(route, attempt \+ 1, requestId, startPage\), 400/, '重试没有延时再次执行');
+  assert.match(ability, /this\.pushWidgetRoute\(route, attempt \+ 1, requestId, startPage, params\), 400/, '重试没有延时再次执行');
   const main = await src('entry/src/main/ets/pages/main/MainPage.ets');
   assert.doesNotMatch(main, /consumeWidgetRoute|WidgetRouteBridge/, '不应再把跳转留到首页显示后执行');
 });

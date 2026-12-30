@@ -100,9 +100,14 @@ test('登录成功后的跳转定时器可被清理，且迟到回调会核对�
 test('显式传入备用节点时从备用节点开始，标识主节点仍按当前首选节点', async () => {
   const sourceCode = await source('net/HttpRequest.ts');
   const method = between(sourceCode, '  private static backendTargets(', '  static async request<T>(');
+  const choose = between(sourceCode, '  private static isBackendHealthy(', '  private static recordSuccess(');
+  const chooseBackend = between(sourceCode, '  private static chooseBackend(): number {', '  private static recordSuccess(');
   const HttpRequest = classFrom(`class HttpRequest {
     static BACKENDS = ['https://lyzyy.love:8081', 'http://port.happylandmc.cc:52144'];
     static preferredBackend = 0;
+    static backendHealth = [{ failures: 0, unhealthyUntil: 0, lastSuccess: 0 }, { failures: 0, unhealthyUntil: 0, lastSuccess: 0 }];
+    ${choose}
+    ${chooseBackend}
     ${method}
   }; HttpRequest;`);
   const backupUrl = 'http://port.happylandmc.cc:52144/api/test';
@@ -121,4 +126,38 @@ test('显式传入备用节点时从备用节点开始，标识主节点仍按�
 test('培养方案表格横向 colSpan 至少按实际列数分配宽度', async () => {
   const page = await source('pages/campus/TrainingPlanPage.ets');
   assert.match(page, /\.layoutWeight\(Math\.max\(1, item\.cell\.colSpan \|\| 1\)\)/, '列合并单元格仍固定占 1 列');
+});
+
+test('社区通知带目标路由并使用稳定命名空间 ID', async () => {
+  const notice = await source('service/CommunityNoticeService.ets');
+  const ability = await source('entryability/EntryAbility.ets');
+  assert.match(notice, /wantAgent\.getWantAgent/);
+  assert.match(notice, /notificationRoute/);
+  assert.match(notice, /private static notificationId/);
+  assert.doesNotMatch(notice, /900000\s*\+\s*id\s*%\s*100000/);
+  assert.match(ability, /notificationRouteFromWant/);
+  assert.match(ability, /notificationParams/);
+});
+
+test('页面迟到任务会核对生命周期代次，失败图片集合有上限', async () => {
+  const course = await source('pages/course/CoursePage.ets');
+  const main = await source('pages/main/MainPage.ets');
+  const banner = await source('utils/BannerImageLoader.ets');
+  assert.match(course, /lifecycleGeneration/);
+  assert.match(course, /generation !== this\.lifecycleGeneration/);
+  assert.match(main, /pageActive: boolean = false/);
+  assert.match(main, /generation !== this\.lifecycleGeneration/);
+  assert.match(banner, /MAX_FAILED_ENTRIES/);
+  assert.match(banner, /pruneFailures/);
+});
+
+test('地图清单提交后清理旧缓存，课表大值使用分片存储', async () => {
+  const map = await source('service/CampusMapStore.ets');
+  const storage = await source('store/AppStorage.ts');
+  assert.match(map, /cleanupCache\(campuses\)/);
+  assert.match(map, /listFileSync/);
+  assert.match(storage, /initPromise/);
+  assert.match(storage, /putLargeString/);
+  assert.match(storage, /LARGE_VALUE_CHUNK_SIZE/);
+  assert.match(storage, /migrateLegacyExperimentsIfNeeded\(\): Promise<void>/);
 });

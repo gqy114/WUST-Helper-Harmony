@@ -64,11 +64,12 @@ interface EvalRequest {
 }
 
 export async function campusJson<T>(target: string, headers: Record<string, string> = {},
-  body?: string, timeout: number = 15000): Promise<T> {
+  body?: string, timeout: number = 15000,
+  method?: http.RequestMethod): Promise<T> {
   const client = http.createHttp();
   try {
     const response = await client.request(target, {
-      method: body === undefined ? http.RequestMethod.GET : http.RequestMethod.POST,
+      method: method ?? (body === undefined ? http.RequestMethod.GET : http.RequestMethod.POST),
       header: headers, extraData: body, expectDataType: http.HttpDataType.STRING,
       connectTimeout: 8000, readTimeout: timeout, maxRedirects: 0
     });
